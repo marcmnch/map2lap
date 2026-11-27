@@ -7,28 +7,29 @@
 --                    the same track from the folder
 --   marks.csv        one row per mark (the mark key, F10 by default, or "Mark")
 --   mark_NN.csv      the drive around mark NN: the BEFORE_S before it (always recorded in the background) and AFTER_S after
---   mark_NN.jpg      a screenshot taken with the mark (the app window shows the mark's number and the versions)
+--   mark_NN.jpg      a screenshot requested in the frame of the mark
 --   drive.csv        "Start recording" until "Stop recording", 50 Hz
 
 -- the mark key: F10 until the window's key button binds another one (a wheel button too; CSP keeps it in controls.ini)
 local markKey = ac.ControlButton('map2lap/Track Debug mark', { keyboard = { key = ui.KeyIndex.F10 } })
 local SAMPLE_S = 0.02            -- s between two recorded rows
 local FLUSH_S = 2.0              -- s between two saves of drive.csv
-local BEFORE_S = 15.0            -- s of drive before a mark kept with it
+local BEFORE_S = 10.0            -- s of drive before a mark kept with it
 local AFTER_S = 5.0              -- s of drive after a mark kept with it
-local APP_VERSION = '1.3'
+local APP_VERSION = '1.4'
 local DRIVE_HEAD = 'time_s,route_m,off_m,x,y,z,speed_kmh,acc_vert_g,acc_side_g,acc_long_g,susp_fl,susp_fr,susp_rl,susp_rr\n'
-local MARKS_HEAD = 'mark,time_s,route_m,off_m,x,y,z,lat,lon,speed_kmh\n'
+local MARKS_HEAD = 'mark,time_s,route_m,off_m,x,y,z,lat,lon,speed_kmh,car_index\n'
 
 local route, cum, anchor = nil, nil, nil
 local build = nil                -- {version, track_version, built, code, overture, osm} of data/map2lap.json, or false
-local lastIdx = 1
-local recording = false
+local lastSegment = {}           -- route projection hint per car
+local recording = nil            -- index of the car at Start recording
+local focusedIndex = nil
 local unsaved, recorded = {}, 0  -- rows of drive.csv not yet written, rows written
 local ring, ringAt, RING = {}, 0, math.ceil(BEFORE_S / SAMPLE_S) + 1   -- {time, row}: the last BEFORE_S
 local marks, open = {}, {}       -- marks.csv rows; marks still collecting their AFTER_S
 local lastMark = nil             -- {k, s}: the window shows it (and so the screenshot)
-local shot, shotErr = nil, nil   -- mark whose screenshot is taken next frame (after the window shows its number)
+local shotErr = nil
 local session = nil
 local outDir = ac.getFolder(ac.FolderID.ACDocuments) .. '/map2lap_debug'
 local sinceSample, sinceFlush, clock = 0, 0, 0
@@ -72,7 +73,7 @@ local function buildText()
 end
 
 -- metres along the route and distance from it (nearest segment: first near the last one, else all)
-local function project(x, z)
+local function project(x, z, index)
   local best, bi, bt = math.huge, 1, 0
   local function seg(i)
     local ax, az, bx, bz = route[i][1], route[i][2], route[i + 1][1], route[i + 1][2]
@@ -84,9 +85,12 @@ local function project(x, z)
     local d = (x - px) ^ 2 + (z - pz) ^ 2
     if d < best then best, bi, bt = d, i, t end
   end
-  for i = math.max(1, lastIdx - 60), math.min(#route - 1, lastIdx + 60) do seg(i) end
+  local lastIdx = lastSegment[index]
+  if lastIdx then
+    for i = math.max(1, lastIdx - 60), math.min(#route - 1, lastIdx + 60) do seg(i) end
+  end
   if best > 900 then for i = 1, #route - 1 do seg(i) end end
-  lastIdx = bi
+  lastSegment[index] = bi
   return cum[bi] + bt * (cum[bi + 1] - cum[bi]), math.sqrt(best)
 end
 
@@ -95,6 +99,23 @@ local function latlon(x, z)        -- (ENU: east = x, north = -z; accurate enoug
   local lat = anchor.lat + (-z) / 111320
   local lon = anchor.lon + x / (111320 * math.cos(math.rad(anchor.lat)))
   return lat, lon
+end
+
+local function observedCar(refresh)
+  local index = ac.getSim().focusedCar
+  local car = (index >= 0 and ac.getCar(index)) or ac.getCar(0)
+  if not car then return nil end
+  if focusedIndex ~= car.index then
+    focusedIndex, ring, ringAt = car.index, {}, 0
+    lastSegment[focusedIndex] = nil
+    refresh = true
+  end
+  if refresh then
+    local p = car.position
+    if route then now.s, now.off = project(p.x, p.z, focusedIndex) end
+    now.lat, now.lon = latlon(p.x, p.z)
+  end
+  return car
 end
 
 local function folder()
@@ -135,58 +156,61 @@ end
 
 local function mark(car)
   local p, k = car.position, #marks + 1
-  marks[k] = string.format('%d,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.7f,%.7f,%.1f\n', k, clock, now.s or -1, now.off or -1,
-    p.x, p.y, p.z, now.lat or 0, now.lon or 0, car.speedKmh)
+  marks[k] = string.format('%d,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f,%.7f,%.7f,%.1f,%d\n', k, clock, now.s or -1, now.off or -1,
+    p.x, p.y, p.z, now.lat or 0, now.lon or 0, car.speedKmh, car.index)
   io.save(folder() .. '/marks.csv', MARKS_HEAD .. table.concat(marks))
   local before = {}            -- (the ring, oldest first)
   for i = 1, RING do
     local r = ring[(ringAt + i - 1) % RING + 1]
     if r and r[1] >= clock - BEFORE_S then before[#before + 1] = r[2] end
   end
-  open[#open + 1] = { k = k, untilT = clock + AFTER_S, rows = before }
+  open[#open + 1] = { k = k, car = car.index, untilT = clock + AFTER_S, rows = before }
   closeMark(open[#open])       -- (saved now as well: the part before it survives quitting AC right after the mark)
   lastMark = { k = k, s = now.s or -1 }
-  shot = k
+  ac.makeScreenshot(string.format('%s/mark_%02d.jpg', folder(), k), ac.ScreenshotFormat.JPG, function(err)
+    if err then shotErr = string.format('Screenshot %d failed: %s', k, tostring(err)) end
+  end)
+end
+
+local function sampleRow(car, s, off)
+  local p, w, a = car.position, car.wheels, car.acceleration
+  return string.format('%.3f,%.2f,%.2f,%.3f,%.3f,%.3f,%.1f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.4f\n',
+    clock, s or -1, off or -1, p.x, p.y, p.z, car.speedKmh, a.y, a.x, a.z,
+    w[0].suspensionTravel, w[1].suspensionTravel, w[2].suspensionTravel, w[3].suspensionTravel)
+end
+
+local function rowFor(index, focusedRow)
+  if index == focusedIndex then return focusedRow end
+  local car = ac.getCar(index)
+  if not car then return nil end
+  local s, off
+  if route then s, off = project(car.position.x, car.position.z, index) end
+  return sampleRow(car, s, off)
 end
 
 function script.update(dt)
   if route == nil and not loadRoute() then route = false end
   if build == nil then build = loadBuild() end
-  local car = ac.getCar(0)
+  local car = observedCar(true)
   if not car then return end
   clock = clock + dt
-  local p = car.position
-  if route then now.s, now.off = project(p.x, p.z) end
-  now.lat, now.lon = latlon(p.x, p.z)
-
-  if shot then                 -- (a frame after the mark: the window shows its number in the screenshot)
-    local k = shot
-    shot = nil
-    ac.makeScreenshot(string.format('%s/mark_%02d.jpg', folder(), k), ac.ScreenshotFormat.JPG, function(err)
-      if err then shotErr = string.format('Screenshot %d failed: %s', k, tostring(err)) end
-    end)
-  end
   if markKey:pressed() then mark(car) end
 
   sinceSample = sinceSample + dt
   if sinceSample >= SAMPLE_S then
     sinceSample = math.min(sinceSample - SAMPLE_S, SAMPLE_S)   -- (50 Hz on average at any frame rate)
-    local w = car.wheels
-    local a = car.acceleration     -- (G: x sideways, y vertical, z along; separately: impact or bump)
-    local row = string.format('%.3f,%.2f,%.2f,%.3f,%.3f,%.3f,%.1f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f,%.4f\n',
-      clock, now.s or -1, now.off or -1, p.x, p.y, p.z, car.speedKmh, a.y, a.x, a.z,
-      w[0].suspensionTravel, w[1].suspensionTravel, w[2].suspensionTravel, w[3].suspensionTravel)
+    local row = sampleRow(car, now.s, now.off)
     ringAt = ringAt % RING + 1
     ring[ringAt] = { clock, row }
     for i = #open, 1, -1 do
       local m = open[i]
-      m.rows[#m.rows + 1] = row
+      m.rows[#m.rows + 1] = rowFor(m.car, row)
       if clock >= m.untilT then
         closeMark(m)
         table.remove(open, i)
       end
     end
-    if recording then unsaved[#unsaved + 1] = row end
+    if recording then unsaved[#unsaved + 1] = rowFor(recording, row) end
   end
   if recording then
     sinceFlush = sinceFlush + dt
@@ -198,7 +222,7 @@ function script.update(dt)
 end
 
 function windowMain(dt)
-  local car = ac.getCar(0)
+  local car = observedCar(false)
   if route == false then
     ui.textColored('No map2lap_route.txt for this track', rgbm(1, 0.5, 0.3, 1))
   elseif now.s then
@@ -226,8 +250,12 @@ function windowMain(dt)
   if ui.button('Mark') and car then mark(car) end
   ui.sameLine()
   if ui.button(recording and 'Stop recording' or 'Start recording') then
-    recording = not recording
-    if not recording then flushDrive() end
+    if recording then
+      recording = nil
+      flushDrive()
+    elseif car then
+      recording = car.index
+    end
   end
   if recording then
     ui.textColored(string.format('Recording ... %d rows', recorded + #unsaved), rgbm(1, 0.3, 0.3, 1))

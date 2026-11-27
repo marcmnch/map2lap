@@ -3,17 +3,18 @@
 ## What a session leaves
 
 The Track Debug app (generator page → Settings → Map2Lap → Testing; `src/acapp/TrackDebug`, `app/debugapp.py`) shows the route metre,
-coordinates, G values and the build's versions. It keeps the last 15 s of the drive at 50 Hz. **F10** (in the window: any
-key or wheel button) or "Mark" saves a spot with those 15 s and the next 5 s, plus a screenshot; "Start recording" records
-the whole drive.
+coordinates and G values for the car the camera follows, along with the build's versions. A camera without a car focus
+uses the player car. **F10** or **Mark** saves the spot, a screenshot and up to 10 s of telemetry before the mark at
+50 Hz. Switching cars starts a fresh history. The following 5 s still record the marked car after a camera switch.
+The mark key can be rebound in the app. **Start recording** follows the car selected at the start until **Stop recording**.
 
 Marking a spot or recording a drive creates a session folder under `Documents\Assetto Corsa\map2lap_debug\<track>_<time>\`.
 
 | File | What |
 |---|---|
 | `info.txt` | the track's build, versions, track code and map data |
-| `marks.csv` | route metre, offset from the line, AC and lat/lon position per mark |
-| `mark_NN.csv` | the 15 s before and 5 s after a mark: G forces, suspension travel |
+| `marks.csv` | route metre, offset from the line, AC and lat/lon position and car index per mark |
+| `mark_NN.csv` | up to 10 s before and 5 s after a mark, including G forces and suspension travel |
 | `mark_NN.jpg` | a screenshot |
 | `drive.csv` | the recorded drive |
 | `map2lap.json`, `map2lap_route.txt` | the track's settings and route |
