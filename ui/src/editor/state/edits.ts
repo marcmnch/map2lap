@@ -40,6 +40,7 @@ export interface StitchEdit {
   rows: [number, number][];            // centreline [x, z] from A to B
   width: [number, number];             // at A and at B
   heights: number[][];                 // collision height per row and lane column
+  levels?: [number, number, "" | "bridge" | "tunnel"][]; // mapped spans along the strip; absent on older stitches
   marks: {t: [number, number]; w: [number, number]; dash: [number, number] | null}[];
 }
 

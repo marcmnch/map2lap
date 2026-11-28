@@ -10,6 +10,7 @@ export function StitchOptions({stitch, view}: {stitch: StitchTool; view: TrackVi
   const note = stitch.error ?? (stitch.busy ? "Reading the road between A and B…"
     : p ? `Width ${p.stitch.width[0].toFixed(1)} → ${p.stitch.width[1].toFixed(1)} m (auto: ${p.reason}). ${p.rows} rows, ${p.deck_rows} on the deck, `
       + `largest height change ${p.change.toFixed(2)} m; ${p.marks}.${overlap}`
+      + (p.terrain_cut?.length ? " Orange marks high ground that Apply cuts away." : "")
       + (p.replaces.length ? ` Grown over ${p.replaces.length} existing stitch${p.replaces.length > 1 ? "es" : ""}: Apply replaces ${p.replaces.length > 1 ? "them" : "it"} with this one.`
         : " Apply replaces the road surface between A and B.")
     : stitch.points.length === 1 ? "Click B on the same road (deck, tunnel floor or ground)."

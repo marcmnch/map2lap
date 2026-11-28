@@ -390,8 +390,11 @@ sets a constant 2–40 m width. Apply adds one draft operation; Ctrl+Z undoes it
 existing stitch on the same road, the proposal grows to their outer ends and Apply replaces the old stitch.
 
 The new `1ROAD_` surface keeps the original heights across A and B, follows the road's own deck where it covers a row and
-blends the intervening rows across the full width. Source road, asphalt and marking triangles inside its strip are cut and
-their outside parts retained; the road beneath a bridge and terrain above a tunnel stay. Markings seen just outside the
+blends the intervening rows across the full width. On an open approach Stitch clears obstructing road, grass and gravel
+terrain inside the selected width. Orange highlights high terrain that Apply will remove. A face crossing the road edge or
+a portal is split. Bridge spans protect the lower ground, and the built tunnel vault separates intruding terrain from its
+cover. A mapped tunnel without a confirmed vault keeps high terrain. Previously saved stitches replay their original cut
+until a new stitch replaces them. Source asphalt and markings near the new surface are cut to its edge. Markings seen just outside the
 ends continue across the new surface. The draft stores the stitch rows, heights and markings; preview and Save regenerate
 its meshes from the retained source. This is a prototype: inspect the proposed cut and drive the saved result in AC before
 relying on a difficult crossing.

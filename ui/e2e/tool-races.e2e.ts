@@ -26,6 +26,36 @@ async function hold(page: Page, url: string) {
 
 const draft = async (page: Page) => (await page.request.get("/api/editor/alpha/edits")).json();
 
+test("a new Stitch applies the mapped ground span and Undo restores the fixture track", async ({page, backend}) => {
+  const {a, b} = await onRoad(page, backend);
+  await page.keyboard.press("n");
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.click(b.x, b.y);
+  const apply = page.locator("#edit-stitch-apply");
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect.poll(async () => (await draft(page)).stitches?.[0]?.levels?.[0]?.[2]).toBe("");
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await draft(page)).stitches?.length).toBe(0);
+});
+
+test("Stitch shows the proposed terrain cut and clears it when marking again", async ({page, backend}) => {
+  const {a, b} = await onRoad(page, backend);
+  await page.route("**/api/editor/alpha/stitch/way", route => route.fulfill({json: {
+    stitch: {width: [8, 8]}, line: [[128, 0, 0], [128, 0, 10]], auto: [8, 8], reason: "mapped",
+    marks: "no markings", deck_rows: 0, rows: 2, change: 0, overlap: {left: 0, right: 0}, replaces: [],
+    terrain_cut: [128, 8, 2, 128, 8, 4, 130, 8, 2],
+  }}));
+  await page.keyboard.press("n");
+  await page.mouse.click(a.x, a.y);
+  await page.mouse.click(b.x, b.y);
+  const options = page.locator("#edit-stitch-set");
+  await expect(options).toContainText("Orange marks high ground");
+  await options.getByRole("button", {name: "Mark again"}).click();
+  await expect(options).not.toContainText("Orange marks");
+  expect((await draft(page)).stitches ?? []).toEqual([]);
+});
+
 test("a Road kerb whose end answer arrives after Esc adds no kerb", async ({page, backend}) => {
   const {a, b} = await onRoad(page, backend);
   const way = await hold(page, "**/api/editor/alpha/kerb/way");

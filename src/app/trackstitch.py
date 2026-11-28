@@ -7,8 +7,8 @@ step becomes one smooth surface over the full width instead of a seam.
 
 Inside the stitched strip the old driving surfaces are cut out by their triangles: the road's own deck collision
 (`1ROAD_deck_*` by face owner), the asphalt skin and markings over it (`nocol_road_asphalt_`, `nocol_road_paint_`,
-`nocol_road_edge_dirt_`) and the graded ground road (`1ROAD_ground_*`), each only near the new surface's height, so the
-road under a bridge and terrain over a tunnel stay. Triangles crossing the strip edge are split; their outside parts are
+`nocol_road_edge_dirt_`) near the new surface, and obstructing road, gravel or grass terrain. The mapped road level and
+the built vault bound the terrain cut at a tunnel. Triangles crossing the strip edge are split; their outside parts are
 re-emitted with their own material and physics prefix. The new surface is one visible `1ROAD_` mesh in the build's
 asphalt material; the markings found just outside A and B are continued across it.
 
@@ -368,29 +368,177 @@ def _clip(poly, inside):
     return out
 
 
-def _outside_parts(record, frame, length):
-    """Polygons (lists of records) of one triangle outside the strip 0 <= s <= length, |t| <= half width. Pure.
-
-    record: (3, k) vertex attributes, whose first two are s and t."""
+def _strip_planes(frame, length):
+    """Four signed distances (up to scale) bounding the tapered stitch footprint. Pure."""
     w0, w1 = frame.widths[0] / 2, frame.widths[-1] / 2
     slope = (w1 - w0) / max(length, 1e-9)
-    tests = (lambda r: -r[0],                              # s < 0: before A
+    return (lambda r: -r[0],                              # s < 0: before A
              lambda r: r[0] - length,                      # s > length: after B
              lambda r: r[1] - (w0 + slope * r[0]),         # left of the left edge
              lambda r: -r[1] - (w0 + slope * r[0]))        # right of the right edge
-    rest, parts = [np.asarray(v) for v in record], []
+
+
+def _partition(record, tests):
+    """Inside polygon and convex outside pieces after clipping vertex records against planes. Pure."""
+    rest, parts = list(record), []
     for test in tests:
         poly = [(v, float(test(v))) for v in rest]
+        if all(d <= 0 for _, d in poly):
+            continue
+        if all(d >= 0 for _, d in poly):
+            return [], [record]
         outside = _clip(poly, False)
         if len(outside) >= 3:
             parts.append([v for v, _ in outside])
         rest = [v for v, _ in _clip(poly, True)]
         if len(rest) < 3:
-            break
-    return parts
+            return [], [record]
+    return rest, parts
 
 
-def _cut(path, scan, stitch, frame, road_ids):
+def _levels(net, frame):
+    """Ground, bridge and tunnel spans, in metres along the rounded stitch line. Pure."""
+    edges = net["segments"]
+    ends = np.array([[e["a"], e["b"]] for e in edges])
+    along, _ = frame.coords(ends.reshape(-1, 2))
+    boundaries = np.unique(np.clip(np.r_[0, along, frame.s[-1]], 0, frame.s[-1]))
+    mid = (boundaries[:-1] + boundaries[1:]) / 2
+    points = np.column_stack([np.interp(mid, frame.s, axis) for axis in frame.xy.T])
+    delta = ends[:, 1] - ends[:, 0]
+    spans = []
+    for lo, hi, point in zip(boundaries, boundaries[1:], points):
+        t = np.clip(((point - ends[:, 0]) * delta).sum(1) / np.maximum((delta * delta).sum(1), 1e-12), 0, 1)
+        nearest = np.argmin(np.linalg.norm(point - ends[:, 0] - t[:, None] * delta, axis=1))
+        kind = edges[nearest].get("structure") or ""
+        if spans and spans[-1][2] == kind:
+            spans[-1][1] = float(hi)
+        else:
+            spans.append([float(lo), float(hi), kind])
+    return spans
+
+
+def _vaults(path, scan, bounds):
+    """Inward roof faces of built stone and concrete tubes inside the XZ search bounds."""
+    roofs = []
+    for _, _, vertices, faces in _faces(path, scan, bounds, ("1WALL_tunnel_sti_", "1WALL_tunnel_tub_")):
+        tri = vertices["pos"][faces].astype(np.float64)
+        low, high = tri[:, :, [0, 2]].min(1), tri[:, :, [0, 2]].max(1)
+        normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        roofs.extend(tri[(normal[:, 1] < -1e-8) & (high >= bounds[0]).all(1) & (low <= bounds[1]).all(1)])
+    return np.asarray(roofs).reshape(-1, 3, 3)
+
+
+def _under_vault(poly, roofs, open_air):
+    """Split high terrain into removed and kept polygons at the actual vault footprint and height. Pure."""
+    exposed, kept, removed = [poly], [], []
+    for roof in roofs:
+        # Downward faces wind counter-clockwise in XZ. Within that triangle the roof is a plane.
+        normal = np.cross(roof[1] - roof[0], roof[2] - roof[0])
+        def ceiling(r):
+            return roof[0, 1] - (normal[0] * (r[2] - roof[0, 0]) + normal[2] * (r[4] - roof[0, 2])) / normal[1]
+        planes = [lambda r, a=a, b=b: (b[2]-a[2])*(r[2]-a[0]) - (b[0]-a[0])*(r[4]-a[2])
+                  for a, b in zip(roof, np.roll(roof, -1, axis=0))]
+        planes.append(lambda r: r[3] - r[-2] + FLOOR_FLUSH_M - ceiling(r))  # disregard a tube below this road
+        remaining = []
+        for piece in exposed:
+            covered, outside = _partition(piece, planes)
+            remaining.extend(outside)
+            if covered:
+                above, below = _partition(covered, [lambda r: ceiling(r) - r[3]])
+                if above:
+                    kept.append(above)
+                removed.extend(below)
+        exposed = remaining
+    (removed if open_air else kept).extend(exposed)
+    return removed, kept
+
+
+def _road_cells(poly, frame, heights):
+    """Split an overlapping polygon where a road row or lane changes its height classification. Pure."""
+    r = np.asarray(poly)
+    lo, hi = np.searchsorted(frame.s, [r[:, 0].min(), r[:, 0].max()])
+    local = heights[max(0, lo - 1):min(hi + 1, len(frame.s))]
+    low, high = r[:, 3].min() - local.max(), r[:, 3].max() - local.min()
+    if high < -NEAR_BELOW_M or low > NEAR_ABOVE_M or (low >= -NEAR_BELOW_M and high <= NEAR_ABOVE_M):
+        return [poly]
+    tests = [lambda v, s=s: v[0] - s for s in frame.s[lo:hi]]
+    if np.any(np.ptp(local, axis=1) > 1e-6):
+        for fraction in np.linspace(-1, 1, COLUMNS)[1:-1]:
+            tests.append(lambda v, t=fraction: v[1] - t * frame.half_width(v[0]))
+    cells = [poly]
+    for test in tests:
+        split = []
+        for cell in cells:
+            inside, outside = _partition(cell, [test])
+            if inside:
+                split.append(inside)
+            split.extend(outside)
+        cells = split
+    return cells
+
+
+def _terrain_cell(cell, frame, heights, levels, roofs, preview):
+    """Removed and retained pieces of terrain at this road level, carrying relative heights at each vertex."""
+    r = np.asarray(cell)
+    delta = r[:, 3] - _heights_at(frame, heights, r[:, 0], r[:, 1])
+    # Carry the height relative to the road through the following polygon splits.
+    poly = list(np.insert(r, -1, delta, axis=1))
+    eligible, retained = _partition(poly, [lambda v: -NEAR_BELOW_M - v[-2]])
+    if not eligible:
+        return [], [poly]
+    flush, higher = _partition(eligible, [lambda v: v[-2] - NEAR_ABOVE_M])
+    removed = [flush] if flush else []
+    for high in higher:
+        for lo, hi, kind in levels:
+            part, _ = _partition(high, [lambda v: lo - v[0], lambda v: v[0] - hi])
+            if not part:
+                continue
+            if kind == "bridge":
+                retained.append(part)
+            else:
+                cut, keep = _under_vault(part, roofs, open_air=not kind)
+                removed.extend(cut)
+                retained.extend(keep)
+                if preview is not None:
+                    for polygon in cut:
+                        xyz = np.asarray(polygon)[:, 2:5].round(3)
+                        for k in range(1, len(xyz) - 1):
+                            preview.extend(xyz[[0, k, k + 1]].ravel().tolist())
+    return removed, retained
+
+
+def _terrain_parts(record, frame, heights, levels, roofs, planes, preview):
+    """Retained polygons of one terrain face, or None if untouched. With preview, collect high cut triangles instead."""
+    inside, outside = _partition(record, planes)
+    if not inside:
+        return None
+    removed, retained = [], []
+    for cell in _road_cells(inside, frame, heights):
+        cut, keep = _terrain_cell(cell, frame, heights, levels, roofs, preview)
+        removed.extend(cut)
+        retained.extend(keep)
+    if preview is not None or not removed:
+        return None
+    # Close the exposed bank at the strip boundary, leaving the original slope (and its shared
+    # vertices with neighbouring triangles) in place. A portal inside the strip must stay open.
+    pieces = outside + [[np.delete(v, -2) for v in piece] for piece in retained]
+    for cut in removed:
+        for a, b in zip(cut, cut[1:] + cut[:1]):
+            if any(abs(test(a)) < 1e-7 and abs(test(b)) < 1e-7 for test in planes):
+                top = np.delete([a, b], -2, axis=1)
+                foot = top.copy()
+                foot[:, 3] = _heights_at(frame, heights, foot[:, 0], foot[:, 1])
+                # Face the opening so the bank is visible from the road.
+                wall = np.array([top[0], top[1], foot[1], foot[0]])
+                normal = np.cross(wall[1, 2:5] - wall[0, 2:5], wall[2, 2:5] - wall[0, 2:5])
+                size = np.linalg.norm(normal)
+                if size > 1e-10:
+                    wall[:, 5:8] = normal / size
+                    pieces.append(wall)
+    return pieces
+
+
+def _cut(path, scan, stitch, frame, road_ids, preview=None):
     """(hidden [mesh, first, count], remainder meshes {mesh number: (vertices, triangles)}) of the source faces inside
     the stitch's strip near its new surface."""
     heights = np.asarray(stitch["heights"], np.float64)
@@ -398,7 +546,14 @@ def _cut(path, scan, stitch, frame, road_ids):
     reach = float(frame.widths.max()) / 2 + 1
     bounds = np.array([frame.xy.min(axis=0) - reach, frame.xy.max(axis=0) + reach])
     hidden, remainders = [], {}
-    for i, name, vertices, faces in _faces(path, scan, bounds, CUT):
+    # Existing saved tracks/drafts replay their original cut until the user applies a new proposal.
+    levels = stitch.get("levels")
+    terrain = ("1ROAD_ground_", "1GRASS_ground_", "1GRAVEL_ground_")
+    roofs = _vaults(path, scan, bounds) if levels else np.empty((0, 3, 3))
+    roof_min, roof_max = roofs[:, :, [0, 2]].min(1), roofs[:, :, [0, 2]].max(1)
+    planes = _strip_planes(frame, length)
+    prefixes = terrain if preview is not None else CUT + (terrain if levels else ())
+    for i, name, vertices, faces in _faces(path, scan, bounds, prefixes):
         p = vertices["pos"].astype(np.float64)
         centre = p[faces].mean(axis=1)
         box = (np.all(p[faces][:, :, [0, 2]].max(axis=1) >= bounds[0], axis=1)
@@ -430,7 +585,18 @@ def _cut(path, scan, stitch, frame, road_ids):
         touching = ~(np.all(fs < 0, axis=1) | np.all(fs > length, axis=1)
                      | np.all(ft > half, axis=1) | np.all(ft < -half, axis=1))
         near = centre[candidates, 1] - _heights_at(frame, heights, cs, ct)
-        if concrete:
+        cut_terrain = levels and name.startswith(terrain)
+        if cut_terrain:
+            # Every point of this face is below even the lowest lane in its rows, or (for the
+            # orange preview) below the high-ground threshold. Neither case needs polygon clipping.
+            first = np.clip(np.searchsorted(frame.s, fs.min(1), side="right") - 1, 0, len(frame.s) - 1)
+            last = np.clip(np.searchsorted(frame.s, fs.max(1)), 0, len(frame.s) - 1)
+            floor = heights.min(1)
+            threshold = NEAR_ABOVE_M if preview is not None else -NEAR_BELOW_M
+            highest = p[faces[candidates], 1].max(1)
+            chosen = [candidates[k] for k in np.flatnonzero(touching)
+                      if highest[k] >= floor[first[k]:last[k] + 1].min() + threshold]
+        elif concrete:
             chosen = candidates[touching & (np.abs(near) <= FLOOR_FLUSH_M)]
         else:
             chosen = candidates[touching & (near >= -NEAR_BELOW_M) & (near <= NEAR_ABOVE_M)]
@@ -440,10 +606,19 @@ def _cut(path, scan, stitch, frame, road_ids):
         for face in chosen:
             corners = faces[face]
             record = [np.r_[s_of[v], t_of[v], p[v], vertices["normal"][v], vertices["uv"][v], 0.0] for v in corners]
-            pieces.extend(_outside_parts(record, frame, length))
-        hidden.extend([int(i), int(face), 1] for face in chosen)
+            if cut_terrain:
+                xy = p[corners][:, [0, 2]]
+                nearby = roofs[(roof_max >= xy.min(0)).all(1) & (roof_min <= xy.max(0)).all(1)]
+                left = _terrain_parts(record, frame, heights, levels, nearby, planes, preview)
+                if left is None:
+                    continue
+            else:
+                _, outside = _partition(record, planes)
+                left = _snap_edges(outside, frame, heights, length, _edge_lift(name))
+            pieces.extend(left)
+            hidden.append([int(i), int(face), 1])
         if pieces:
-            remainders[i] = _polygons_mesh(_snap_edges(pieces, frame, heights, length, _edge_lift(name)))
+            remainders[i] = _polygons_mesh(pieces)
     return _joined(hidden), remainders
 
 
@@ -703,6 +878,8 @@ def prepare(path, scan, net, width=None):
     change = np.nanmax(np.abs(heights - measured)) if np.isfinite(measured).any() else 0.0
     stitch = {"road_ids": sorted(builtroad.road_ids(net)), "rows": rows[:, :2].round(3).tolist(),
               "width": [round(w, 2) for w in chosen], "heights": heights.round(3).tolist(), "marks": marks}
+    saved_rows = np.asarray(stitch["rows"])
+    stitch["levels"] = _levels(net, Frame(saved_rows, _widths(saved_rows, stitch["width"])))
     centre = heights[:, COLUMNS // 2]
     overlap = intrusions(path, scan, frame, heights, set(stitch["road_ids"]))
     return stitch, {"line": np.c_[rows[:, 0], centre, rows[:, 1]].round(3).tolist(), "auto": auto, "reason": reason,
@@ -754,7 +931,11 @@ def union(path, scan, net, width, existing):
         merged = [o for o in existing if o["id"] in replaced]
         net = builtroad.pick(path, scan, _union_pins(stitch, merged), join_near=True)
         stitch, info = prepare(path, scan, net, width)
-    return stitch, {**info, "replaces": replaced}
+    preview = []
+    if stitch.get("levels"):
+        rows = np.asarray(stitch["rows"])
+        _cut(path, scan, stitch, Frame(rows, _widths(rows, stitch["width"])), set(stitch["road_ids"]), preview)
+    return stitch, {**info, "replaces": replaced, "terrain_cut": preview}
 
 
 def problems(stitches):
@@ -778,6 +959,19 @@ def problems(stitches):
             return "Invalid stitch width"
         if not isinstance(s.get("marks", []), list) or not isinstance(s.get("road_ids", []), list):
             return "Invalid stitch markings"
+        if "levels" in s:
+            levels = s["levels"]
+            length = float(_distances(np.asarray(rows))[-1])
+            if not isinstance(levels, list) or not 0 < len(levels) <= len(rows):
+                return "Invalid stitch road levels"
+            end = 0.0
+            for span in levels:
+                if not (isinstance(span, list) and len(span) == 3 and _number(span[0]) and _number(span[1])
+                        and span[0] == end and end < span[1] and span[2] in ("", "bridge", "tunnel")):
+                    return "Invalid stitch road levels"
+                end = span[1]
+            if abs(length - end) > 1e-6:
+                return "Invalid stitch road levels"
     return None
 
 

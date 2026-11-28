@@ -17,6 +17,68 @@ def stitch(name, start, end, road="main"):
 
 
 class StitchTest(unittest.TestCase):
+    def terrain_cut(self, name, triangle, structure="", roof=None, preview=None):
+        edit = stitch("portal", 0, 10)
+        frame = trackstitch.Frame(edit["rows"], edit["width"])
+        meshes = []
+        for mesh_name, points in [(name, triangle), ("1WALL_tunnel_tub_0", roof)]:
+            if points is None:
+                continue
+            vertices = np.zeros(3, trackstitch.kn5.VERTEX)
+            vertices["pos"], vertices["normal"] = points, [0, 1, 0]
+            meshes.append({"name": mesh_name, "data": (vertices, np.array([[0, 1, 2]])),
+                           "center": [5, 2, 0], "radius": 30})
+        if structure is not None:
+            edit["levels"] = [[0, 10, structure]]
+        hidden, remains = trackstitch._cut(__file__, {"meshes": meshes}, edit, frame, {"main"}, preview=preview)
+        return hidden, remains.get(0)
+
+    def test_high_ground_is_cut_to_the_edge_including_a_corner_of_a_grass_triangle(self):
+        for name in ("1ROAD_ground_0_0", "1GRASS_ground_0_0", "1GRAVEL_ground_0_0"):
+            with self.subTest(mesh=name):
+                hidden, remain = self.terrain_cut(name, [[2, 10, 3], [2, 10, 8], [8, 10, 8]])
+                self.assertEqual([[0, 0, 1]], hidden)
+                vertices, faces = remain
+                old = vertices["pos"][faces]
+                self.assertTrue(np.isnan(trackstitch._height_on(old, [[2.3, 3.8]])[0]))
+                self.assertTrue(np.isfinite(trackstitch._height_on(old, [[3, 6]])[0]))
+
+    def test_bridge_underpass_and_tunnel_cover_survive_but_ground_inside_the_vault_goes(self):
+        def face(y):
+            return [[2, y, -1], [2, y, 1], [5, y, 0]]
+        roof = [[0, 8, -4], [10, 8, 0], [0, 8, 4]]
+        for y, structure, vault, cut in [(0, "bridge", None, False), (12, "tunnel", None, False),
+                                         (5, "tunnel", roof, True), (12, "tunnel", roof, False),
+                                         (12, "", roof, False), (12, "", None, True), (12, None, None, False)]:
+            with self.subTest(y=y, structure=structure, roof=bool(vault)):
+                hidden, _ = self.terrain_cut("1ROAD_ground_0_0", face(y), structure, vault)
+                self.assertEqual(cut, bool(hidden))
+
+    def test_preview_highlights_only_the_overlapping_obstruction_inside_the_road(self):
+        preview = []
+        self.terrain_cut("1GRASS_ground_0_0", [[2, 10, 3], [2, 10, 8], [8, 10, 8]], preview=preview)
+        points = np.asarray(preview).reshape(-1, 3)
+        self.assertGreaterEqual(len(points), 3)
+        self.assertLessEqual(points[:, 2].max(), 4)
+        np.testing.assert_allclose(points[:, 1], 10)
+
+    def test_portal_changes_level_at_the_mapped_end_in_either_click_order(self):
+        net = {"segments": [{"a": [0, 0], "b": [4.25, 0], "structure": ""},
+                            {"a": [4.25, 0], "b": [10, 0], "structure": "tunnel"}]}
+        for ends, expected in [([0, 10], [[0, 4.25, ""], [4.25, 10, "tunnel"]]),
+                               ([10, 0], [[0, 5.75, "tunnel"], [5.75, 10, ""]])]:
+            frame = trackstitch.Frame([[x, 0] for x in ends], [8, 8])
+            self.assertEqual(expected, trackstitch._levels(net, frame))
+
+    def test_large_terrain_face_spans_a_dip_between_its_corners(self):
+        frame = trackstitch.Frame([[0, 0], [5, 0], [10, 0]], [8] * 3)
+        heights = np.repeat([[12], [2], [12]], trackstitch.COLUMNS, axis=1)
+        record = [np.array([s, t, s, 10, t, 0, 1, 0, 0, 0, 0], dtype=float)
+                  for s, t in [(0, -2), (0, 2), (10, 0)]]
+        preview = []
+        trackstitch._terrain_parts(record, frame, heights, [[0, 10, ""]], [], trackstitch._strip_planes(frame, 10), preview)
+        self.assertTrue(preview, "The middle rises eight metres above the proposed road")
+
     def test_nearby_ranges_on_one_road_merge_but_other_roads_do_not(self):
         existing = stitch("old", 0, 10)
         self.assertTrue(trackstitch.meets(stitch("new", 11, 20), existing))

@@ -101,6 +101,7 @@ export class RoadMarkers {
   private band: THREE.LineSegments | null = null;
   private crossings: THREE.LineSegments | null = null;
   private blockers: THREE.LineSegments | null = null;
+  private stitchCut: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null;
   private bankArrows: THREE.LineSegments | null = null;
   private ranges: (THREE.LineSegments | THREE.Mesh)[] = [];
 
@@ -113,6 +114,7 @@ export class RoadMarkers {
     this.drawPins([]);
     this.drawCrossings([]);
     this.drawBlockers([]);
+    this.drawStitchCut([]);
     this.drawBankArrows(null, 0, 0);
     this.drawRanges([]);
     this.pinTexture?.dispose();
@@ -190,6 +192,25 @@ export class RoadMarkers {
     this.blockers.renderOrder = 13;
     this.blockers.frustumCulled = false;
     this.scene.add(this.blockers);
+    this.changed();
+  }
+
+  /** High terrain inside the proposed stitch, clipped at its edges and at tunnel roofs. */
+  drawStitchCut(triangles: number[]) {
+    if (this.stitchCut) {
+      this.scene.remove(this.stitchCut);
+      this.stitchCut.geometry.dispose();
+      this.stitchCut.material.dispose();
+      this.stitchCut = null;
+    }
+    if (triangles.length) {
+      const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(triangles, 3));
+      const material = new THREE.MeshBasicMaterial({color: "#ff9f43", transparent: true, opacity: .6,
+        side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+      this.stitchCut = new THREE.Mesh(geometry, material);
+      this.stitchCut.renderOrder = 8;
+      this.scene.add(this.stitchCut);
+    }
     this.changed();
   }
 

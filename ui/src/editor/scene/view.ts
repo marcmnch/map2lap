@@ -1260,6 +1260,7 @@ export class TrackView {
   }
   drawCrossings(places: Place[]) { this.roadMarkers.drawCrossings(places); }
   drawBlockers(places: Place[]) { this.roadMarkers.drawBlockers(places); }
+  drawStitchCut(triangles: number[]) { this.roadMarkers.drawStitchCut(triangles); }
   drawBankArrows(line: Place[] | null, half: number, high: number) { this.roadMarkers.drawBankArrows(line, half, high); }
   drawRanges(ranges: RangeDrawing[]) { this.roadMarkers.drawRanges(ranges); }
   setPinned(moved: (pin: number, x: number, z: number) => void, taken: (pin: number) => void) { this.roadMarkers.setPinned(moved, taken); }

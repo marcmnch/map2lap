@@ -9,7 +9,7 @@ import {StitchOptions} from "./StitchOptions";
 import type {ToolController} from "./toolHost";
 
 type Proposal = {stitch: Omit<StitchEdit, "id">; line: Place[]; auto: [number, number]; reason: string; marks: string;
-  deck_rows: number; rows: number; change: number; overlap: {left: number; right: number}; replaces: string[]};
+  deck_rows: number; rows: number; change: number; overlap: {left: number; right: number}; replaces: string[]; terrain_cut?: number[]};
 const decimetres = (value: number) => Math.round(value * 10) / 10;
 
 interface StitchArgs {name: string; view: TrackView; edits: TrackEdits; stitches: StitchEdit[]; enabled: boolean; onNote: (text: string | null) => void}
@@ -27,7 +27,7 @@ function useStitchTool({name, view, edits, stitches, enabled, onNote}: StitchArg
 
   const ask = async (pins: Place[], chosen: number | null) => {
     const mine = requests.next();
-    setBusy(true); setError(null);
+    setBusy(true); setProposal(null); setError(null);
     const result = await post<Proposal>(`/api/editor/${encodeURIComponent(name)}/stitch/way`,
       {base: edits.boundRevision(), points: pins, width: chosen, existing: stitches});
     if (!requests.current(mine)) return;
@@ -62,7 +62,8 @@ function useStitchTool({name, view, edits, stitches, enabled, onNote}: StitchArg
     view.drawPins(points.map(([x, z, y]) => [x, y, z]));
     const average = proposal ? (proposal.stitch.width[0] + proposal.stitch.width[1]) / 2 : 0;
     view.drawBand(proposal ? proposal.line : null, average);
-    return () => { view.drawPins([]); view.drawBand(null, 0); };
+    view.drawStitchCut(proposal?.terrain_cut ?? []);
+    return () => { view.drawPins([]); view.drawBand(null, 0); view.drawStitchCut([]); };
   }, [enabled, view, points, proposal]);
 
   const shown = width ?? (proposal ? decimetres((proposal.auto[0] + proposal.auto[1]) / 2) : null);
