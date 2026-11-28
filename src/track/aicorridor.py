@@ -17,6 +17,9 @@ CAR_HEIGHT = 2.0
 # OBJ tile/deck joins rounded separately can leave millimetre slits. Five millimetres is below a
 # tyre contact patch; wider discontinuities still interrupt the floor. Never weld obstacle gaps.
 ROAD_SEAM = 0.005
+# A split edge on float32 terrain can leave a sub-millimetre slit (Heiligenblut).
+# Limit both the transverse gap and the height difference of its two lips.
+AI_FLOOR_SEAM_M = 0.001
 
 
 def _swept_polygons(points, along, reach):
@@ -125,6 +128,46 @@ def _body_intervals(u, above):
     return left, right
 
 
+def abutment_seams(deck_edges, ground_edges):
+    """Triangles between coincident, independently rounded deck and approach outlines (AC XYZ). Pure."""
+    if not len(deck_edges) or not len(ground_edges):
+        return np.empty((0, 3, 3))
+    seams = []
+    low = ground_edges.min(axis=1)
+    high = ground_edges.max(axis=1)
+    for edge in deck_edges:
+        nearby = ground_edges[((low <= edge.max(axis=0) + ROAD_SEAM)
+                            & (high >= edge.min(axis=0) - ROAD_SEAM)).all(axis=1)]
+        axis = edge[1] - edge[0]
+        length = np.linalg.norm(axis)
+        if not len(nearby) or length <= ROAD_SEAM:
+            continue
+        axis /= length
+        stations = (nearby - edge[0]) @ axis
+        start = np.maximum(0., stations.min(axis=1))
+        end = np.minimum(length, stations.max(axis=1))
+        overlap = end > start
+        if not overlap.any():
+            continue
+        # Clip the longer border to the shorter one's projected overlap. Both ends must already
+        # meet in XYZ: a kerb, a real gap, or another carriageway below cannot supply this seam.
+        candidate = nearby[overlap]
+        span = stations[overlap]
+        limits = np.stack([start[overlap], end[overlap]], axis=1)
+        deck = edge[0] + limits[:, :, None] * axis
+        fraction = (limits - span[:, :1]) / (span[:, 1:] - span[:, :1])
+        ground = candidate[:, :1] + fraction[:, :, None] * (candidate[:, 1:] - candidate[:, :1])
+        gap = np.linalg.norm(ground - deck, axis=2).max(axis=1)
+        for d, g in zip(deck[gap <= ROAD_SEAM], ground[gap <= ROAD_SEAM]):
+            seams.extend(([d[0], d[1], g[1]], [d[0], g[1], g[0]]))
+    if not seams:
+        return np.empty((0, 3, 3))
+    tris = np.asarray(seams)
+    normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])[:, 1]
+    tris[normal < 0] = tris[normal < 0, ::-1]
+    return tris[abs(normal) > 1e-12]
+
+
 def built_span(patch, centre, side):
     """Width of the deck or stitch carrying the car, independent of surrounding ground. Pure."""
     levels = obj_to_kn5.road_levels(patch.built, centre[0], centre[2])
@@ -166,6 +209,26 @@ def _floor_interval(floors, tolerance):
 def floor_span(patch, centre, side, tolerance):
     """Connected floor interval, using the same prepared faces as the obstacle sweep. Pure."""
     return _floor_interval(floor_sections(patch, centre, side), tolerance)
+
+
+def _join_floor_slits(floors):
+    """Add cross sections across millimetre gaps so the car and obstacle tests see the same floor. Pure."""
+    if len(floors) < 2:
+        return floors
+    across = floors[:, :, 0]
+    row = np.arange(len(floors))
+    left = floors[row, across.argmin(axis=1)]
+    right = floors[row, across.argmax(axis=1)]
+    left = left[left[:, 0].argsort()]
+    starts = left[:, 0]
+    first = starts.searchsorted(right[:, 0] + 1e-9, side="right")
+    stop = starts.searchsorted(right[:, 0] + AI_FLOOR_SEAM_M, side="right")
+    seams = []
+    for i in np.flatnonzero(first < stop):
+        for other in left[first[i]:stop[i]]:
+            if abs(right[i, 1] - other[1]) <= AI_FLOOR_SEAM_M:
+                seams.append([right[i], other, right[i]])
+    return np.concatenate((floors, seams)) if seams else floors
 
 
 def _clip_half_plane(poly, distance):
@@ -247,7 +310,7 @@ def free_span(patch, centre, side, reach=0., grade=0., *, limits=None, barriers=
     lo, hi = (-np.inf, np.inf) if deck is None else deck
     if limits is not None:
         lo, hi = max(lo, -limits[1]), min(hi, limits[0])
-    floors = floor_sections(patch, centre, side)
+    floors = _join_floor_slits(floor_sections(patch, centre, side))
     span = _floor_interval(floors, 1e-9)
     if span is None:
         return None

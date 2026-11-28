@@ -24,7 +24,7 @@ class LaneCodeVersionTest(unittest.TestCase):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (15, "8839ddeef171b358a4ce1e0cbb83e68c750edc22e47d71723f65bd6736f9496a")
+        expected = (17, "7526f656551a774872e4bf848dde837dfcc244a6742e4f8e6a51c50593339655")
         self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
                          "Bump CODE_VERSION and update the pair for code changes. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
@@ -209,6 +209,36 @@ class AILineTest(unittest.TestCase):
             side = np.array([0., 0., 1.])
             np.testing.assert_allclose(fastlane._span(road, np.array([50., 0., 0.]), side, 50, (8.,8.))[:2], [-3.,3.])
             self.assertTrue(fastlane._fits_chord(road, np.array([1.5, 0., 0.]), np.array([3., 0., 0.]), 1.))
+
+    def test_ai_width_crosses_only_millimetre_seams_on_the_same_floor(self):
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        def strip(lo, hi, height):
+            points = np.array([[lo,height,-2.], [hi,height,-2.], [hi,height,2.], [lo,height,2.]])
+            return None, points, None, faces
+        for gap, step, expected in [(.00021, 0., 3.), (.001, .0003, 3.),
+                                    (.00101, 0., .4), (.00021, .05, .4)]:
+            with self.subTest(gap=gap, step=step):
+                roads = {"1ROAD_ground_a": strip(-3., .4, 0.), "1ROAD_ground_b": strip(.4+gap, 3., step)}
+                p, side = np.zeros(3), np.array([1., 0.])
+                patch = fastlane._local_roads(roads)(0., 0., 4)
+                np.testing.assert_allclose(fastlane.aicorridor.free_span(patch, p, side), [-3., expected])
+                if expected == 3.:
+                    x = .4 + gap/2
+                    wall = np.array([[[x, 0., -2.], [x, 1., 0.], [x, 0., 2.]]])
+                    blocked = fastlane.aicorridor.free_span(patch, p, side, barriers=wall)
+                    self.assertAlmostEqual(blocked[1], x)
+
+    def test_car_width_at_nearly_transverse_abutment(self):
+        # Looking across a nearly square abutment magnifies the millimetre OBJ rounding.
+        faces = np.array([[0,1,2],[0,2,3]])
+        deck = np.array([[-3.,0.,-4.],[-.20,0.,-4.],[.20,0.,4.],[-3.,0.,4.]])
+        for gap, step, fits in [(.001,0.,True),(.030,0.,False),(.001,.10,False)]:
+            with self.subTest(gap=gap, step=step):
+                ground = np.array([[-.20+gap,step,-4.],[3.,step,-4.],[3.,step,4.],[.20+gap,step,4.]])
+                road = fastlane._local_roads({'1ROAD_ground': (None,ground,None,faces),
+                                       '1ROAD_deck': (None,deck,None,faces)})
+                span = fastlane.aicorridor.free_span(road(0.,0.,2),np.array([.02,step,0.]),np.array([0.,1.]),limits=(1.,1.))
+                self.assertEqual(span is not None and min(-span[0],span[1]) >= 1.,fits)
 
     def test_export_uses_visible_road_edge_while_solver_keeps_physics_band(self):
         import surface

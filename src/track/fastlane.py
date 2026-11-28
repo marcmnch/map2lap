@@ -721,7 +721,7 @@ def _local_roads(roads, free=False):
     def patches(ix, iz, margin):
         low = np.array([ix, iz]) * cell
         picked = _RoadPatch()
-        barriers, boundaries, built_edges = [], [], []
+        barriers, boundaries, built_edges, ground_edges = [], [], [], []
         for name, (_, pos, _, faces) in near(*(low + cell / 2), cell / 2 + margin).items():
             face_low, face_high = bounds[name]
             hit = ((face_low <= low + cell + margin) & (face_high >= low - margin)).all(axis=1)
@@ -735,6 +735,8 @@ def _local_roads(roads, free=False):
                     boundaries.append(edge[nearby])
                     if name.startswith(aicorridor.BUILT):
                         built_edges.append(boundaries[-1])
+                    elif name.startswith(("1ROAD_ground", "1GRAVEL_ground")):
+                        ground_edges.append(boundaries[-1])
                 used, indices = np.unique(faces[hit], return_inverse=True)
                 picked[name] = None, pos[used], None, indices.reshape(-1, 3)
         picked.tooth_length = tooth_length
@@ -744,6 +746,11 @@ def _local_roads(roads, free=False):
         picked.built_edges = np.concatenate(built_edges) if built_edges else ()
         picked.edges = np.concatenate(boundaries) if boundaries else ()
         picked.barriers = np.concatenate(barriers) if barriers else ()
+        if built_edges and ground_edges:
+            seams = aicorridor.abutment_seams(picked.built_edges, np.concatenate(ground_edges))
+            if len(seams):
+                indices = np.arange(3 * len(seams)).reshape(-1, 3)
+                picked["1ROAD_ai_abutment"] = None, seams.reshape(-1, 3), None, indices
         floor = [pos[faces] for _, pos, _, faces in picked.values()]
         picked.floor = np.concatenate(floor) if floor else np.empty((0, 3, 3))
         return picked
