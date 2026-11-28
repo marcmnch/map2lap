@@ -161,7 +161,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                buried=0.0, lamp_region=None, country=None,
                walls=None, deck_context=None, ground=None, terrain_paint=True, cover_out=None, walk_cuts=(),
                signals=None, marks=None, roads_out=None, skin_margin=0.0, walks_raw=None, galleries=None,
-               aisles_out=None, wall_cuts=None):
+               aisles_out=None, wall_cuts=None, median_seams=None):
     """The chunks of one tile. wall_cuts: a list that gets the lines the ground is cut along (retaining_walls' cut_lines). cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -283,7 +283,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         elif deck_context is not None:          # the decks around the tile (roadmesh.deck's parapet test)
             deck_context.append(ch)
     if tunnels is not None:                     # TunnelProfiles: road surfaces and lines through tunnels
-        tch = _tunnel_chunks(tunnels, cells, (x0, y0, x1, y1), terrain_paint)
+        tch = _tunnel_chunks(tunnels, cells, (x0, y0, x1, y1), terrain_paint, median_seams)
         chunks.extend(tch)
         import roadmesh
         # (retaining walls: none in a tube either, its vault over them; between twin tunnels' carriageways one stood in
@@ -599,8 +599,14 @@ def sound_boxes(chunks):
         if c.get("tunnel") and not c.get("no_tube"):
             h = float(c.get("tunnel_h") or roadmesh.TUNNEL_H)
             short = h < roadmesh.TUNNEL_H - 0.01 or float(c.get("tunnel_len") or 1e9) < SOUND_SHORT_TUNNEL_M
-            lines.append((SOUND_TUNNEL_OPEN if short else SOUND_TUNNEL, c["n"],
-                          float(c["w"]) + 2 * roadmesh.TUNNEL_SHOULDER, 0.5, h + 0.5))
+            kind = SOUND_TUNNEL_OPEN if short else SOUND_TUNNEL
+            if c.get("outer_rows"):
+                edges = np.asarray(c["outer_rows"])
+                widths = np.linalg.norm(edges[:,0,:2]-edges[:,1,:2],axis=1)
+                lines.extend((kind, c["n"][i:i+2], float((w+v)/2)+2*roadmesh.TUNNEL_SHOULDER, .5, h+.5)
+                             for i,(w,v) in enumerate(zip(widths,widths[1:])))
+            else:
+                lines.append((kind, c["n"], float(c["w"]) + 2 * roadmesh.TUNNEL_SHOULDER, 0.5, h + 0.5))
             n = np.asarray(c["n"], np.float64)[:, :3]
             for end, line in ((0, n), (1, n[::-1])):
                 if not short and (c.get("portal") or (False, False))[end] and len(line) >= 2:

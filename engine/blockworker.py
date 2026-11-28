@@ -316,7 +316,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
     near_roads = []                     # the ground carriageways near the tile (the median barriers': medians.tile_rows)
     aisles = set()                      # its parking aisles (parking.through_roads: the lots' stalls clear of the others)
-    chunks = roadsmod.build_tile(frame, tx, ty, cells, elev, urban, walks=walks, deck_context=ctx, bridges=bridges, widths=_s.widths,
+    median_seams = []
+    chunks = roadsmod.build_tile(frame, tx, ty, cells, elev, urban, walks=walks, median_seams=median_seams, deck_context=ctx, bridges=bridges, widths=_s.widths,
                                  walk_cuts=fuel_cuts,    # (the stations' made-up driveways: no sidewalk across them)
                                  props=props, lines=lines, wires=wires, town=town, park=park,
                                  left_hand=left_hand, mph=mph, buried=buried, lamp_region=lamp_region, country=country,
@@ -397,6 +398,9 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country, guardrail_rows,
                                                    tx, ty, deck_parts)
     guardrail_rows = roadsmod.tilt_rows_on_decks(guardrail_rows, deck_parts, bridges)
+    if median_seams:
+        import medians
+        guardrail_rows += medians.shared_rows(median_seams, box, country, guardrail_rows)
     mark("medians")
     pier_items = bridges.pier_items_in(box)
     P.pads = pads

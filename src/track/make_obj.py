@@ -199,6 +199,19 @@ def shutters_for_anchor(lat, lon):
     return buildings.region_style(lat, lon).shutters
 
 
+def shared_shell_xy(chunks, origin):
+    """World XY of a shared vault's CDAE vertices which meet its physical floor and roof cut. Pure."""
+    import roadmesh
+    xy = set()
+    shared = [c for c in chunks if c.get("outer_rows")]
+    for (left, right, _, _, _, z), c in roadmesh.ribbon_pairs(shared):
+        local = roadmesh.tube_rows(left, right, z, c, origin)[0][:,:,:2]
+        # CDAE stores the tile-local coordinates as float32 before shape_parts adds the tile origin.
+        world = local.astype(np.float32).astype(np.float64) + np.asarray(origin)[:2]
+        xy.update(map(tuple, world.reshape(-1, 2)))
+    return xy
+
+
 class Obj:
     """OBJ writer; positions in ENU (x east, y north, z up). Faces with relative (negative) indices as in the OBJ
     standard: the worker processes' tile part files can simply be concatenated."""
@@ -216,7 +229,7 @@ class Obj:
         self.mesh_facts = []
         self.source_ownership = {}
 
-    def add(self, name, mat, P, UV, T, N=None, owners=None, source_ids=None):
+    def add(self, name, mat, P, UV, T, N=None, owners=None, source_ids=None, exact_xy=None):
         """N: normals per vertex (ENU) or None (obj_to_kn5 makes them). owners: whose each triangle is, a number from self.listed
         or -1 for no one's."""
         fault = objectlist.problem(name, owners is not None)
@@ -254,6 +267,12 @@ class Obj:
                 # KN5 stores float32. Preserve the shared banked edge and its subdivisions
                 # through OBJ conversion, including very narrow junction triangles.
                 self.f.write("".join(f"v {x:.9g} {z:.9g} {-y:.9g}\n" for x, y, z in p.astype(np.float32)))
+            elif exact_xy:
+                # Match the adjoining deck's float32 conversion on the shared shell.
+                # Other objects in this material batch keep their own export precision.
+                self.f.write("".join(f"v {a:.9g} {c:.9g} {-b:.9g}\n" if (x,y) in exact_xy else
+                                     f"v {x:.3f} {z:.3f} {-y:.3f}\n"
+                                     for (x,y,z),(a,b,c) in zip(p,p.astype(np.float32))))
             else:
                 self.f.write("".join(f"v {x:.3f} {z:.3f} {-y:.3f}\n" for x, y, z in p))
             self.f.write("".join(f"vt {u:.4f} {v:.4f}\n" for u, v in uv))
@@ -948,6 +967,7 @@ def _scenery_tile(tx, ty, part_path):
     road_runs = data.get("road", {}).get("ownership")
     road_faces = (np.repeat([road_id for road_id, _count in road_runs],
                             [count for _road_id, count in road_runs]) if road_runs is not None else None)
+    shell_xy = shared_shell_xy(editor_chunks, data["tunnel"]["pos"]) if "tunnel" in data else None
     road_face_cursor = 0
     for what, parts_ in shapes:
         groups = {}
@@ -994,7 +1014,8 @@ def _scenery_tile(tx, ty, part_path):
             owners = np.concatenate([v for _p, _uv, _t, v, _s in parts])[T[:, 0]] if vertex is not None else None
             source_ids = (np.concatenate([ids for _p, _uv, _t, _v, ids in parts])
                           if all(ids is not None for _p, _uv, _t, _v, ids in parts) else None)
-            obj.add(f"{prefix}_{what}_{tag}_{tx}_{ty}", mat, P, UV, T, owners=owners, source_ids=source_ids)
+            obj.add(f"{prefix}_{what}_{tag}_{tx}_{ty}", mat, P, UV, T, owners=owners, source_ids=source_ids,
+                    exact_xy=shell_xy if what=="tunnel" else None)
             tris[prefix] = tris.get(prefix, 0) + len(T)
     if road_faces is not None and road_face_cursor != len(road_faces):
         raise ValueError("Road face ownership has extra triangles")

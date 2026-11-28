@@ -24,6 +24,11 @@ class TunnelScanTest(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         np.testing.assert_array_equal(chunks[0]["n"], [[1, 3, -2], [5, 7, -6]])
 
+    def test_roof_holes_count_wall_shoulders_as_support_and_ignore_deeper_roads(self):
+        from roof_holes import unsupported
+        heights = np.array([[0., -4.], [np.nan, -4.], [np.nan, 8.]])
+        np.testing.assert_array_equal(unsupported(heights, np.full(3, 5.), np.zeros(3)), [False, True, True])
+
     def test_gap_is_physical_area_at_either_terrain_resolution(self):
         self.assertEqual(measure_tunnels.gap_area(3, 1), 3)
         self.assertEqual(measure_tunnels.gap_area(1, 2), 4)

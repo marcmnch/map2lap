@@ -165,9 +165,27 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   bumps): junction ends give way, abutments and the ground under a deck's ends from the lidar, decks meeting their
   approaches at their grade. Each rule's reason is in a comment at its place.
 
+### Shared tunnel bores
+
+Adjacent tunnel carriageways whose individual bores overlap can share a vault. The cross sections in
+`engine/roads/sharedtube.py` keep each mapped road axis and its banked outer edge. The opening starts where its
+whole width clears the mapped end rows. An earlier floor extends into the open approach. The inner edges meet at
+one 3D seam, with each adjoining strip owned by its road. The outside shoulders start at the actual floor edges
+and extend 1.20 m to the walls. The vault, both floors and their seam cross tile boundaries together. Shared
+shell vertices use the deck's float32 precision through OBJ export so a common edge stays coincident in KN5.
+
+The median barrier follows this seam at floor height, using the country's barrier models and their
+`1WALL_guardrailcol_` collision faces. The AI corridor reads those faces. The terrain cut takes the same floor and
+vault triangles as the road exporter. `tools/measure.py --roof-holes` measures unsupported area below each
+exported vault on a world-aligned 0.125 m grid, including physical shoulder support and adjoining OBJ tiles.
+
 ## Coordinates
 
 - BeamNG.Earth: a local ENU frame around the anchor (x east, y north, z up). Anchor = middle of the route or area.
+- Two kinds of height: elevation, grading and plans are geodetic; bridge and tunnel profiles and every mesh use the
+  frame's up, which rises off the ellipsoid by about d²/2R (8 cm at 1 km, 13 m at 13 km from the anchor). Compare
+  only one kind, converted at the same lat/lon (`frame.geodetic_to_enu`). Mixed in `roads.block_arch_raise`, the low
+  arches of Grafenstein's A2 underpasses, 13 km out, got 13 m pits before their portals.
 - OBJ and kn5: Y up, `(x, z_enu, -y_enu)`. kn5 stores UV v negated (like ksEditor).
 
 ## AI line

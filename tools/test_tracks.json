@@ -633,5 +633,37 @@
    "max_warp": 0.81,
    "max_warp_at_m": 25901.0
   }
+ },
+ "guillaumes_daluis": {
+  "title": "Guillaumes – Daluis Test",
+  "about": "Alpes-Maritimes, France: the D2202 through the Gorges de Daluis, 8.7 km: tunnels with bent portals, two one-way carriageways meeting at a portal, IGN road heights.",
+  "points": [
+   [
+    44.071543531372726,
+    6.85662666815449
+   ],
+   [
+    44.027544932645164,
+    6.81544625773563
+   ]
+  ],
+  "width": 100.0,
+  "long": true,
+  "reference": {
+   "off_road_m": 0,
+   "over_deck_spots": 6,
+   "max_over_deck": 0.261,
+   "length_m": 8779,
+   "over_05g_m": 205,
+   "lanes_over_05g_m": 397,
+   "max_g": 345.29,
+   "max_g_at_m": 2980.0,
+   "edges_m": 20,
+   "transitions": 42,
+   "max_g_transition": 345.29,
+   "warp_m": 11,
+   "max_warp": 0.47,
+   "max_warp_at_m": 2444.0
+  }
  }
 }

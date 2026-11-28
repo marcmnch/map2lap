@@ -36,6 +36,19 @@ def mods(roads_near, country="US", box=BOX, left_hand=False, mapped=()):
 
 
 class MedianTest(unittest.TestCase):
+    def test_shared_tunnel_wall_follows_the_common_edge_through_tile_border(self):
+        edge = np.array([[-30.,1.,4.],[30.,1.,10.]])
+        seam = (edge, np.ones(2), spec(), spec(d=-1))
+        rows = np.array(medians.shared_rows([seam], BOX, "FR", []))
+        halves = sum([medians.shared_rows([seam], box, "FR", []) for box in
+                      [(-128.,-128.,0.,128.), (0.,-128.,128.,128.)]], [])
+        np.testing.assert_allclose(halves, rows)
+        self.assertEqual(set(rows[:,0]), {guardrails.G_JERSEY})
+        np.testing.assert_allclose(rows[:,2], 1.)
+        np.testing.assert_allclose(rows[:,3], 7.+.1*rows[:,1])
+        self.assertLessEqual(np.diff(rows[:,1]).max(), 3.0001)
+        np.testing.assert_allclose(rows[[0,-1],1], [-28.5,28.5])
+
     def test_narrow_median_concrete_in_the_middle(self):
         m = mods(pair(2.0))
         self.assertGreater(len(m), 70)                     # ~256 m of 3 m modules

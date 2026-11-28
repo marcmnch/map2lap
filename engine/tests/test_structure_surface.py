@@ -7,6 +7,33 @@ from test_bridge_surfaces import roadmesh, top_at
 
 
 class StructureSurface(unittest.TestCase):
+    def test_shared_shoulder_keeps_the_exported_deck_edge_at_kn5_precision(self):
+        import tempfile
+        from pathlib import Path
+        from track import make_obj, obj_to_kn5
+        # The same local float32 CDAE vertex belongs to both meshes. At Weblinger
+        # rounding only the shoulder to millimetres reopened a 0.25 mm slit.
+        origin = np.array([-256., 0., 0.])
+        edges = np.array([[[-23.43762,56.56239,340.1],[-23.43762,38.81231,340.1]],
+                          [[-10.12347,56.54,340.2],[-10.12347,38.79,340.2]]])
+        chunk = dict(outer_rows=edges.tolist(),n=edges.mean(1).tolist(),fixed=True,tunnel=True,
+                     tube_only=True,w=18.,m="road_asphalt_2lane",portal=[True,True],tunnel_h=5.)
+        xyz = (edges[:,0]-origin).astype(np.float32).astype(float)+origin
+        points = np.vstack([xyz, xyz[0]+[1.,1.,0.]])
+        faces = np.array([[0,1,2]])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"t_-1_0.obj"
+            writer = make_obj.Obj(path)
+            try:
+                exact = make_obj.shared_shell_xy([chunk], origin)
+                for name in ("1ROAD_deck_asphalt", "1WALL_tunnel_tub_00_1"):
+                    writer.add(name,"asphalt",points,np.zeros((3,2)),faces,exact_xy=exact)
+            finally:
+                writer.close()
+            meshes = obj_to_kn5.read_obj(path)
+            np.testing.assert_array_equal(meshes["1ROAD_deck_asphalt"][1][:2],
+                                          meshes["1WALL_tunnel_tub_00_1"][1][:2])
+
     def test_cut_ground_shares_the_exported_diagonal(self):
         from scenery import structurecut
         # Heiligenblut: only the north-west triangle gets cut. Its neighbour used

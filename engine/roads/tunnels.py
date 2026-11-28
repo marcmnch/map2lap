@@ -20,6 +20,7 @@ from .walks import clip_polyline, densify, extras, simplify
 from .rows import attach_rows, continuations
 from .decks import CONCRETE_WALL_CLASSES, SECTION_MIN_M, TUNNEL_COVER, UNDER_DECK, _EndJoin, cover_roads, portal_cover
 from .bridges import BridgeProfiles, DECK_STEP, OBS_BLEND_DG, OBS_BLEND_MIN_M
+from .sharedtube import strip_samples, tile_rows, twin_tunnels
 from .deckmesh import _deck_look, _deck_tilt
 
 
@@ -48,13 +49,6 @@ ROAD_CAP_GAP_M = 0.5    # m a low arch's stone top stops short of a carriageway 
 ROAD_CAP_OVER_M = 1.0   # ... and its portal face reaches at most this far over that road
 TUNNEL_LOW_H = 3.6      # m: the lowest tube (floor to vault)
 MAJOR_LOW_H = 5.0       # m: ... on a major road (CONCRETE_WALL_CLASSES: road tunnels clear ~4.5 m, a truck ~4 m)
-
-
-TWIN_SHARE = 0.8        # a tunnel part beside another for this share of its length (their tubes overlapping) ...
-TWIN_DZ_M = 2.0         # ... with its floor within this of the other's: twin tubes, one tube round both (
-                        # the Route des Tamarins' two carriageways 9.5 m apart on Réunion, each an 11 m road in its own
-                        # tube, the tubes through each other's walls and portals)
-TWIN_STEP_M = 10.0
 
 
 def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M):
@@ -907,6 +901,14 @@ LOW_HOLE_STEP = 2.5         # ... the cut a terrain grid step further (the squar
 TUNNEL_HOLE_MARGIN = 0.5    # m around the tube a portal's terrain hole reaches (above, below and sideways)
 
 
+def _vault_limits(plan, parts, heights, mouths):
+    """Interior clearance and active portals from the roads reaching each shared front. Pure."""
+    th = min((heights or {}).get(parts[i][0],roadmesh.TUNNEL_H) for i in plan.indices)
+    ends = [any((mouths or {}).get(parts[plan.indices[j]][0], (True,True))[e ^ plan.reversed[j]]
+                for j in limits) for e,limits in enumerate(plan.limits)]
+    return th, ends
+
+
 def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, split=False):
     """Terrain cells to omit for tunnel parts (fid, spec, xy, floor, lon); u holds
     their corner heights on a square-spaced lattice about (cx, cy). A full tube's
@@ -924,12 +926,29 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, split=
     # cut whatever the height (the ground left between the carriageways sloped into the shared opening, its portal face
     # covering what is above)
     parts = list(parts)
-    n_own = len(parts)
-    parts += [(parts[i][0], parts[i][1]._replace(width=w), mid[:, :2], mid[:, 2], parts[i][4])
-              for i, j, mid, w in twin_tunnels([p for p in parts if np.isfinite(np.asarray(p[3])).all()]) if len(mid) >= 2]
+    plans = twin_tunnels(parts)
+    paired = {i for plan in plans for i in plan.indices}
+    for plan in plans:
+        th, ends = _vault_limits(plan, parts, heights, mouths)
+        low = th < roadmesh.TUNNEL_H-.05
+        yy,xx = np.indices(u.shape, dtype=float)
+        offset = 0. if low else .5
+        k, floor, station, length = strip_samples(plan.outer, (x0+(xx.ravel()+offset)*square),
+            (y0+(yy.ravel()+offset)*square), roadmesh.TUNNEL_SHOULDER + TUNNEL_HOLE_MARGIN)
+        reach = LOW_HOLE_M if low else LOW_HOLE_M+LOW_HOLE_STEP
+        opening = ((station<=reach)&ends[0]) | ((station>=length-reach)&ends[1])
+        if low:
+            low_samples.flat[k[opening]] = True
+        else:
+            iy,ix = np.unravel_index(k,u.shape)
+            corners = np.stack([u[np.minimum(iy+y,n-1),np.minimum(ix+x,n-1)] for x,y in ((0,0),(0,1),(1,0),(1,1))])
+            inside = (corners.max(0)>=floor-TUNNEL_HOLE_MARGIN)&(corners.min(0)<=floor+th+TUNNEL_HOLE_MARGIN)
+            mask.flat[k[inside|opening]] = True
     fast.require(88, "tunnel_holes")
     u = np.ascontiguousarray(u, np.float64)
-    for k_, (_fid, spec, xy, z, _lon) in enumerate(parts):
+    for i, (_fid, spec, xy, z, _lon) in enumerate(parts):
+        if i in paired:
+            continue
         xy = np.asarray(xy, np.float64)
         z = np.asarray(z, np.float64)
         if len(xy) < 2 or not np.isfinite(z).all():
@@ -937,24 +956,15 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, split=
         hw = spec.width / 2 + roadmesh.TUNNEL_SHOULDER + TUNNEL_HOLE_MARGIN
         th = (heights or {}).get(_fid, roadmesh.TUNNEL_H)       # heights: a low arch's tube (TunnelProfiles.heights)
         low = th < roadmesh.TUNNEL_H - 0.05
-        if k_ >= n_own and not low:     # a twin tube's mouths, whatever the height (the low arches' cut, no side reach)
-            m0, m1 = (mouths or {}).get(_fid, (True, True))
-            mouth_mask = np.zeros(u.shape, bool)
-            fast._ef.tunnel_holes(mouth_mask, u, float(x0), float(y0), float(square), np.ascontiguousarray(xy),
-                                  np.ascontiguousarray(z), float(hw), float(th), True, bool(m0), bool(m1),
-                                  float(TUNNEL_HOLE_MARGIN), float(LOW_HOLE_M + LOW_HOLE_STEP), 0.0, True)
-            mask |= mouth_mask
+        m0, m1 = (mouths or {}).get(_fid, (True, True))
         # Full tubes mark terrain cells directly. Low arches mark samples around
         # their mouth transitions; convert those to cells here, once, so the
         # ground writer does not widen every full-tube cut by another grid step.
-        m0, m1 = (mouths or {}).get(_fid, (True, True))
         target = low_samples if low else mask
         fast._ef.tunnel_holes(target, u, float(x0), float(y0), float(square), np.ascontiguousarray(xy),
                               np.ascontiguousarray(z), float(hw), float(th), bool(low), bool(m0), bool(m1),
                               float(TUNNEL_HOLE_MARGIN), float(LOW_HOLE_M if low else LOW_HOLE_M + LOW_HOLE_STEP),
                               float(ARCH_SIDE_M + 1.0), not low)
-    mask = spare_open_floors(mask, parts[:n_own], x0, y0, square)
-    low_samples = spare_open_floors(low_samples, parts[:n_own], x0, y0, square)
     if split:
         return mask, low_samples
     mask[:-1, :-1] |= (low_samples[:-1, :-1] | low_samples[1:, :-1] |
@@ -1017,8 +1027,24 @@ def arch_raise(parts, heights, px, py, z, mouths=None):
     fast.require(0, "arch_raise_part")
     px = np.ascontiguousarray(px, np.float64)
     py = np.ascontiguousarray(py, np.float64)
-    tubes = twin_spans(parts)
-    for fid, spec, xy, zf, _lon in parts:
+    plans = twin_tunnels(parts)
+    paired = {i for plan in plans for i in plan.indices}
+    for plan in plans:
+        th, ends = _vault_limits(plan, parts, heights, mouths)
+        if th >= roadmesh.TUNNEL_H-.05:
+            continue
+        margin = roadmesh.TUNNEL_SHOULDER + ARCH_SIDE_M
+        for tails in plan.tails:
+            for tail in tails:
+                if tail is not None:
+                    k,floor,_,_ = strip_samples(tail[:,[0,2]], px,py,margin)
+                    z[k] = np.minimum(z[k], floor-.02)
+        k,floor,s,length = strip_samples(plan.outer,px,py,margin)
+        mouth = ((s<=LOW_HOLE_M)&ends[0]) | ((s>=length-LOW_HOLE_M)&ends[1])
+        z[k] = np.where(mouth, np.minimum(z[k],floor-.02), np.maximum(z[k],floor+th+ARCH_SOIL_MIN))
+    for i,(fid, spec, xy, zf, _lon) in enumerate(parts):
+        if i in paired:
+            continue
         th = (heights or {}).get(fid)
         if th is None or th >= roadmesh.TUNNEL_H - 0.05:
             continue
@@ -1028,39 +1054,21 @@ def arch_raise(parts, heights, px, py, z, mouths=None):
             continue
         hw = spec.width / 2 + roadmesh.TUNNEL_SHOULDER + ARCH_SIDE_M
         m0, m1 = (mouths or {}).get(fid, (True, True))
-        pieces = [(xy, zf, m0, m1, LOW_HOLE_M)]
-        if fid in tubes:                # (a twin: raised under the shared tube, open past it)
-            s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
-            a, b = tubes[fid]
-            pieces = [(*_line_piece(xy, zf, s, a, b), m0 or a > 0.0, m1 or b < s[-1], LOW_HOLE_M)]
-            pieces += [(*_line_piece(xy, zf, s, u, v), True, True, math.inf) for u, v in ((0.0, a), (b, s[-1])) if v > u]
-        for pxy, pz, p0, p1, mouth_m in pieces:
-            if len(pxy) < 2:
-                continue
-            # the Rust kernel (per piece) on the points in its box
-            lo, hi = pxy.min(0) - hw, pxy.max(0) + hw
-            k = np.flatnonzero((px >= lo[0]) & (px <= hi[0]) & (py >= lo[1]) & (py <= hi[1]))
-            if len(k):
-                zk = np.ascontiguousarray(z[k])
-                fast._ef.arch_raise_part(zk, np.ascontiguousarray(px[k]), np.ascontiguousarray(py[k]),
-                                         np.ascontiguousarray(pxy), np.ascontiguousarray(pz), float(hw), float(th),
-                                         float(ARCH_SOIL_MIN), float(mouth_m), bool(p0), bool(p1))
-                z[k] = zk
+        # the Rust kernel (per piece) on the points in its box
+        lo, hi = xy.min(0) - hw, xy.max(0) + hw
+        k = np.flatnonzero((px >= lo[0]) & (px <= hi[0]) & (py >= lo[1]) & (py <= hi[1]))
+        if len(k):
+            zk = np.ascontiguousarray(z[k])
+            fast._ef.arch_raise_part(zk, np.ascontiguousarray(px[k]), np.ascontiguousarray(py[k]),
+                                     np.ascontiguousarray(xy), np.ascontiguousarray(zf), float(hw), float(th),
+                                     float(ARCH_SOIL_MIN), float(LOW_HOLE_M), bool(m0), bool(m1))
+            z[k] = zk
     return z
 
 
 def twin_spans(parts):
-    """{fid: (from, to)} the arc range (m along its line) of each twin tunnel part (twin_tunnels, among parts with
-    finite floors) under the tube round both: from the shared midline's first point to its last, projected on it.
-    Pure."""
-    fin = [p for p in parts if np.isfinite(np.asarray(p[3], np.float64)).all()]
-    out = {}
-    for i, j, mid, _w in twin_tunnels(fin):
-        for n in (i, j):
-            xy = np.asarray(fin[n][2], np.float64)[:, :2]
-            ends = sorted(_arc_on(xy, np.asarray(q, np.float64)) for q in (mid[0, :2], mid[-1, :2]))
-            out[fin[n][0]] = (ends[0], ends[1])
-    return out
+    """Covered arcs on the original tunnel parts, from the common transverse sections. Pure."""
+    return {parts[i][0]: span for plan in twin_tunnels(parts) for i, span in zip(plan.indices, plan.spans)}
 
 
 def _arc_on(xy, q):
@@ -1070,14 +1078,6 @@ def _arc_on(xy, q):
     t = np.clip(((q - a) * ab).sum(1) / l2, 0.0, 1.0)
     i = int(np.argmin(np.hypot(*(a + t[:, None] * ab - q).T)))
     return float(np.sqrt(l2[:i]).sum() + np.sqrt(l2[i]) * t[i])
-
-
-def _line_piece(xy, z, s, a, b):
-    """The piece of polyline xy (k, 2) with heights z (k,), s its arc lengths, from arc a to arc b: (xy, z), its ends
-    interpolated. Pure."""
-    inner = (s > a) & (s < b)
-    ss = np.r_[a, s[inner], b]
-    return np.c_[np.interp(ss, s, xy[:, 0]), np.interp(ss, s, xy[:, 1])], np.interp(ss, s, z)
 
 
 def tunnel_floor_at(parts, x, y):
@@ -1105,8 +1105,9 @@ def tunnel_floor_at(parts, x, y):
 
 
 def block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
-    """arch_raise for ground heights at the points (la, lo) of a block in the anchor-frame box (x0, y0, x1, y1),
-    the tunnels from the map cells under it. z as it was when the cells are not at hand."""
+    """arch_raise for geodetic ground heights z at the points (la, lo) of a block in the anchor-frame box
+    (x0, y0, x1, y1), the tunnels from the map cells under it; returns geodetic heights. z as it was when the cells
+    are not at hand."""
     try:
         x0, y0, x1, y1 = box
         cla, clo, _ = frame.enu_to_geodetic(np.array([x0, x1]), np.array([y0, y1]), np.zeros(2))
@@ -1120,9 +1121,17 @@ def block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
         parts = tunnels.parts(cells, box)
         if not parts or not tunnels.heights:
             return z
-        e, n, _ = frame.geodetic_to_enu(np.asarray(la, np.float64).ravel(), np.asarray(lo, np.float64).ravel(), 0.0)
-        return arch_raise(parts, tunnels.heights, np.asarray(e), np.asarray(n),
-                          np.asarray(z, np.float64).ravel(), getattr(tunnels, "mouths", None)).reshape(np.shape(z))
+        la = np.asarray(la, np.float64).ravel()
+        lo = np.asarray(lo, np.float64).ravel()
+        h = np.asarray(z, np.float64).ravel()
+        # The floors lie in the anchor's frame, which rises off the ellipsoid by about d²/2R: compared with geodetic
+        # heights, Grafenstein's A2 underpasses 13 km out got 13 m pits before their portals. Up is linear in the
+        # height at a fixed lat/lon, so the change made in the frame goes back exactly.
+        e, n, u0 = frame.geodetic_to_enu(la, lo, 0.0)
+        per_m = np.asarray(frame.geodetic_to_enu(la, lo, 1.0)[2], np.float64) - u0
+        u = u0 + per_m * h
+        raised = arch_raise(parts, tunnels.heights, np.asarray(e), np.asarray(n), u, getattr(tunnels, "mouths", None))
+        return (h + (raised - u) / per_m).reshape(np.shape(z))
     except Exception as ex:         # no raise rather than no block (a network error quietly; a bug where it shows)
         (log.debug if isinstance(ex, OSError) else log.warning)("arch raise: %s: %s", type(ex).__name__, ex)
         return z
@@ -1206,73 +1215,6 @@ def spare_carriageways(mask, parts, cells, frame, cx, cy, square):
     return out
 
 
-def _one_road(fa, xa, fb, xb):
-    """Whether tunnel parts a and b (fid, xy (k, 2)) are pieces of one road: the same feature's range or an end of
-    one at an end of the other. Pure."""
-    if str(fa).split("#")[0] == str(fb).split("#")[0]:
-        return True
-    ends = [np.asarray(xb, np.float64)[k, :2] for k in (0, -1)]
-    return any(np.hypot(*(np.asarray(xa, np.float64)[k, :2] - e)) < _EndJoin().tol for k in (0, -1) for e in ends)
-
-
-def _line_near(xy, other):
-    """Per point of xy (k, 2): (distance to the polyline other (m, 2), the nearest point on it, its index t along it
-    as a float segment index). Pure."""
-    a, b = other[:-1], other[1:]
-    d = b - a
-    L2 = np.maximum((d * d).sum(1), 1e-12)
-    out_d, out_q = np.empty(len(xy)), np.empty((len(xy), 2))
-    for i, p in enumerate(xy):
-        t = np.clip(((p - a) * d).sum(1) / L2, 0.0, 1.0)
-        q = a + t[:, None] * d
-        dd = np.hypot(*(q - p).T)
-        j = int(np.argmin(dd))
-        out_d[i], out_q[i] = dd[j], q[j]
-    return out_d, out_q
-
-
-def twin_tunnels(parts):
-    """Pairs of tunnel parts ([(fid, spec, xy, z, lon)]) side by side: [(i, j, midline (k, 3), width)] with i < j their
-    indices, the midline along part i (each point halfway to j's line, the floors' mean) and the width of a road
-    surface covering both carriageways (the tube round both: roadmesh.tunnel). Each part in one pair at most. Pure."""
-    import roadmesh
-    taken, out = set(), []
-    for i, (fa, sa, xa, za, _) in enumerate(parts):
-        if i in taken or len(xa) < 2:
-            continue
-        xa = np.asarray(xa, np.float64)
-        sj = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xa, axis=0).T))]
-        if sj[-1] < 1.0:
-            continue
-        ss = np.linspace(0.0, sj[-1], max(2, int(sj[-1] / TWIN_STEP_M) + 1))
-        P = np.c_[np.interp(ss, sj, xa[:, 0]), np.interp(ss, sj, xa[:, 1])]
-        Z = np.interp(ss, sj, np.asarray(za, np.float64))
-        for j in range(i + 1, len(parts)):
-            fb, sb, xb, zb, _ = parts[j]
-            if j in taken or len(xb) < 2 or _one_road(fa, xa, fb, xb):
-                continue
-            xb = np.asarray(xb, np.float64)
-            reach = (sa.width + sb.width) / 2 + 2 * roadmesh.TUNNEL_SHOULDER + 1.0      # their tubes would overlap
-            d, q = _line_near(P, xb)
-            near = d < reach
-            if near.mean() < TWIN_SHARE:
-                continue
-            tb = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xb, axis=0).T))]
-            _, qb = _line_near(q, xb)           # (q on xb: its floor by the arc to it)
-            sb_at = np.array([tb[k] + np.hypot(*(qb[n] - xb[k])) for n, k in enumerate(
-                [int(np.argmin(np.hypot(*(xb[:-1] - p).T) + np.hypot(*(xb[1:] - p).T))) for p in qb])])
-            zq = np.interp(sb_at, tb, np.asarray(zb, np.float64))
-            if np.abs(Z[near] - zq[near]).max() > TWIN_DZ_M:
-                continue
-            mid = np.c_[(P + q) / 2, (Z + zq) / 2]
-            k0, k1 = int(np.flatnonzero(near)[0]), int(np.flatnonzero(near)[-1])     # (where they run side by side)
-            width = float(np.median(d[near])) + (sa.width + sb.width) / 2
-            out.append((i, j, mid[k0:k1 + 1], width))
-            taken.update((i, j))
-            break
-    return out
-
-
 def _tunnel_bank(tunnels, xy):
     """Cross slope along the tunnel from the two connected approach plans. Pure given tunnels."""
     if not callable(getattr(tunnels, "plans_at", None)):
@@ -1287,12 +1229,73 @@ def _tunnel_bank(tunnels, xy):
     return np.interp(s, [0., s[-1]], [a if a is not None else b, b if b is not None else a])
 
 
-def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
+def _shared_chunks(plan, parts, tunnels, box, median_seams):
+    """Clip the vault and its supporting carriageways together. Keep each floor's source ID."""
+    import grading
+    lanes = [parts[i] for i in plan.indices]
+    ids = [str(p[0]) for p in lanes]
+    key = "shared:" + "+".join(sorted(ids))
+    height = min(getattr(tunnels, "height", lambda _: roadmesh.TUNNEL_H)(fid) for fid in ids)
+    mouths = [getattr(tunnels, "mouth", lambda _: (True, True))(fid)[::-1 if rev else 1]
+              for fid,rev in zip(ids,plan.reversed)]
+    def terminal_values(method, end):
+        values = [getattr(tunnels, method, lambda _: (None,None))(ids[j])[end ^ plan.reversed[j]]
+                  for j in plan.limits[end]]
+        return [float(v) for v in values if v is not None]
+
+    ups, caps, portals = [], [], []
+    for e in (0,1):
+        ups.append(max((v-grading.ROAD_LIFT for v in terminal_values("portal_ups", e)), default=None))
+        caps.append(min(terminal_values("cap_m", e), default=None))
+        portals.append(any(mouths[j][e] for j in plan.limits[e]))
+    length = float(np.linalg.norm(np.diff(plan.mid[:,:2],axis=0),axis=1).sum())
+
+    def floor(j, rows, ends, under):
+        fid,spec = lanes[j][:2]
+        base = str(fid).split("#")[0].rsplit(".",1)[0]
+        ch = _chunk(_deck_look(spec), spec.width, rows[:,1])
+        ch.update(fixed=True, tunnel=True, deck=True, no_tube=True, fid=base, surface_id=base+":"+str(fid),
+                  shared_floor=under, floor_rows=rows.tolist(), n=rows[:,1].tolist(), tunnel_h=height,
+                  end_rows=[rows[at,[0,2]].tolist() if end else None for at,end in zip((0,-1),ends)],
+                  ground_ends=ends, portal=ends, ends=roadmesh.part_ends(np.c_[lanes[j][2],lanes[j][3]]))
+        return ch
+
+    if median_seams is not None:
+        for j in range(len(lanes)-1):
+            axis = plan.rows[:,j,1]
+            other = plan.rows[:,j+1,1]
+            gap = np.linalg.norm(other[:,:2]-axis[:,:2],axis=1)-(lanes[j][1].width+lanes[j+1][1].width)/2
+            median_seams.append((plan.rows[:,j,0], gap, lanes[j][1], lanes[j+1][1]))
+
+    chunks = []
+    for rows, ends in tile_rows(plan.mid, plan.rows, box):
+        outer = rows[:,[-1,0],[0,2]]
+        mid = outer.mean(1)
+        width = np.linalg.norm(outer[:,0,:2]-outer[:,1,:2], axis=1)
+        tube = _chunk(TUNNEL, width.max(), mid)
+        tube.update(fixed=True, tunnel=True, tube_only=True, deck=False, surface_id=key, n=mid.tolist(),
+                    outer_rows=outer.tolist(), tunnel_h=height, tunnel_len=length,
+                    concrete=any(p[1].cls in CONCRETE_WALL_CLASSES for p in lanes),
+                    portal=[bool(e and p) for e,p in zip(ends,portals)], portal_up=ups, cap_m=caps)
+        chunks.append(tube)
+        for j, tails in enumerate(plan.tails):
+            terminals = [bool(e and mouth and tail is None) for e,mouth,tail in zip(ends,mouths[j],tails)]
+            chunks.append(floor(j, rows[:,j], terminals, True))
+    for j, tails in enumerate(plan.tails):
+        for end, tail in enumerate(tails):
+            if tail is None:
+                continue
+            for rows, ends in tile_rows(tail[:,1], tail, box):
+                terminals = [bool(e==end and at and mouths[j][e]) for e,at in enumerate(ends)]
+                chunks.append(floor(j, rows, terminals, False))
+    return chunks
+
+
+def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True, median_seams=None):
     """The chunks of the tunnels crossing the tile box `exact`: the road surface ("deck", "tunnel": the tube is
     built around it, roadmesh.tunnel) and its lines, every one "fixed" at the floor's heights; a surface chunk
     ending at its part's end carries "portal": [start is one, end is one]. Twin tunnels (twin_tunnels): their surfaces
-    are floors without a tube ("no_tube"), and one "tube_only" chunk along their midline (not drawn as a road) carries
-    the tube round both, with the first's portals. Their heights: the floor's, ROAD_LIFT over its grading profile."""
+    are floors without a tube ("no_tube"), and the shared vault and both shoulders use those same outer floor rows. Their heights: the floor's, ROAD_LIFT over its grading profile."""
     import grading
     import roadmesh
     out = []
@@ -1312,17 +1315,15 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
                             # outside 97th Street's arch)
                             out.append(_chunk(look, w, c))
     parts = [p for p in tunnels.parts(cells, exact) if np.isfinite(p[3]).all()]
-    twins = twin_tunnels(parts)
-    twinned = {k for i, j, _, _ in twins for k in (i, j)}
     banks = [_tunnel_bank(tunnels, xy) for _, _, xy, _, _ in parts]
     common = continuations([(np.c_[xy, z + grading.ROAD_LIFT], spec.width/2, bank)
                             for (_, spec, xy, z, _), bank in zip(parts, banks)])
     jobs = []                                   # (fid, its ends, [(look, width, line)])
-    for i, j, mid, width in twins:              # the tube round both, with the first's portals
-        mid = np.c_[mid[:, :2], mid[:, 2] + grading.ROAD_LIFT]
-        if len(mid) >= 2:
-            jobs.append((parts[i][0], (mid[0, :2], mid[-1, :2]), [({**TUNNEL, "tunnel": True, "tube_only": True}, width, mid)],
-                         parts[i][1]))
+    lifted = [(fid,spec,xy,np.asarray(z)+grading.ROAD_LIFT,lon) for fid,spec,xy,z,lon in parts]
+    twins = twin_tunnels(lifted, banks, common)
+    twinned = {i for plan in twins for i in plan.indices}
+    for plan in twins:
+        out.extend(_shared_chunks(plan, lifted, tunnels, exact, median_seams))
     for n, (fid, spec, xy, z, lon) in enumerate(parts):
         pts = np.c_[xy, np.asarray(z, np.float64) + grading.ROAD_LIFT]
         look = _deck_look(spec)
@@ -1331,7 +1332,7 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
         matched = [common.get((n, e)) for e in (0, 1)]
         floor = {**look, "deck": True, "tunnel": True, "mouths": mouths, "connected": matched,
                  "no_tube": n in twinned, "floor_bank": bank}
-        lines = [(floor, spec.width, pts)]
+        lines = [] if n in twinned else [(floor, spec.width, pts)]
         for look, w, line in extras(spec, pts, lon):
             if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"]):     # (no ground beside a deck)
                 lines.append((look, w, line))

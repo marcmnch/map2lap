@@ -20,7 +20,8 @@ def volumes(deck_parts, chunks, junction_materials=()):
         rows, _, _, _, _, _, _, _, _, section, _ = roadmesh.tube_rows(left, right, z, chunk, (0., 0., 0.))
         # Project the actual faceted vault down to its banked floor. This includes a shared tube's median.
         roof = rows[2:-2]
-        head = np.broadcast_to(section[2:-2, 1, None], roof.shape[:2])
+        head = (section[2:-2,:,1] if section.ndim == 3 else
+                np.broadcast_to(section[2:-2,1,None], roof.shape[:2]))
         base = roof.copy()
         base[:, :, 2] -= head
         idx = np.arange(head.size).reshape(head.shape)

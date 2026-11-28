@@ -22,7 +22,7 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
 import sys
 import types
 
-from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, tunnels, walls, build
+from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, sharedtube, tunnels, walls, build
 
 from .style import (
     BUILT, CENTRE, DRAIN, EDGE_DECAL, EDGE_DECAL_AT, EDGE_DECAL_GAP_M, EDGE_LINE, EDGE_LINE_CLASSES, GUTTER,
@@ -91,7 +91,7 @@ class _Package(types.ModuleType):
     only here would change nothing and a test of it would pass without testing."""
 
     def __setattr__(self, name, value):
-        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, tunnels, walls, build,):
+        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, sharedtube, tunnels, walls, build,):
             if hasattr(part, name):
                 setattr(part, name, value)
         super().__setattr__(name, value)

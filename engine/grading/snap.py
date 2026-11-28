@@ -163,15 +163,11 @@ def _twin_trimmed(secs):
     parts = [(secs[n][0], secs[n][1], np.asarray(secs[n][2], np.float64), np.asarray(secs[n][3], np.float64), 0.0)
              for n in cov]
     out = list(secs)
-    for i, j, _mid, _w in roadsmod.twin_tunnels(parts):
-        for a, b in ((i, j), (j, i)):
-            xa, xb = parts[a][2], parts[b][2]
-            ub = xb[-1] - xb[0]
-            ub = ub / max(float(np.hypot(*ub)), 1e-9)
-            t = (xa - xb[0]) @ ub                   # along b, from its start
-            keep = (t >= 0.0) & (t <= float((xb[-1] - xb[0]) @ ub))
-            if keep.sum() >= 2 and not keep.all():
-                fid, spec, xy, z, kind = secs[cov[a]]
-                k = np.flatnonzero(keep)
-                out[cov[a]] = (fid, spec, np.asarray(xy)[k[0]:k[-1] + 1], np.asarray(z)[k[0]:k[-1] + 1], kind)
+    for plan in roadsmod.twin_tunnels(parts):
+        for j, i in enumerate(plan.indices):
+            fid, spec, _, _, kind = secs[cov[i]]
+            axis = plan.rows[:,j,1]
+            if plan.reversed[j]:
+                axis = axis[::-1]
+            out[cov[i]] = (fid, spec, axis[:,:2], axis[:,2], kind)
     return out

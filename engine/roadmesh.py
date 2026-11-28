@@ -143,6 +143,13 @@ def ribbons(chunks, sources=None):
         p = np.asarray(c["n"], np.float64)
         if len(p) < 2:
             continue
+        edges = c.get("floor_rows") or c.get("outer_rows")
+        if edges:
+            rows = np.asarray(edges, np.float64)
+            dist = np.r_[0., np.linalg.norm(np.diff(p[:,:2],axis=0),axis=1).cumsum()]
+            out[k] = (rows[:,0,:2], rows[:,-1,:2], dist/float(c.get("tl") or 10.),
+                      c["m"], layer_of(c), p[:,2])
+            continue
         if c.get("deck") and c.get("fixed"):
             xy, s, z = _resample(p, DRAPE_STEP, keep_vertices=True)
             if len(xy) < 2:
@@ -232,7 +239,7 @@ def trim_overlaps(rb, context=()):
                        np.asarray(z, np.float64), c))
     out = []
     for n, ((left, right, v, m, layer, z), c) in enumerate(rb):
-        if z is None:
+        if z is None or c.get("floor_rows"):
             out.append(((left, right, v, m, layer, z), c))
             continue
         own = c.get("fid", ("n", n))
@@ -524,13 +531,17 @@ def off_level(draped, plans, tunnels):
         line = np.asarray(c["n"], np.float64)
         half = float(c["w"]) / 2 + TUNNEL_SHOULDER + LOW_PORTAL_SIDE
         th = float(c.get("tunnel_h") or TUNNEL_H)
-        for a, b in zip(line[:-1], line[1:]):
+        edges = np.asarray(c.get("outer_rows", []))
+        widths = np.linalg.norm(edges[:,0,:2]-edges[:,1,:2],axis=1)/2 if len(edges) else None
+        for j, (a, b) in enumerate(zip(line[:-1], line[1:])):
             d = b[:2] - a[:2]
             l2 = float(d @ d)
             if l2 <= 1e-12:
                 continue
             along = ((q - a[:2]) @ d) / l2
             side = q - a[:2] - along[:, None] * d
+            if widths is not None:
+                half = widths[j]+np.clip(along,0.,1.)*(widths[j+1]-widths[j])+TUNNEL_SHOULDER+LOW_PORTAL_SIDE
             vault = a[2] + np.clip(along, 0.0, 1.0) * (b[2] - a[2]) + th
             hit = (along >= 0) & (along <= 1) & ((side * side).sum(1) <= half * half) & (top > vault)
             held[cand[hit]] = True
@@ -920,8 +931,14 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
                 for point in (L[at], C[at], R[at]):
                     point[2] -= bank[at] * ((point[:2] - row_tilt[0][at]) @ u[at])
             if joins is not None and c["ground_ends"][at]:
-                row3 = np.array([a, centre, b], np.float32).astype(np.float64) + origin
+                actual = np.asarray(c["floor_rows"][at])-origin if c.get("floor_rows") else [a, centre, b]
+                row3 = np.asarray(actual, np.float32).astype(np.float64) + origin
                 joins.extend(row3[[[0, 1], [1, 2]]].tolist())
+        if c.get("floor_rows"):
+            # Both halves meet at an identical 3D edge. Reapplying the bank or taking
+            # the middle of the widened end row would move the mapped road's centre.
+            L, C, R = (np.asarray(c["floor_rows"]) - origin).transpose(1,0,2)
+            row_tilt = None
         quads(L, C, 0.0, across / 2, v * DECK_TOP_V, v * DECK_TOP_V, surface,
               np.array([0.0, 0.0, 1.0]))
         quads(C, R, across / 2, across, v * DECK_TOP_V, v * DECK_TOP_V, surface,
@@ -1671,7 +1688,7 @@ def tube_rows(left, right, z, c, origin):
     portal = c.get("portal") or (False, False)
     left, right, z = left.copy(), right.copy(), z.copy()
     for at, nb in ((0, 1), (-1, -2)):
-        if portal[0 if at == 0 else 1] or len(left) < 2:
+        if c.get("outer_rows") or portal[0 if at == 0 else 1] or len(left) < 2:
             continue
         for arr in (left, right):
             t = arr[at] - arr[nb]
@@ -1688,6 +1705,17 @@ def tube_rows(left, right, z, c, origin):
     stone = low and not c.get("concrete")
     mat = 3 if stone else 5                               # (its portal faces: 2, the stone in daylight; a full
                                                         # tube's inside: 5, TUNNEL_INNER)
+    if c.get("outer_rows"):
+        edges = np.asarray(c["outer_rows"])
+        hw = lw/2 + TUNNEL_SHOULDER
+        section = np.stack([_tunnel_section(w, th, low) for w in hw], axis=1)
+        bank = (edges[:,0,2]-edges[:,1,2])/lw
+        z = edges[:,:,2].mean(1)
+        rows = np.empty((*section.shape[:2], 3))
+        rows[:,:,:2] = mid + u*section[:,:,:1]
+        rows[:,:,2] = z + section[:,:,1] + bank*section[:,:,0]
+        rows[[0,-1]] = edges.transpose(1,0,2)
+        return rows-origin, mid, u, z, hw, th, low, stone, mat, section, bank
     sec = _tunnel_section(hw, th, low)
     k, m = len(mid), len(sec)
     rows = np.empty((m, k, 3))
@@ -1708,7 +1736,7 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
     walls and the avalanche galleries' roofs (_galleries). (positions, tris, uvs, materials, tri material index) or
     None. objects receives the retaining walls' and parapets' ownership records. Pure apart from objects."""
     tc = [c for c in chunks if c.get("tunnel") and not c.get("no_tube")]     # (twins: one tube_only round both)
-    rb = [(r, c) for r, c in zip(ribbons(tc), tc) if r[5] is not None] if tc else []
+    rb = [(r, c) for r, c in ribbon_pairs(tc) if r[5] is not None]
     if not rb and not walls and not galleries:
         return None
     P, T, UV, M = [], [], [], []           # M: per T entry its material index (0 concrete, 1 lamps, 2 stone, 3 dark stone,
@@ -1717,7 +1745,8 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
     if galleries:
         nv = _galleries(galleries, np.asarray(origin, np.float64), P, T, UV, M, nv)
     for (left, right, v, _, _, z), c in rb:
-        rows, mid, u, z, hw, th, low, stone, mat, sec, bank = tube_rows(left, right, z, c, origin)
+        rows, mid, u, z, hw, th, low, stone, mat, sections, bank = tube_rows(left, right, z, c, origin)
+        sec = sections[:,0] if sections.ndim == 3 else sections
         k, m = len(mid), len(sec)
         # inward: towards the tube's axis (a point th / 2 over the floor's centre)
         axis = np.c_[mid, z + th / 2] - origin
@@ -1756,6 +1785,7 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
                 continue
             # the face: from the opening's outline out to a frame PORTAL_FRAME wider and higher, both sides
             inner = rows[:, at]
+            sec = sections[:,at] if sections.ndim == 3 else sections
             o = sec.copy()
             up, side = (LOW_PORTAL_UP, LOW_PORTAL_SIDE) if low else (PORTAL_FRAME, PORTAL_FRAME)
             if pup is not None:     # to the ground over the portal (TunnelProfiles.portal_ups); a low arch's at least
@@ -1846,7 +1876,8 @@ def _tunnel_lamps(P, T, UV, M, nv, mid, u, z, hw, origin):
         zc = float(np.interp(sc, s, z))
         uu = u[j]
         for side in (-1.0, 1.0):
-            e = p + uu * side * (hw - TUNNEL_LAMP_IN)
+            width = np.interp(sc, s, hw) if np.ndim(hw) else hw
+            e = p + uu * side * (width - TUNNEL_LAMP_IN)
             quad = [[*(e + t * a * TUNNEL_LAMP_L / 2), zc + h + b * TUNNEL_LAMP_W / 2] for a in (-1, 1) for b in (-1, 1)]
             q = np.asarray(quad, np.float64) - origin
             P.append(q)

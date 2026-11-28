@@ -1,6 +1,7 @@
 """Tunnels ("tunnels through terrain need to be added"): the floor profile, the tube mesh and the
 terrain block's holes at the portals."""
 import sys
+import types
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import geodesy  # noqa: E402
 import grading  # noqa: E402
 import roadmesh  # noqa: E402
 import roads  # noqa: E402
@@ -453,6 +455,23 @@ class ArchRaise(unittest.TestCase):
         self.assertAlmostEqual(out[1], 10.0 + 4.0 + roads.ARCH_SOIL_MIN, msg="under the tube: over the vault")
         self.assertAlmostEqual(out[2], 10.0 + 4.0 + roads.ARCH_SOIL_MIN, msg="the other twin too")
 
+    def test_far_from_the_anchor_the_ground_meets_the_floor_in_its_frame(self):
+        """(block_arch_raise) the callers' ground heights are geodetic, a tunnel's floor lies in the anchor's frame,
+        which rises off the ellipsoid by about d²/2R: 13 m at 13 km. Mixed, Grafenstein's A2 underpasses got 13 m pits
+        before their portals. In one frame: the mouth at the floor, the vault under its soil, the rest as it was."""
+        frame = geodesy.EnuFrame(46.6, 14.5)
+        la, lo, _ = frame.enu_to_geodetic(np.array([13001.0, 13015.0, 13015.0]), np.array([0.0, 0.0, 20.0]), 0.0)
+        e, _, u0 = frame.geodetic_to_enu(la, lo, 0.0)
+        per_m = frame.geodetic_to_enu(la, lo, 1.0)[2] - u0
+        h = (432.0 - u0) / per_m                    # the ground 432 m up in the frame, as geodetic heights
+        xy = np.array([[e[0] - 1.0, 0.0], [e[0] + 29.0, 0.0]])
+        part = ("a", Spec(8.0, "paved", False, "trunk"), xy, np.array([430.0, 430.0]), 0.0)
+        tunnels = types.SimpleNamespace(parts=lambda cells, box: [part], heights={"a": 5.0}, mouths={"a": (True, True)})
+        out = roads.block_arch_raise(tunnels, lambda key: None, frame, la, lo, h, (12980.0, -30.0, 13040.0, 30.0))
+        u = frame.geodetic_to_enu(la, lo, out)[2]
+        np.testing.assert_allclose(u[:2], [430.0 - 0.02, 430.0 + 5.0 + roads.ARCH_SOIL_MIN], rtol=0, atol=0.002)
+        self.assertEqual(out[2], h[2], "beside it as it was")
+
 
 class Sections(unittest.TestCase):
     """A long 'tunnel' cut by its cover (Central Park's 79th Street Transverse, 683 m in the map: a sunken road with
@@ -543,13 +562,96 @@ class TwinTunnels(unittest.TestCase):
     def test_found_with_a_midline_and_a_width_round_both(self):
         tw = roads.twin_tunnels(self.parts())
         self.assertEqual(len(tw), 1)
-        i, j, mid, width = tw[0]
-        self.assertEqual((i, j), (0, 1))
+        plan = tw[0]
+        mid = plan.mid
+        self.assertEqual(plan.indices, [0, 1])
         self.assertTrue(np.allclose(mid[:, 1], 4.75))
-        self.assertAlmostEqual(width, 9.5 + 11.0)
+        np.testing.assert_allclose(np.linalg.norm(np.diff(plan.outer[:,:,:2], axis=1), axis=2), 9.5 + 11.0)
         self.assertAlmostEqual(float(mid[0, 2]), 10.0, places=6)
         self.assertEqual(roads.twin_tunnels(self.parts(gap=40.0)), [], "apart: two tubes")
         self.assertEqual(roads.twin_tunnels(self.parts(dz=5.0)), [], "one over the other: two tubes")
+
+    def test_shared_front_uses_both_complete_floor_rows_in_any_order(self):
+        for start in (0., 3., 25.):
+            parts = self.parts(length=100.)
+            parts[1][2][-1, 0] = start
+            for a in (1, -1):
+                for b in (1, -1):
+                    ways = [(f, sp, xy[::d], z[::d], lon) for (f,sp,xy,z,lon), d in zip(parts,(a,b))]
+                    for ordered in (ways, ways[::-1]):
+                        plan, = roads.twin_tunnels(ordered)
+                        np.testing.assert_allclose(plan.outer[[0,-1], :, 0], [[start,start],[100.,100.]], atol=1e-8)
+
+    def test_skew_front_supported_across_each_banked_floor_and_tile_seam(self):
+        parts = self.parts(gap=12., length=100.)
+        parts[1] = ("b", parts[1][1]._replace(width=10.),
+                    np.array([[100.,13.],[55.,12.],[12.,10.]]), np.array([11.,10.5,10.]), 0.)
+        class Profiles:
+            def parts(self, cells, exact):
+                return parts
+        from unittest.mock import patch
+        with patch("roads.tunnels._tunnel_bank", side_effect=lambda _, xy: np.full(len(xy), .04 if xy[0,0]==0 else -.02)):
+            tiles = [roads._tunnel_chunks(Profiles(), [], box) for box in
+                     ((-50.,-50.,50.,100.), (50.,-50.,150.,100.))]
+        for chunks in tiles:
+            tube, = [c for c in chunks if c.get("tube_only")]
+            floors = [np.asarray(c["floor_rows"]) for c in chunks if c.get("shared_floor")]
+            self.assertEqual(len(floors), 2)
+            np.testing.assert_allclose(floors[0][:, 0], floors[1][:, -1], atol=1e-8)
+            roof = np.asarray(tube["outer_rows"])
+            np.testing.assert_allclose(roof[:,0], floors[1][:,0])
+            np.testing.assert_allclose(roof[:,1], floors[0][:,-1])
+            line = parts[1][2]
+            self.assertGreaterEqual(np.min((roof[0,:,:2]-line[-1]) @ (line[-2]-line[-1])), -1e-7)
+        t = [next(c for c in chunks if c.get("tube_only")) for chunks in tiles]
+        np.testing.assert_allclose(t[0]["outer_rows"][-1], t[1]["outer_rows"][0])
+        self.assertEqual(t[0]["portal"], [True,False])
+        self.assertEqual(t[1]["portal"], [False,True])
+
+    def test_exported_shared_floor_has_one_support_and_both_road_owners(self):
+        from scenery import structurecut
+        parts = self.parts(gap=12.5, length=100.)
+        parts[1][2][-1,0] = 3.
+        class Profiles:
+            def parts(self, cells, box):
+                return parts
+            def cap_m(self, fid):
+                return (2.,4.) if fid=="a" else (6.,1.5)
+            def portal_ups(self, fid):
+                return (3.,4.) if fid=="a" else (6.,2.)
+        chunks = roads._tunnel_chunks(Profiles(), [], (-10.,-30.,110.,50.))
+        tube, = [c for c in chunks if c.get("tube_only")]
+        self.assertEqual(tube["cap_m"], [1.5,4.])
+        owners = []
+        pos, faces, *_ = roadmesh.deck(chunks,(0.,0.,0.),ownership=owners)
+        self.assertEqual({fid for _,_,fid in owners}, {"a","b"})
+        support = pos[faces]
+        volume, head = structurecut.volumes([], chunks)
+        self.assertAlmostEqual(volume[:,:,0].min(),3.)
+        self.assertAlmostEqual(volume[:,:,0].max(),100.)
+        wall, tri, *_ = roadmesh.tunnel(chunks,(0.,0.,0.))
+        shell = wall[tri]
+        # Probe inside each road, the median halves and both concrete shoulders, away from
+        # tessellation edges. Decorations, backs of portals and the vault cannot support wheels.
+        floor = np.concatenate((support,shell[shell[:,:,2].max(1)<12.]))
+        for x in (3.01,55.1,99.98):
+            for y in (-6.1,-3.2,5.71,6.37,12.51,18.7):
+                a,b,c = floor[:,:,:2].transpose(1,0,2)
+                v,w,d = b-a,c-a,np.array([x,y])-a
+                cross = lambda u,v: u[:,0]*v[:,1]-u[:,1]*v[:,0]
+                det = cross(v,w)
+                u = cross(d,w)/np.where(abs(det)>1e-9,det,1.)
+                t = cross(v,d)/np.where(abs(det)>1e-9,det,1.)
+                self.assertEqual(((abs(det)>1e-9)&(u>=0)&(t>=0)&(u+t<=1)).sum(),1,(x,y))
+
+    def test_three_parallel_carriageways_have_one_vault_and_two_seams(self):
+        parts = self.parts()
+        f, sp, xy, z, lon = parts[0]
+        parts.append(("c", sp, xy+[0.,19.], z, lon))
+        for order in (parts, parts[::-1], [parts[2],parts[0],parts[1]]):
+            plan, = roads.twin_tunnels(order)
+            self.assertEqual([order[i][0] for i in plan.indices], ["a","b","c"])
+            np.testing.assert_allclose(plan.rows[:,:-1,0], plan.rows[:,1:,2])
 
     def test_pieces_of_one_tube_are_no_twins(self):
         # a 1 m low arch at the portal, then the full tube: every point of the short piece lies by the long one

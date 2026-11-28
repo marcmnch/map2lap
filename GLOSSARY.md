@@ -313,6 +313,10 @@ _Avoid_: ramp, lead-in
 **Portal**:
 The mouth of a tunnel.
 
+**Shared tunnel bore**:
+One vault over adjacent mapped tunnel carriageways. Its portals span the supported overlap of their floors, which
+meet at a shared median edge.
+
 **Retaining wall and parapet**:
 A retaining wall supports a cut/level step; a parapet borders a falling road edge (`roads/walls.py`). The Editor changes
 whole-wall texture or cap height with fixed feet, never the terrain cut (`app/trackwalls.py`).

@@ -875,6 +875,7 @@ def main():
     ap.add_argument("--from", dest="start", type=float)
     ap.add_argument("--to", dest="end", type=float)
     ap.add_argument("--reference", action="store_true", help="save the values as the new reference")
+    ap.add_argument("--roof-holes", action="store_true", help="only the unsupported area under each exported tunnel vault")
     ap.add_argument("--holes", action="store_true", help="only the gaps in the ground over the whole built area")
     ap.add_argument("--profile", action="store_true", help="only the surfaces of --from..--to apart: deck and ground per lane")
     ap.add_argument("--across", help="--profile's lanes: m off the line, + right, comma separated (default -3,-2,0,2,3)")
@@ -904,6 +905,13 @@ def main():
         import generator
         for t in tracks:
             generator.finish_obj(t, test.get(t, {}).get("title"))
+    if a.roof_holes or not any((a.walls, a.holes, a.profile, a.surface, a.start is not None, a.end is not None)):
+        from roof_holes import measure_roofs
+        for t in tracks:
+            roofs = measure_roofs(os.path.join(HERE, "out", "tracks", t))
+            print(f"{t} tunnel roof holes (m2): {json.dumps(roofs)}", flush=True)
+        if a.roof_holes:
+            return
     if a.walls:
         for t in tracks:
             report_walls(t)

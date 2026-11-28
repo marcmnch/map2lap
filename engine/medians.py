@@ -6,7 +6,7 @@ lines); they are rare along medians (none along I-95 in Baltimore, the A2 near U
 one-way carriageways run side by side: its type by the median's width (pavement edge to edge, as drawn) and the
 country's practice (STYLES, from aerials and street photos of real places), none where the median is wide.
 Openings: no module within OPENING_M of any other road's pavement (median crossovers, ramps and their gores, crossing
-roads), none in any carriageway, none in tunnels (only ground parts and decks carry one). On a bridge only where its
+roads), none in any carriageway, the joined floors of a common tunnel carry the barrier at their shared edge. On a bridge only where its
 two decks are one slab (roadmesh.MEDIAN_JOIN_M: no parapets between them), at the decks' height; decks further apart
 have their own parapets.
 
@@ -147,6 +147,47 @@ def modules(roads_near, box, left_hand=False, country=None, mapped_rows=(), deck
         np.asarray(style(country), np.float64).reshape(-1, 6),
         [0.0 if left_hand else 1.0, MAX_GAP_M, OPENING_M, MAPPED_REACH_M, MODULE_M, roadmesh.MEDIAN_JOIN_M],
         [float(v) for v in box]), np.float64)
+
+
+def shared_rows(seams, box, country, mapped):
+    """Country-style barrier modules on the joined floors' actual 3D seam, owned by midpoint. Pure."""
+    segments = _mapped_segments(mapped)
+    rows = []
+    for line, gap, a, b in seams:
+        arc = np.r_[0.0, np.linalg.norm(np.diff(line[:, :2], axis=0), axis=1).cumsum()]
+        if arc[-1] < 1e-8:
+            continue
+        # The physical models are 3 m long. Space their centres at most one model apart,
+        # including at a portal or tile boundary (the entire source line owns the phase).
+        count = max(1, int(np.ceil(arc[-1] / MODULE_M)))
+        stations = np.linspace(0.0, arc[-1], count + 1)
+        ends = np.column_stack([np.interp(stations, arc, dim) for dim in line.T])
+        mid = (ends[:-1] + ends[1:]) / 2
+        flags = flags_of(a) | flags_of(b)
+        col = (2 if flags & 8 else 3 if flags & 16 else 1) if flags & 32 else (5 if flags & 8 else 4)
+        widths = np.interp((stations[:-1] + stations[1:]) / 2, arc, gap)
+        mods, za, zb = [], [], []
+        for i in np.flatnonzero(
+            (mid[:, 0] >= box[0]) & (mid[:, 1] >= box[1]) & (mid[:, 0] < box[2]) & (mid[:, 1] < box[3])
+        ):
+            w = widths[i]
+            kind = next((r[col] for r in style(country) if w <= r[0]), NONE)
+            if not kind:
+                continue
+            if len(segments):
+                vec = segments[:, 2:] - segments[:, :2]
+                t = np.clip(((mid[i, :2] - segments[:, :2]) * vec).sum(1) / np.maximum((vec * vec).sum(1), 1e-12), 0, 1)
+                near = np.linalg.norm(segments[:, :2] + t[:, None] * vec - mid[i, :2], axis=1) < MAPPED_REACH_M
+                # A guardrail on a bridge over the tunnel belongs to that other road.
+                if any(abs(mapped[j][3] - mid[i, 2]) < 1.0 for j in np.flatnonzero(near)):
+                    continue
+            spread = max(0.25, w / 2 - 0.75) if kind == RAILS else 0.25
+            mods.append([kind, 0, *ends[i, :2], *ends[i + 1, :2], 0.0, 0.0, spread])
+            za.append(ends[i, 2])
+            zb.append(ends[i + 1, 2])
+        if mods:
+            rows.extend(np.round(fast._ef.median_rows(np.asarray(mods), np.asarray(za), np.asarray(zb)), 4).tolist())
+    return rows
 
 
 def tile_rows(frame, roads_near, box, elev, left_hand=False, country=None, mapped_rows=(), decks=()):
