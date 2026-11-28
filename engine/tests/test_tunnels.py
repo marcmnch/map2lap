@@ -363,6 +363,18 @@ class ApproachTest(unittest.TestCase):
         self.assertIsNone(ha)
         self.assertTrue((hb <= before[1] + 1e-9).all(), "the approach only lowered")
         self.assertEqual(len(floor), len(s))
+
+    def test_surveyed_approaches_anchor_both_portals_above_terrain_dips(self):
+        s = np.arange(0., 33., 4.)
+        sa = s[1:]
+        points = np.c_[sa, np.zeros(len(sa))]
+        before = (sa, np.full(len(sa), 82.), points, np.full(len(s), 100.))
+        after = (sa, np.full(len(sa), 88.), points, np.full(len(s), 104.))
+        floor, kinds, approaches = roads.approach_floor(s, np.full(len(s), 125.), before, after)
+        np.testing.assert_allclose(floor, 100. + s / 8)
+        np.testing.assert_allclose(approaches[0], 100.)
+        np.testing.assert_allclose(approaches[1], 104.)
+        self.assertTrue(np.any(kinds > 0))
         self.assertEqual(len(kinds), len(s))
 
     def test_an_approach_on_the_hull_stays(self):

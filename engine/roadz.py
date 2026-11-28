@@ -1001,6 +1001,62 @@ class RoadZ:
                 self._enu.popitem(last=False)
         return got
 
+    def ign_approach(self, frame, xy, half):
+        """Surveyed pavement along xy outward from a mapped tunnel mouth, in DEM datum metres."""
+        lat, lon, _ = frame.enu_to_geodetic(*xy[0], 0.)
+        if not self.enabled or "ign" not in sources_at(lat, lon, False):
+            return None
+        key = mapcells.cell_of(float(lat), float(lon))
+        lines = self.lines("ign", key)
+        if lines is None or not len(lines):
+            return None
+        seg, segz, owners, vertices = self._segments(frame, "ign", key, lines)
+        # Only accept the surface road sharing the IGN tunnel's own endpoint. A
+        # parallel hillside road or a bridge crossing over the mouth can be closer.
+        starts, ends = lines.off[:-1], lines.off[1:] - 1
+        tips = np.r_[starts, ends]
+        other = np.r_[ends, starts]
+        adjacent = np.r_[starts + 1, ends - 1]
+        ids = np.tile(np.arange(len(lines)), 2)
+        tangent = vertices[adjacent] - vertices[tips]
+        tangent /= np.maximum(np.linalg.norm(tangent, axis=1)[:, None], 1e-9)
+        direction = np.gradient(xy, axis=0)
+        direction /= np.maximum(np.linalg.norm(direction, axis=1)[:, None], 1e-9)
+        distance = np.linalg.norm(vertices[tips] - xy[0], axis=1)
+        tunnel = np.flatnonzero((lines.level[ids] < 0) & (distance <= half + MATCH_REACH_M))
+        # At a unique mouth the outward road sharing its node determines the
+        # connection below. The last segment underground can bend at that node.
+        # Keep the tunnel heading check when several ends are within reach.
+        if len(tunnel) > 1:
+            tunnel = tunnel[tangent[tunnel] @ direction[0] < -MATCH_COS]
+        if len(tunnel) != 1:
+            return None
+        node = tips[tunnel[0]]
+        chosen = np.zeros(len(lines), bool)
+        along = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+        travelled = 0.
+        while travelled <= along[-1] + half:
+            forward = direction[min(np.searchsorted(along, travelled), len(xy) - 1)]
+            joined = np.all(lines.lonlat[tips] == lines.lonlat[node], axis=1)
+            options = np.flatnonzero(joined & (lines.level[ids] >= 0) & ~chosen[ids]
+                                     & (tangent @ forward > MATCH_COS))
+            if len(options) != 1:
+                break
+            end = options[0]
+            owner = ids[end]
+            chosen[owner] = True
+            run = vertices[starts[owner]:ends[owner] + 1]
+            travelled += np.linalg.norm(np.diff(run, axis=0), axis=1).sum()
+            node = other[end]
+        if not chosen.any():
+            return None
+        z, _ = fast._ef.roadz_match(np.ascontiguousarray(xy), np.ascontiguousarray(direction), seg, segz,
+                                    chosen[owners].astype(np.uint8), half + MATCH_REACH_M, MATCH_COS)
+        if not np.isfinite(z[0]):
+            return None
+        offset = self._local_offset("ign", [(key, lines, vertices)], xy, frame)
+        return z - offset if offset is not None else None
+
     def observed(self, frame, xy, half, level, name="", info=None):
         """Heights (m, geodetic like dem.sample: on our DEM's datum) at the points xy (k, 2) of a map road part in the
         anchor frame, its carriageway half width `half`, level > 0 a bridge, 0 ground, < 0 a tunnel, `name` its map

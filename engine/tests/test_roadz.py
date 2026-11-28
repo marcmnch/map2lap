@@ -250,6 +250,42 @@ class ObservedTest(unittest.TestCase):
         self.assertIsNone(rz.observed(FRAME, xy, 4.0, 1), "a ground road gives no deck height")
         self.assertIsNotNone(rz.observed(FRAME, xy, 4.0, 0))
 
+    def test_portal_uses_only_the_surveyed_road_joined_to_the_tube(self):
+        tube = self.src_line([-25, 0], [0, 0], [np.nan, np.nan], -1)
+        deck = self.src_line([0, 8], [0, 0], [104, 104], 1)
+        road = self.src_line([8, 24], [0, 0], [104, 105], 0)
+        nearby = self.src_line([0, 24], [1, 1], [80, 80], 0)
+        q = np.c_[np.arange(0., 25., 4.), np.ones(7)]
+        rz = provider_with(roadz.Lines.build([tube, deck, road, nearby]))
+        rz._local_offset = lambda *args: 0.
+        z = rz.ign_approach(FRAME, q, 3.5)
+        self.assertIsNotNone(z)
+        self.assertAlmostEqual(z[0], 104., places=3)
+        self.assertAlmostEqual(z[-1], 105., places=2)
+        rz = provider_with(roadz.Lines.build([tube, nearby]))
+        self.assertIsNone(rz.ign_approach(FRAME, q, 3.5))
+
+    def test_bend_inside_portal_keeps_its_unique_surveyed_exit(self):
+        tube = self.src_line([-24, 0], [20, 0], [np.nan, np.nan], -1)
+        road = self.src_line([0, 24], [0, 0], [104, 104], 0)
+        fork = self.src_line([0, 24], [0, 4], [104, 108], 0)
+        crossing = self.src_line([0, 24], [1, 1], [90, 90], 1)
+        missing = self.src_line([0, 24], [0, 0], [np.nan, np.nan], 0)
+        q = np.c_[np.arange(0., 25., 4.), np.ones(7)]
+        for label, outside, query, valid in (
+                ("shared node", [road, crossing], q, True), ("two exits", [road, fork], q, False),
+                ("unconnected", [crossing], q, False), ("outside reach", [road], q + [0, 12], False),
+                ("no measurements", [missing], q, False), ("no IGN lines", [], q, False)):
+            with self.subTest(label=label):
+                rz = provider_with(roadz.Lines.build([tube, *outside] if outside else []))
+                rz._local_offset = lambda *args: 0.
+                z = rz.ign_approach(FRAME, query, 4.)
+                if valid:
+                    self.assertIsNotNone(z)
+                    np.testing.assert_allclose(z, 104.)
+                else:
+                    self.assertIsNone(z)
+
     def test_off(self):
         bridge = self.src_line(np.linspace(-35, 35, 15), np.zeros(15), np.full(15, 20.0), 1)
         rz = provider_with(roadz.Lines.build([bridge]))
@@ -324,6 +360,14 @@ class BridgeOverrideTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE, "earthfast roadz kernels")
 class GradingOverrideTest(unittest.TestCase):
+    def test_ign_ground_heights_on_fine_french_terrain(self):
+        key = mapcells.cell_of(44.0566, 6.8508)
+        g = grading._Planner(FRAME, FakeMD(overpass()), flat_elev)
+        g.dem = type("D", (), {"coarse_at": staticmethod(lambda la, lo: False)})()
+        roadz.PROVIDER = StubProvider(lambda xy, s: np.full(len(xy), 99.), level=0)
+        self.assertIsNotNone(g._obs(key))
+        self.assertIsNotNone(g._obs(None, np.array([[6.8508, 44.0566], [6.851, 44.057]])))
+
     def setUp(self):
         self.old = roadz.PROVIDER
 

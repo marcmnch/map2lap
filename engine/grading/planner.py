@@ -356,15 +356,19 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         return out
 
     def _obs(self, key, lonlat=None):
-        """plan_roads' obs: the measured heights of ground roads (roadz.PROVIDER, level 0) where cell key's (or the
-        part's) elevation is only the coarse global model (dem.coarse_at): on lidar terrain the DTM is the better
-        height (decimetres; BD TOPO's Z is 1.5-2.5 m), so None there, as when roadz is off."""
+        """Ground-road observations in IGN coverage and on coarse terrain elsewhere."""
         import roadz
         prov = roadz.PROVIDER
         if prov is None or not prov.enabled:
             return None
         if not (self._coarse(key) if key is not None else self._coarse_ll(lonlat)):
-            return None
+            if key is not None:
+                west, south, east, north = key.bounds()
+                lon, lat = (west + east) / 2, (south + north) / 2
+            else:
+                lon, lat = lonlat[len(lonlat) // 2][:2]
+            if "ign" not in roadz.sources_at(lat, lon, False):
+                return None
 
         def obs(xy, spec):
             try:

@@ -249,24 +249,35 @@ def approach_floor(s, g, before=None, after=None):
     after: (arc lengths from the portal outward, > 0; their ground), or None): (floor, kinds) at the tunnel's samples,
     and (before, after) the hull at the approaches' samples (None where none). Pure."""
     s, g = np.asarray(s, np.float64), np.asarray(g, np.float64)
+    # A surveyed road joined to the tunnel supplies its portal height. Terrain on
+    # that approach can lie under the pavement (a shelf road or a portal on a deck).
+    surveyed = [app[3] if app is not None and len(app) > 3 else None for app in (before, after)]
+    if any(z is not None for z in surveyed):
+        g = g.copy()
+        for end, z in zip((0, -1), surveyed):
+            if z is not None:
+                g[end] = z[0]
     S, G, nb, na = [s], [g], 0, 0
-    if before is not None and len(before[0]):
+    if before is not None and len(before[0]) and surveyed[0] is None:
         sb, gb = np.asarray(before[0], np.float64), np.asarray(before[1], np.float64)
         S.insert(0, s[0] - sb[::-1])
         G.insert(0, gb[::-1])
         nb = len(sb)
-    if after is not None and len(after[0]):
+    if after is not None and len(after[0]) and surveyed[1] is None:
         sa, ga = np.asarray(after[0], np.float64), np.asarray(after[1], np.float64)
         S.append(s[-1] + sa)
         G.append(ga)
         na = len(sa)
     floor, kinds = tunnel_sections(np.concatenate(S), np.concatenate(G))
     k = len(s)
-    return (floor[nb:nb + k], np.asarray(kinds)[nb:nb + k],
-            (floor[:nb][::-1] if nb else None, floor[nb + k:] if na else None))
+    hulls = [floor[:nb][::-1] if nb else None, floor[nb + k:] if na else None]
+    for i, (app, z) in enumerate(zip((before, after), surveyed)):
+        if z is not None:
+            hulls[i] = np.where(np.isfinite(z[1:]), z[1:], app[1])
+    return floor[nb:nb + k], np.asarray(kinds)[nb:nb + k], tuple(hulls)
 
 
-def approach_samples(apps, step, ground_fn):
+def approach_samples(apps, step, ground_fn, frame=None, half=0., local=False):
     """portal_approaches' (before, after) resampled every step m, the portal left out, with their ground (ground_fn(xy
     (m, 2)) -> (m,)): each (arc lengths from the portal, ground, points (m, 2)) or None. Pure given ground_fn."""
     import grading
@@ -279,7 +290,21 @@ def approach_samples(apps, step, ground_fn):
         if len(q) < 2:
             out.append(None)
             continue
-        out.append((sa[1:], np.asarray(ground_fn(q[1:]), np.float64), q[1:]))
+        app = (sa[1:], np.asarray(ground_fn(q[1:]), np.float64), q[1:])
+        if frame is not None:
+            import roadz
+            provider = roadz.PROVIDER
+            if provider is not None and provider.enabled:
+                try:
+                    z = provider.ign_approach(frame, q, half)
+                    if z is not None:
+                        if local:
+                            la, lo, _ = frame.enu_to_geodetic(q[:, 0], q[:, 1], 0.)
+                            z = np.where(np.isfinite(z), frame.geodetic_to_enu(la, lo, np.nan_to_num(z))[2], np.nan)
+                        app += (z,)
+                except Exception as ex:
+                    log.debug("surveyed tunnel approach: %s", ex)
+        out.append(app)
     return tuple(out)
 
 
