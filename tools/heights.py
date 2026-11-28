@@ -681,8 +681,8 @@ class PlanSteps:
             setattr(planner._Planner, name, step)
         pins = ends._Ends._pins
 
-        def pinned(me, parts, ids, ext):
-            got = pins(me, parts, ids, ext)
+        def pinned(me, parts, ids, ext, portal_lows):
+            got = pins(me, parts, ids, ext, portal_lows)
             for j, fid in enumerate(ids):
                 if got is not None and any(v is not None for v in got[j]):
                     self.pins.setdefault(planner.road_id(fid), set()).add(tuple(None if v is None else round(float(v), 2) for v in got[j]))

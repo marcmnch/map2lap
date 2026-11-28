@@ -1362,6 +1362,22 @@ class WorldConventionTest(unittest.TestCase):
 
 
 class RetainingWallTest(unittest.TestCase):
+    def test_parapet_keeps_both_ground_parts_of_a_tunnel_road_clear(self):
+        spec = roads.Spec(7., "paved", False, "secondary")
+        def road(fid, x, y, z):
+            return fid, spec, np.column_stack([x, y, np.full(len(x), z)]), LON
+
+        upper = road("upper", [0, 140], [0, 0], 20.)
+        before = road("lower", [30, 30], [-20, 20], 10.)
+        after = road("lower", [110, 110], [-20, 20], 10.)
+        for order in ([before, after], [after, before]):
+            walls = roads.retaining_walls(FRAME, [upper, *order], lambda la, lo: np.full(np.shape(la), 10.),
+                                          (-10., -30., 150., 30.))
+            runs = [w["base"][:, 0] for w in walls if w.get("parapet") and np.min(w["top"]) > 20.]
+            self.assertTrue(any(run.min() < 70 < run.max() for run in runs))
+            for crossing in (30, 110):
+                self.assertFalse(any(run.min() < crossing < run.max() for run in runs))
+
     def _walls(self, ground_n):
         """retaining_walls beside a primary road along y = 0 (x 0..200) at 10 m, the ground ground_n(north m) + 10."""
         spec = roads.road_specs(features([[(0.0, 0.0), (200.0, 0.0)]], ["primary"]), None)[0]

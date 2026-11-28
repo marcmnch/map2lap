@@ -57,43 +57,6 @@ class Profile(unittest.TestCase):
 
 
 class Holes(unittest.TestCase):
-    def test_cut_road_before_a_portal_is_restored_unless_its_apron_is_drawn(self):
-        # Griffen's west portal had no apron (no mouth); the guard kept the cut cells over where it would lie open:
-        # 0 to 4.2 m out, the carriageway's width, sky between the road and the tube.
-        part = ("t#1", Spec(7.0, "paved", False, "primary", False), line(0, 20), np.full(6, 10.0), 0.0)
-        holes = np.zeros((3, 3), bool)
-        holes[0, 0] = True                              # the cell x -4..-2, y -2..0: in front of the portal
-        u = np.full((3, 3), 10.0)
-        for mouths, area in (({"t#1": (True, True)}, 0.0), ({"t#1": (False, True)}, 4.0)):
-            with self.subTest(mouths=mouths):
-                footprints = ground.tunnel_footprints([part], mouths=mouths)
-                p, t, _ = ground.fill_tunnel_cut_edges(holes, u, -4.0, -2.0, 2.0, footprints)
-                got = sum(abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2 for a, b, c in p[t])
-                self.assertAlmostEqual(got, area, delta=0.01)
-
-    def test_a_tube_bending_at_a_vertex_holds_the_point_outside_its_bend(self):
-        # Griffen's Kollmanntunnel: 2.2 m inside the east portal, 3.9 m off the axis, the point lay past the end of one
-        # segment (1.008) and before the next (-0.007): outside both, terrain patches in the tube up to its vault.
-        line = np.array([[0.0, 0.0], [4.0, 0.0], [8.0, 0.4]])
-        segments = ground._footprint_segments([(line, 7.0, np.zeros(3), 6.8, ground.tunnel_roof_profile(7.0, 6.8))])
-        q = np.array([4.05, -3.9])
-        self.assertTrue(ground._inside_footprint(q, segments, 2.0))
-        self.assertFalse(ground._inside_footprint(np.array([8.5, 0.4]), segments, 2.0), "past the tube's end")
-
-    def test_restored_ground_never_reaches_into_the_vault(self):
-        # Griffen's portals: a patch whose centre lay just over the vault near its wall had corners under it, triangles
-        # of ground through the tube's ceiling. Every point put back lies outside the opening.
-        holes = np.zeros((3, 3), bool)
-        holes[0, 0] = True                              # the cell x 2..4, 5.6..7.6 off the axis: across the vault's edge
-        u = np.full((3, 3), 5.1)                        # (a patch's centre 6.725 m out: vault 5.04 m; its inner corner
-        r, v = ground.tunnel_roof_profile(7.0, 6.8)     # 6.6 m out: vault 5.23 m)
-        tube = [(np.array([[0.0, 0.0], [10.0, 0.0]]), 7.0, np.zeros(2), 6.8, (r, v))]
-        p, t, _ = ground.fill_tunnel_cut_edges(holes, u, 2.0, 5.6, 2.0, tube)
-        self.assertGreater(len(t), 0)
-        pts = p[np.unique(t)]
-        inside = (np.abs(pts[:, 1]) < 7.0) & (pts[:, 2] < np.interp(np.abs(pts[:, 1]), r, v) - 1e-6)
-        self.assertFalse(inside.any(), pts[inside][:3])
-
     def test_low_arch_sample_holes_are_distinct_from_full_tube_cells(self):
         xy = np.array([[0.0, 0.0], [30.0, 0.0]])
         part = ("low", Spec(7.0, "paved", False, "residential"),
@@ -105,59 +68,6 @@ class Holes(unittest.TestCase):
         self.assertTrue(low.any())
         cells = low[:-1, :-1] | low[1:, :-1] | low[:-1, 1:] | low[1:, 1:]
         self.assertTrue(cells.any())
-
-    def test_cut_cell_keeps_ground_outside_the_tunnel_wall(self):
-        # A wall at y=1.25 crosses a 2 m cell. Removing the whole cell leaves
-        # visible sky from the wall to its y=2 edge; its outer part is ground.
-        holes = np.zeros((3, 3), bool)
-        holes[0, 0] = True
-        u = np.full((3, 3), 10.0)
-        footprint = [(np.array([[0.0, 0.5], [2.0, 0.5]]), 0.75)]
-        p, t, owners = ground.fill_tunnel_cut_edges(holes, u, 0.0, 0.0, 2.0, footprint)
-        self.assertGreater(len(t), 0)
-        self.assertTrue((p[t, 1] >= 1.25 - 1e-9).all())
-        self.assertTrue((owners == 0).all())
-        self.assertAlmostEqual(sum(abs((b[0] - a[0]) * (c[1] - a[1]) -
-                                       (b[1] - a[1]) * (c[0] - a[0])) / 2
-                                   for a, b, c in p[t]), 1.5, delta=0.01)
-
-    def test_cut_ground_above_curved_vault_is_restored(self):
-        # At 6.2 m the vault has narrowed well inside its 5 m wall width.
-        # Keeping the whole 5 m footprint open leaves a sky wedge beside it.
-        holes = np.zeros((4, 2), bool)
-        holes[0, 0] = True
-        holes[2, 0] = True
-        u = np.full((4, 2), 6.2)
-        profile = ground.tunnel_roof_profile(5.0, 6.8)
-        tube = [(np.array([[0.0, 0.0], [2.0, 0.0]]), 5.0,
-                 np.array([0.0, 0.0]), 6.8, profile)]
-        p, t, owner = ground.fill_tunnel_cut_edges(holes, u, 0.0, 0.0, 2.0, tube)
-        self.assertTrue((owner == 2).any(), "terrain above the narrowing vault must close the side wedge")
-        self.assertFalse((owner == 0).any(), "terrain over the centre of the opening must stay cut")
-
-    def test_cut_cell_outside_every_tube_is_restored(self):
-        holes = np.zeros((3, 3), bool)
-        holes[0, 0] = True
-        u = np.full((3, 3), 10.0)
-        footprint = [(np.array([[10.0, 0.0], [20.0, 0.0]]), 1.0)]
-        p, t, owners = ground.fill_tunnel_cut_edges(holes, u, 0.0, 0.0, 2.0, footprint)
-        self.assertEqual(len(t), 2)
-        self.assertTrue((owners == 0).all())
-
-    def test_terrain_cell_beside_a_tube_stays_when_only_its_neighbour_is_cut(self):
-        # A 2 m cell beside the wall has no tunnel under it. The hole kernel already
-        # marks whole cells; expanding each mark to four neighbours exposes the sky.
-        n, sq = 64, 2.0
-        xs = -n * sq / 2 + np.arange(n) * sq
-        X, _ = np.meshgrid(xs, xs)
-        u = np.where(X < 0, 10.0, 10.0 + X / 2)
-        part = ("t", Spec(7.0, "paved", False, "primary", False),
-                line(0, 40), np.full(11, 10.0), 0.0)
-        holes = roads.tunnel_hole_mask([part], u, 0.0, 0.0, sq)
-        kept = ground.kept_terrain_cells(holes)
-        ix = int(np.flatnonzero(xs == 6.0)[0])
-        self.assertFalse(kept[int(np.flatnonzero(xs == -6.0)[0]), ix])
-        self.assertTrue(kept[int(np.flatnonzero(xs == -8.0)[0]), ix])
 
     def test_a_cut_into_a_cliff_opens(self):
         # (Malibu Canyon Road): the road at the cliff's foot, the next sample far over the vault: no sample
@@ -445,17 +355,6 @@ class ApproachTest(unittest.TestCase):
         self.assertEqual(line.tolist(), [[100.0, 0.0], [104.0, 0.0]])
 
 
-class PortalEndsTest(unittest.TestCase):
-    """The floor's ends read the roads' graded ground without ROAD_LIFT: it is drawn ROAD_LIFT over them."""
-
-    def test_no_lift(self):
-        class G:
-            def apply(self, la, lo, base, lift=0.0, roads_only=False):
-                return base + 0.2 + lift + (0.0 if roads_only else 5.0)
-        ends = roads.portal_ends(G(), lambda la, lo: np.full(len(la), 100.0))
-        self.assertTrue(np.allclose(ends(np.zeros(2), np.zeros(2)), 100.2))
-
-
 class LowArch(unittest.TestCase):
     def test_a_park_bridge_is_a_low_stone_arch(self):
         # 5 m of ground over a short 'tunnel' (Central Park's West Drive over the 86th Street Transverse): a tube that
@@ -641,12 +540,6 @@ class TwinTunnels(unittest.TestCase):
              np.array([11.0 + dz, 10.0 + dz]), 0.0)
         return [a, b]
 
-    def test_ground_fill_protects_the_shared_tube_but_not_an_open_twin_shoulder(self):
-        footprints = ground.tunnel_footprints(self.parts())
-        self.assertAlmostEqual(footprints[0][1], 5.5)
-        self.assertAlmostEqual(footprints[1][1], 5.5)
-        self.assertGreater(footprints[2][1], 9.0, "the shared tube keeps its full physical width")
-
     def test_found_with_a_midline_and_a_width_round_both(self):
         tw = roads.twin_tunnels(self.parts())
         self.assertEqual(len(tw), 1)
@@ -703,8 +596,7 @@ class TwinTunnels(unittest.TestCase):
 
 
 class PortalApron(unittest.TestCase):
-    def test_a_floor_reaches_past_its_portals_up_to_the_road(self):
-        # the terrain cells astride a portal are dropped whole: without the apron the road in front had no floor
+    def test_floor_stops_at_the_portal_and_owns_its_road(self):
         class T:
             def parts(self, cells, exact):
                 return [("a", Spec(7.0, "paved", False, "trunk"), np.array([[0.0, 0.0], [100.0, 0.0]]),
@@ -713,15 +605,11 @@ class PortalApron(unittest.TestCase):
             def mouth(self, fid):
                 return (True, False)            # its end runs on into the next piece
         ch = roads._tunnel_chunks(T(), [], (-50.0, -50.0, 300.0, 300.0))
-        aprons = [np.asarray(c["n"]) for c in ch if c.get("deck") and c.get("no_tube")]
-        self.assertEqual(len(aprons), 1, "at the portal, not at the inner end")
-        a = aprons[0]
-        self.assertAlmostEqual(float(a[:, 0].min()), -roads.PORTAL_APRON_M, places=3)
-        self.assertGreaterEqual(roads.PORTAL_APRON_M, 1.5 * roadmesh.GRID_M * np.sqrt(2.0) - 1e-9)
-        at_out = float(a[np.argmin(a[:, 0]), 2])
-        want = 10.0 - 0.02 * roads.PORTAL_APRON_M + grading.ROAD_LIFT     # the floor's slope on, as the ground lifted
-        self.assertAlmostEqual(at_out, want, places=3)
-        self.assertAlmostEqual(float(a[np.argmax(a[:, 0]), 2]), 10.0 + grading.ROAD_LIFT, places=3)
+        floors = [c for c in ch if c.get("deck")]
+        self.assertTrue(floors)
+        self.assertTrue(all(c["fid"] == "a" for c in floors))
+        self.assertEqual(min(row[0] for c in floors for row in c["n"]), 0.)
+        self.assertEqual(max(row[0] for c in floors for row in c["n"]), 100.)
         self.assertIsNotNone(roadmesh.tunnel(ch, (0.0, 0.0, 0.0)))
         self.assertTrue(all(c.get("tunnel") and not c.get("no_tube") for c in ch if c.get("deck") and not c.get("no_tube")))
 
@@ -881,3 +769,74 @@ class DeckOverOpenTunnel(unittest.TestCase):
         self.assertTrue((got[20:30] == 2).all())        # (a full tunnel there already)
         along = [np.array([[0.0, -1], [100, 3]])]       # (a deck beside it, not across)
         self.assertTrue((roads.cover_decks(self.xy, self.s, np.zeros(51, np.int64), along, [5.0]) == 0).all())
+
+
+class OneSolution(unittest.TestCase):
+    """A tunnel's floor is solved once (roads.TunnelProfiles, on the ungraded ground): the planner's sections and the
+    approach roads' plans read that solution. Three solutions from three grounds met only as far as the elevation did
+    (guillaumes_daluis: the ground 3.8 cm over the floor's road in the tube)."""
+
+    def setup(self, west=((-300, 0), (-100, 0))):
+        from test_roads import features, FRAME
+        from test_grading import FakeMD
+        f = features([list(west), [(-100, 0), (100, 0)], [(100, 0), (300, 0)]],
+                     ["primary", "primary", "primary"], flags=[(1, "is_tunnel")])
+
+        def hill(la, lo):           # a ridge over the tunnel, the valley roads rising to its portals
+            e, _n, _ = FRAME.geodetic_to_enu(la, lo, 0.0)
+            e = np.asarray(e, np.float64)
+            return 100.0 + 0.02 * e + np.clip(60.0 - np.abs(e) * 0.5, 0.0, None)
+        return f, FRAME, FakeMD(f), hill
+
+    def planner(self, **kw):
+        import mapcells
+        from test_roads import LAT, LON
+        f, frame, md, hill = self.setup(**kw)
+        key = mapcells.cell_of(LAT, LON)
+        pl = grading.Grader(frame, md, hill).store.planner_of_cell(key)
+        return f, pl, key, hill
+
+    def test_the_planner_reads_the_profiles_floor(self):
+        f, pl, _key, hill = self.planner()
+        secs = [s_ for s_ in pl._tunnel_sections(f) if s_[4]]
+        tp = roads.TunnelProfiles(pl.frame, lambda k: f, hill)
+        parts = tp.parts([f], (-1e9, -1e9, 1e9, 1e9))
+        self.assertTrue(parts)
+        self.assertEqual(len(secs), len(parts))
+        for (_sub, _spec, xy, z, _lon), sec in zip(parts, secs):
+            h = pl.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], z)[2]
+            np.testing.assert_allclose(sec[3], h, atol=1e-6)
+
+    def test_the_approach_ends_on_the_floor(self):
+        f, pl, key, _hill = self.planner()
+        (_fid, _spec, _xy, z, _kind), = [s_ for s_ in pl._tunnel_sections(f) if s_[4]]
+        plans = dict(pl._cell_plans(key))
+        west, east = plans[str(f.ids[0])], plans[str(f.ids[2])]
+        self.assertAlmostEqual(float(west.z[-1]), float(z[0]), places=6, msg="the road's last row is the floor's first")
+        self.assertAlmostEqual(float(east.z[0]), float(z[-1]), places=6)
+
+    def test_a_fork_at_the_portal_ends_on_the_floor_too(self):
+        # Daluis: two one-way carriageways meet at the portal, one through the tunnel, one round the cliff. The approach
+        # goes on in the cliff road's smoothing there (its extension), and was not held: 3.4 cm under the floor's row.
+        from test_roads import features, FRAME
+        from test_grading import FakeMD
+        import mapcells
+        from test_roads import LAT, LON
+        f = features([[(-300, 0), (-100, 0)], [(-100, 0), (100, 0)], [(100, 0), (300, 0)],
+                      [(-100, 0), (0, 25), (100, 0)]],
+                     ["primary", "primary", "primary", "primary"], flags=[(1, "is_tunnel")])
+        _f, _frame, _md, hill = self.setup()
+        key = mapcells.cell_of(LAT, LON)
+        pl = grading.Grader(FRAME, FakeMD(f), hill).store.planner_of_cell(key)
+        (_fid, _spec, _xy, z, _kind), = [s_ for s_ in pl._tunnel_sections(f) if s_[4]]
+        plans = dict(pl._cell_plans(key))
+        self.assertAlmostEqual(float(plans[str(f.ids[0])].z[-1]), float(z[0]), places=6)
+        self.assertAlmostEqual(float(plans[str(f.ids[2])].z[0]), float(z[-1]), places=6)
+
+    def test_a_road_meeting_the_portal_at_an_angle_ends_on_the_floor_too(self):
+        # 60 degrees off the tube: the approach's line does not hold it (roads.APPROACH_ALONG_COS); the map's shared
+        # node does (_portal_pins), so the ground's cut at the portal's row meets it.
+        f, pl, key, _hill = self.planner(west=((-125.0, -43.3), (-100.0, 0.0)))
+        (_fid, _spec, _xy, z, _kind), = [s_ for s_ in pl._tunnel_sections(f) if s_[4]]
+        west = dict(pl._cell_plans(key))[str(f.ids[0])]
+        self.assertAlmostEqual(float(west.z[-1]), float(z[0]), places=6)

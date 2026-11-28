@@ -107,10 +107,10 @@ class MotorwaySeamTest(unittest.TestCase):
             np.testing.assert_array_equal(decoded[0][:, :2], decoded[1][:, :2])
             self.assertLess(np.max(abs(decoded[0][carriageway, 2] - decoded[1][carriageway, 2])), .009)
 
-    def test_bridge_abutments_still_fade_to_level(self):
+    def test_bridge_abutments_inherit_the_continuous_bank(self):
         parts, _ = self.plans(abut=[(False, True), (True, False), (False, False)])
-        self.assertAlmostEqual(parts[0].bank[-1], 0., places=9)
-        self.assertAlmostEqual(parts[1].bank[0], 0., places=9)
+        self.assertAlmostEqual(parts[0].bank[-1], -grading.BANK_E_MAX, places=9)
+        self.assertAlmostEqual(parts[1].bank[0], -grading.BANK_E_MAX, places=9)
 
     def test_real_chain_lookup_keeps_banking_through_the_join(self):
         from test_roads import features, LAT, LON

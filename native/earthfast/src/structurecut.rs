@@ -1,0 +1,456 @@
+//! Subtract the clearance above actual structure triangles from terrain triangles.
+//! Work in the original terrain plane until all cuts are complete, then weld the common edge.
+use numpy::{ndarray::Array2, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
+use pyo3::prelude::*;
+use std::collections::{BTreeSet, HashMap};
+
+type Point = [f64; 3];
+const EPS: f64 = 1e-9;
+
+fn cross(a: Point, b: Point, q: Point) -> f64 {
+    (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+}
+
+struct Prism {
+    floor: [Point; 3],
+    heights: Point,
+    depths: Point,
+    area: f64,
+}
+impl Prism {
+    fn weights(&self, p: Point) -> Point {
+        let [a, b, c] = self.floor;
+        [
+            cross(b, c, p) / self.area,
+            cross(c, a, p) / self.area,
+            cross(a, b, p) / self.area,
+        ]
+    }
+    fn distances(&self, p: Point) -> [f64; 5] {
+        let w = self.weights(p);
+        let floor = (0..3).map(|i| w[i] * self.floor[i][2]).sum::<f64>();
+        let head = (0..3).map(|i| w[i] * self.heights[i]).sum::<f64>();
+        let depth = (0..3).map(|i| w[i] * self.depths[i]).sum::<f64>();
+        [w[0], w[1], w[2], p[2] - floor + depth, floor + head - p[2]]
+    }
+    fn subtract(&self, poly: Vec<Point>, kept: &mut Vec<Vec<Point>>) {
+        let ds: Vec<_> = poly.iter().map(|p| self.distances(*p)).collect();
+        // Touching only at an edge must retain the complete terrain face.
+        if (0..5).any(|k| ds.iter().all(|d| d[k] <= EPS) && ds.iter().any(|d| d[k] < -EPS)) {
+            kept.push(poly);
+            return;
+        }
+        let mut inside = poly;
+        for k in 0..5 {
+            if inside.len() < 3 {
+                break;
+            }
+            let distances: Vec<_> = inside.iter().map(|p| self.distances(*p)[k]).collect();
+            if distances.iter().all(|v| *v >= -EPS) {
+                continue;
+            }
+            let mut next = Vec::new();
+            let mut outside = Vec::new();
+            for i in 0..inside.len() {
+                let j = (i + 1) % inside.len();
+                let (a, b) = (inside[i], inside[j]);
+                let (da, db) = (distances[i], distances[j]);
+                if da >= -EPS {
+                    next.push(a);
+                }
+                if da <= EPS {
+                    outside.push(a);
+                }
+                if (da > EPS && db < -EPS) || (db > EPS && da < -EPS) {
+                    let f = da / (da - db);
+                    let p = std::array::from_fn(|axis| a[axis] + f * (b[axis] - a[axis]));
+                    next.push(p);
+                    outside.push(p);
+                }
+            }
+            if outside.len() >= 3 {
+                kept.push(outside);
+            }
+            inside = next;
+        }
+    }
+}
+
+// Interpolate on an explicitly shared segment. Unmarked triangle diagonals belong to the
+// subtraction only: shifting their vertices would change unrelated terrain.
+fn row_point(p: Point, edge: [Point; 2], clearance: f64) -> Option<(f64, Point)> {
+    // Independently stored float32 deck and vault vertices on a 256 m tile may
+    // differ by several ulps. Keep their intersection on the exported road edge.
+    const RIM_ROUNDOFF_M: f64 = 0.0001;
+    let [a, b] = edge;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= EPS * EPS {
+        return None;
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.);
+    let q: Point = std::array::from_fn(|k| a[k] + t * (b[k] - a[k]));
+    let d2 = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+    (d2 <= RIM_ROUNDOFF_M.powi(2) && (p[2] - q[2]).abs() < clearance).then_some((d2, q))
+}
+
+// A terminal can end midway along a terrain or tile edge. The triangle on the other
+// side touches the prism only, so subtraction alone never gives it these vertices.
+fn split_rim_points(
+    poly: &mut Vec<Point>,
+    rims: &BTreeSet<usize>,
+    segments: &[[Point; 2]],
+    clearance: f64,
+) {
+    if rims.is_empty() {
+        return;
+    }
+    let mut split = Vec::new();
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        split.push(a);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = dx * dx + dy * dy;
+        if len2 < EPS * EPS {
+            continue;
+        }
+        let mut knots = Vec::new();
+        for &j in rims {
+            for q in segments[j] {
+                let t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2;
+                if t <= EPS || t >= 1. - EPS || cross(a, b, q).abs() > EPS * len2.sqrt() {
+                    continue;
+                }
+                let z = a[2] + t * (b[2] - a[2]);
+                if (q[2] - z).abs() < clearance {
+                    knots.push((t, [q[0], q[1], z]));
+                }
+            }
+        }
+        knots.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        knots.dedup_by(|a, b| (a.0 - b.0).abs() < EPS);
+        split.extend(knots.into_iter().map(|(_, p)| p));
+    }
+    *poly = split;
+}
+
+// Neighbours meet by the input mesh's endpoint indices. Two coincident XY
+// edges on separate levels (or opposite sides of a retaining wall) stay distinct.
+type EdgeId = (i64, i64);
+type Knots = HashMap<EdgeId, Vec<f64>>;
+
+struct SourceEdge {
+    id: EdgeId,
+    a: Point,
+    b: Point,
+    axis: usize,
+}
+
+impl SourceEdge {
+    fn new(i: i64, j: i64, mut a: Point, mut b: Point) -> Self {
+        // A worker's local vertex numbering may differ across a tile boundary.
+        // Interpolate from the same world endpoint on both sides.
+        if a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let axis = usize::from((a[1] - b[1]).abs() > (a[0] - b[0]).abs());
+        Self {
+            id: (i.min(j), i.max(j)),
+            a,
+            b,
+            axis,
+        }
+    }
+
+    fn parameter(&self, p: Point) -> Option<f64> {
+        let d = self.b[self.axis] - self.a[self.axis];
+        if d.abs() <= EPS {
+            return None;
+        }
+        let t = (p[self.axis] - self.a[self.axis]) / d;
+        let k = 1 - self.axis;
+        let error = self.a[k] + t * (self.b[k] - self.a[k]) - p[k];
+        ((0.0..=1.0).contains(&t) && error.abs() < EPS).then_some(t)
+    }
+
+    fn point(&self, t: f64) -> Point {
+        std::array::from_fn(|k| self.a[k] + t * (self.b[k] - self.a[k]))
+    }
+}
+
+fn source_edges(ids: [i64; 3], pts: [Point; 3]) -> [SourceEdge; 3] {
+    std::array::from_fn(|i| {
+        let j = (i + 1) % 3;
+        SourceEdge::new(ids[i], ids[j], pts[i], pts[j])
+    })
+}
+
+fn subdivide(poly: &[Point], edges: &[SourceEdge; 3], knots: &Knots) -> Vec<Point> {
+    let mut out = Vec::with_capacity(poly.len());
+    for (i, &p) in poly.iter().enumerate() {
+        let next = poly[(i + 1) % poly.len()];
+        let mut vertex = p;
+        let mut inside = Vec::new();
+        for edge in edges {
+            let Some(ts) = knots.get(&edge.id) else {
+                continue;
+            };
+            let Some(start) = edge.parameter(p) else {
+                continue;
+            };
+            if let Some(&t) = ts.iter().find(|t| (**t - start).abs() <= EPS) {
+                vertex = edge.point(t);
+            }
+            if let Some(end) = edge.parameter(next) {
+                // Split only the part of this edge that survived subtraction.
+                for &t in ts {
+                    if t > start.min(end) + EPS && t < start.max(end) - EPS {
+                        inside.push(edge.point(t));
+                    }
+                }
+                if end < start {
+                    inside.reverse();
+                }
+            }
+        }
+        out.push(vertex);
+        out.extend(inside);
+    }
+    out
+}
+
+// Spatial index size affects only lookup cost.
+pub const BUCKET_M: f64 = 8.;
+fn buckets(p: &[Point]) -> impl Iterator<Item = (i64, i64)> {
+    let bounds = |axis: usize| {
+        let lo = p.iter().map(|q| q[axis]).fold(f64::INFINITY, f64::min);
+        let hi = p.iter().map(|q| q[axis]).fold(f64::NEG_INFINITY, f64::max);
+        (lo / BUCKET_M).floor() as i64..=(hi / BUCKET_M).floor() as i64
+    };
+    let (x, y) = (bounds(0), bounds(1));
+    x.flat_map(move |i| y.clone().map(move |j| (i, j)))
+}
+
+#[pyfunction]
+pub fn structure_cut<'py>(
+    py: Python<'py>,
+    vertices: PyReadonlyArray2<'py, f64>,
+    indices: PyReadonlyArray2<'py, i64>,
+    floors: PyReadonlyArray2<'py, f64>,
+    heights: PyReadonlyArray2<'py, f64>,
+    depth: f64,
+    rows: PyReadonlyArray2<'py, f64>,
+    clearance: f64,
+) -> PyResult<(
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<i64>>,
+    Bound<'py, PyArray1<i64>>,
+)> {
+    let (v, t, f, h) = (
+        vertices.as_array(),
+        indices.as_array(),
+        floors.as_array(),
+        heights.as_array(),
+    );
+    let rows = rows.as_array();
+    if rows.ncols() != 3
+        || rows.nrows() % 2 != 0
+        || !depth.is_finite()
+        || depth <= 0.0
+        || !clearance.is_finite()
+        || clearance < depth
+        || v.ncols() != 3
+        || t.ncols() != 3
+        || f.ncols() != 3
+        || h.ncols() != 3
+        || f.nrows() != 3 * h.nrows()
+        || t.iter().any(|i| *i < 0 || *i as usize >= v.nrows())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Invalid structure cut arrays",
+        ));
+    }
+    let (pout, tout, source) = py.allow_threads(|| {
+        // Marked vertices are float32 CDAE coordinates translated into the common anchor frame.
+        // Only the terminal cells can extend down to the approach. Preserve a separate road
+        // wherever the vertical separation leaves driving clearance.
+        let mut ends = BTreeSet::new();
+        let mut segments = Vec::new();
+        let mut row_grid: HashMap<_, Vec<usize>> = HashMap::new();
+        let key = |p: Point| p.map(|v| if v == 0. { 0 } else { v.to_bits() });
+        for i in 0..rows.nrows() / 2 {
+            let edge: [Point; 2] =
+                std::array::from_fn(|j| std::array::from_fn(|k| rows[[2 * i + j, k]]));
+            if edge[0] == edge[1] {
+                continue;
+            }
+            for p in edge {
+                ends.insert(key(p));
+            }
+            for bucket in buckets(&edge) {
+                row_grid.entry(bucket).or_default().push(segments.len());
+            }
+            segments.push(edge);
+        }
+        let mut prisms = Vec::new();
+        let mut grid: HashMap<_, Vec<usize>> = HashMap::new();
+        for i in 0..h.nrows() {
+            let floor: [Point; 3] =
+                std::array::from_fn(|j| std::array::from_fn(|k| f[[3 * i + j, k]]));
+            let area = cross(floor[0], floor[1], floor[2]);
+            if area.abs() < EPS {
+                continue;
+            }
+            for key in buckets(&floor) {
+                grid.entry(key).or_default().push(prisms.len());
+            }
+            let depths = floor.map(|p| {
+                if ends.contains(&key(p)) {
+                    clearance
+                } else {
+                    depth
+                }
+            });
+            prisms.push(Prism {
+                floor,
+                area,
+                depths,
+                heights: std::array::from_fn(|k| h[[i, k]]),
+            });
+        }
+        let mut added: Vec<Point> = Vec::new();
+        let mut faces: Vec<[i64; 3]> = Vec::new();
+        let mut source = Vec::new();
+        let mut knots = Knots::new();
+        let mut remnants = HashMap::new();
+        let points = |face: [i64; 3]| face.map(|j| std::array::from_fn(|k| v[[j as usize, k]]));
+        for i in 0..t.nrows() {
+            let face: [i64; 3] = std::array::from_fn(|k| t[[i, k]]);
+            let pts = points(face);
+            let ids: BTreeSet<_> = buckets(&pts)
+                .filter_map(|key| grid.get(&key))
+                .flatten()
+                .copied()
+                .collect();
+            let rims: BTreeSet<_> = buckets(&pts)
+                .filter_map(|key| row_grid.get(&key))
+                .flatten()
+                .copied()
+                .collect();
+            if (ids.is_empty() && rims.is_empty()) || cross(pts[0], pts[1], pts[2]).abs() < EPS {
+                continue;
+            }
+            let mut pieces = vec![pts.to_vec()];
+            for j in &ids {
+                let mut kept = Vec::new();
+                for poly in pieces {
+                    prisms[*j].subtract(poly, &mut kept);
+                }
+                pieces = kept;
+                if pieces.is_empty() {
+                    break;
+                }
+            }
+            let edges = source_edges(face, pts);
+            for poly in &mut pieces {
+                split_rim_points(poly, &rims, &segments, clearance);
+                for &p in poly.iter() {
+                    for edge in &edges {
+                        if let Some(t) = edge.parameter(p) {
+                            if t > EPS && t < 1. - EPS {
+                                knots.entry(edge.id).or_default().push(t);
+                            }
+                        }
+                    }
+                }
+            }
+            if pieces.len() != 1 || pieces[0] != pts || !rims.is_empty() {
+                remnants.insert(i, (pieces, rims));
+            }
+        }
+        for ts in knots.values_mut() {
+            ts.sort_unstable_by(f64::total_cmp);
+            ts.dedup_by(|a, b| (*a - *b).abs() <= EPS);
+        }
+        for i in 0..t.nrows() {
+            let face: [i64; 3] = std::array::from_fn(|k| t[[i, k]]);
+            let pts = points(face);
+            let edges = source_edges(face, pts);
+            let split = edges.iter().any(|e| knots.contains_key(&e.id))
+                && cross(pts[0], pts[1], pts[2]).abs() >= EPS;
+            let (pieces, rims) = match remnants.remove(&i) {
+                Some(work) => work,
+                None if split => (vec![pts.to_vec()], BTreeSet::new()),
+                None => {
+                    faces.push(face);
+                    source.push(i as i64);
+                    continue;
+                }
+            };
+            for mut poly in pieces {
+                if split {
+                    poly = subdivide(&poly, &edges, &knots);
+                }
+                for p in &mut poly {
+                    if let Some((_, q)) = rims
+                        .iter()
+                        .filter_map(|j| row_point(*p, segments[*j], clearance))
+                        .min_by(|(da, a), (db, b)| {
+                            da.total_cmp(db)
+                                .then_with(|| (a[2] - p[2]).abs().total_cmp(&(b[2] - p[2]).abs()))
+                        })
+                    {
+                        *p = q;
+                    }
+                }
+                if poly == pts {
+                    faces.push(face);
+                    source.push(i as i64);
+                    continue;
+                }
+                let base = (v.nrows() + added.len()) as i64;
+                // A fan from a boundary vertex drops collinear subdivisions on that edge.
+                // An interior fan preserves every shared segment, including its banked z.
+                let n = poly.len();
+                if n > 3
+                    && (0..n)
+                        .any(|i| cross(poly[i], poly[(i + 1) % n], poly[(i + 2) % n]).abs() <= EPS)
+                {
+                    let centre: Point = std::array::from_fn(|axis| {
+                        poly.iter().map(|p| p[axis]).sum::<f64>() / n as f64
+                    });
+                    for j in 0..n {
+                        if cross(centre, poly[j], poly[(j + 1) % n]).abs() > EPS {
+                            faces.push([
+                                base + n as i64,
+                                base + j as i64,
+                                base + ((j + 1) % n) as i64,
+                            ]);
+                            source.push(i as i64);
+                        }
+                    }
+                    added.extend(poly);
+                    added.push(centre);
+                    continue;
+                }
+                for j in 1..poly.len() - 1 {
+                    if cross(poly[0], poly[j], poly[j + 1]).abs() > EPS {
+                        faces.push([base, base + j as i64, base + j as i64 + 1]);
+                        source.push(i as i64);
+                    }
+                }
+                added.extend(poly);
+            }
+        }
+        (added, faces, source)
+    });
+    Ok((
+        Array2::from_shape_vec((pout.len(), 3), pout.into_iter().flatten().collect())
+            .unwrap()
+            .into_pyarray(py),
+        Array2::from_shape_vec((tout.len(), 3), tout.into_iter().flatten().collect())
+            .unwrap()
+            .into_pyarray(py),
+        source.into_pyarray(py),
+    ))
+}

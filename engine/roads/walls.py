@@ -191,19 +191,19 @@ def _taper(xy, run):
 
 
 class _Segs:
-    """others {fid: (centreline (m, 2), half width)} as one table of segments (a, b, half width, its road's fid), with
+    """Road parts (fid, (centreline, half width)) as one table of segments (a, b, half width, its road's fid), with
     each segment's box: the carriageway tests below in one Rust call each (one per road cost retaining_walls ~2 s of
     a Canton tile set)."""
 
     def __init__(self, others):
-        rows = [(f, np.asarray(ln, np.float64), h) for f, (ln, h) in others.items() if len(ln) >= 2]
+        rows = [(f, np.asarray(ln, np.float64), h) for f, (ln, h) in others if len(ln) >= 2]
         f64 = np.float64
         self.a = np.concatenate([ln[:-1, :2] for _f, ln, _h in rows]) if rows else np.zeros((0, 2), f64)
         self.b = np.concatenate([ln[1:, :2] for _f, ln, _h in rows]) if rows else np.zeros((0, 2), f64)
         self.h = np.concatenate([np.full(len(ln) - 1, h, f64) for _f, ln, h in rows]) if rows else np.zeros(0, f64)
-        self.road = np.concatenate([np.full(len(ln) - 1, n) for n, (_f, ln, _h) in enumerate(rows)]) if rows else \
+        self.ids = {fid: i for i, fid in enumerate(dict.fromkeys(f for f, _, _ in rows))}
+        self.road = np.concatenate([np.full(len(ln) - 1, self.ids[f]) for f, ln, _h in rows]) if rows else \
             np.zeros(0, np.int64)
-        self.fids = [f for f, _ln, _h in rows]
         self.lo = np.minimum(self.a, self.b)
         self.hi = np.maximum(self.a, self.b)
 
@@ -217,8 +217,8 @@ class _Segs:
         r = self.h + gap
         keep = (self.hi[:, 0] + r >= lo[0]) & (self.hi[:, 1] + r >= lo[1]) & (self.lo[:, 0] - r <= hi[0]) & \
             (self.lo[:, 1] - r <= hi[1])
-        if skip is not None and skip in self.fids:
-            keep &= self.road != self.fids.index(skip)
+        if skip is not None and skip in self.ids:
+            keep &= self.road != self.ids[skip]
         if not keep.any():
             return np.zeros(len(pts), bool)
         fast.require(0, "points_near_segments")
@@ -230,7 +230,7 @@ class _Segs:
 def _on_carriageways(pts, others, gap):
     """Which points (k, 2) lie on a carriageway of others {fid: (centreline (m, 2), half width)} or a _Segs of them
     (+ gap). Pure."""
-    segs = others if isinstance(others, _Segs) else _Segs(others)
+    segs = others if isinstance(others, _Segs) else _Segs(others.items())
     return segs.near(pts, gap)
 
 
@@ -238,7 +238,7 @@ def _clear_depth(base, out, depth, others, own, skip=None):
     """Per point of a wall's face line base (k, 2): how far (up to depth (k,)) out from it along out (k, 2) stays off
     every other road's carriageway in others {fid: (centreline (m, 2), half width)} or a _Segs of them (less
     WALL_OTHER_GAP_M); skip: a road's fid left out (a wall standing on its own road's drawn width). Pure."""
-    segs = others if isinstance(others, _Segs) else _Segs(others)
+    segs = others if isinstance(others, _Segs) else _Segs(others.items())
     steps = np.arange(0.5, float(np.max(depth)) + 0.51, 0.5)
     q = (base[:, None, :] + out[:, None, :] * steps[None, :, None]).reshape(-1, 2)
     # (its own road too: a hairpin's other leg; the face stands past its own carriageway, so the stretch beside it
@@ -285,7 +285,7 @@ def _parapets(xy, z, out_n, rh, inside, steps, gs, others, own, decks):
     ok = drop & inside & ~_under_decks(base, z, decks) & ~_on_carriageways(base, others, 0.0)
     # not across a road joining it (its junctions), nor where another road runs beside
     if ok.any():
-        segs = others if isinstance(others, _Segs) else _Segs(others)
+        segs = others if isinstance(others, _Segs) else _Segs(others.items())
         ok &= ~segs.near(base, PARAPET_ROAD_GAP_M, skip=own)
     out, i = [], 0
     while i < len(ok):
@@ -627,8 +627,9 @@ def retaining_walls(frame, roads, elev, exact, decks=(), plans_at=None, cut_line
             sp.extend(xy + out_n * o for o in steps)
     gsteps = ground(np.concatenate(sp)) if sp else np.zeros(0)
     out, k = [], 0
-    others = {fid: (np.asarray(pts, np.float64)[:, :2], spec.width / 2) for fid, spec, pts, _ in roads if len(pts) >= 2}
-    others = _Segs(others)          # (one table for all the carriageway tests below)
+    # The ground on either side of a bridge or tunnel can have the same feature ID.
+    # Both approaches need clearance; there is no ground segment across the opening.
+    others = _Segs((fid, (pts[:, :2], spec.width / 2)) for fid, spec, pts, _ in roads)
     bend_of = {}
     for (xy, z, out_n, core, inside, rh, steps, concrete, fid, rural, parapets, max_h), (gg, need) in zip(info, probes):
         key = (id(xy), len(xy))

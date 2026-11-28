@@ -1,0 +1,312 @@
+"""A structure owns the driven top and the boundary shared with its approach."""
+import unittest
+
+import numpy as np
+
+from test_bridge_surfaces import roadmesh, top_at
+
+
+class StructureSurface(unittest.TestCase):
+    def test_cut_ground_shares_the_exported_diagonal(self):
+        from scenery import structurecut
+        # Heiligenblut: only the north-west triangle gets cut. Its neighbour used
+        # the whole diagonal, missing the float32 split by 0.21 mm across the road.
+        p = np.array([[-2914.,1490.,2143.49756], [-2912.,1490.,2143.45679],
+                      [-2912.,1492.,2143.5332], [-2914.,1492.,2143.5708]])
+        floor = np.array([[[-2913.6033782958984,1492.343505859375,2143.58447265625],
+                           [-2911.590087890625,1496.00390625,2143.7021484375],
+                           [-2914.674591064453,1493.9604187011719,2143.680908203125]]])
+        faces = np.array([[0,1,2], [0,2,3]])
+        pos, tris, owners = structurecut.cut(p, faces, floor, np.full((1,3),4.))
+        def rim(owner):
+            segments = set()
+            for tri in pos[tris[owners == owner]]:
+                for a, b in zip(tri, np.roll(tri, -1, axis=0)):
+                    if all(abs(v[0]-v[1]+4404.) < 1e-8 for v in (a,b)):
+                        segments.add(tuple(sorted(tuple(v.astype(np.float32)) for v in (a,b))))
+            return segments
+        self.assertGreater(len(rim(1)), 1)
+        self.assertEqual(rim(0), rim(1))
+        # Exactly one triangle on either side, also in the actual oblique AI section.
+        xy = np.array([-2912.83923455,1491.00152966])
+        side = np.array([-.87953417,-.47583573])
+        intervals = []
+        for tri in pos.astype(np.float32).astype(float)[tris, :2] - xy:
+            along = tri @ [-side[1], side[0]]
+            cuts = []
+            for i, j in ((0,1),(1,2),(2,0)):
+                if (along[i] < 0) != (along[j] < 0):
+                    k = along[i] / (along[i]-along[j])
+                    cuts.append((tri[i] + k*(tri[j]-tri[i])) @ side)
+            if cuts:
+                intervals.append(sorted(cuts))
+        intervals.sort()
+        self.assertGreater(len(intervals), 1)
+        np.testing.assert_allclose(np.asarray(intervals)[:-1,1], np.asarray(intervals)[1:,0], atol=1e-10, rtol=0)
+
+    def test_independent_tiles_share_all_only_retained_border_segments(self):
+        from scenery import structurecut
+        # The first prism splits only the west remnant. The other two remove
+        # a strip across both tiles. Each worker exports only its own material.
+        west = np.array([[0.,0.,10.], [0.,2.,10.2], [-2.,2.,10.]])
+        east = np.array([[0.,0.,10.], [2.,0.,10.], [0.,2.,10.2]])
+        floor = np.array([[[-1.95,2.34,10.],[-3.59,6.,10.],[-4.63,3.96,10.]],
+                          [[-2.,.3,10.],[2.,.3,10.],[2.,.5,10.]],
+                          [[-2.,.3,10.],[2.,.5,10.],[-2.,.5,10.]]])
+        def rim(own, other=None):
+            pos, tris, source = structurecut.cut(own, np.array([[0,1,2]]), floor,
+                np.full((3,3),4.), borders=[] if other is None else [(0,0.,other[None])])
+            self.assertEqual(set(source), {0})
+            edges = []
+            for tri in pos.astype(np.float32)[tris]:
+                for a,b in zip(tri, np.roll(tri,-1,axis=0)):
+                    if a[0] == b[0] == 0:
+                        edges.append(tuple(sorted((tuple(a), tuple(b)))))
+            return sorted(edges)
+        segments = rim(west, east)
+        self.assertEqual(segments, rim(east, west))
+        self.assertNotEqual(segments, rim(east))
+        self.assertGreater(len(segments), 2)
+        self.assertFalse(any(a[1] < .4 < b[1] for a,b in segments))
+        # Across a retaining wall, edges at the same XY have distinct elevations.
+        self.assertEqual(rim(east, west + [0.,0.,.0005]), rim(east))
+
+    def slab(self, tunnel):
+        return dict(n=[[0., 0., 10.], [8., 0., 10.]], w=8., m='road_asphalt_2lane',
+                    deck=True, fixed=True, tunnel=tunnel, fid='mapped-road', bank=[.04, .04])
+
+    def test_visible_surface_and_physics_share_top(self):
+        for tunnel in [False, True]:
+            with self.subTest(tunnel=tunnel):
+                slab = self.slab(tunnel)
+                self.assertIsNone(roadmesh.build(None, [slab], None, (0, 0, 0)))
+                mesh = roadmesh.deck([slab], (0, 0, 0), parapets=[])
+                material = roadmesh.TUNNEL_FLOOR if tunnel else roadmesh.DECK_TOP
+                np.testing.assert_allclose(top_at(mesh, material, [[4., 3.]]), [10.12])
+                p, t, _, mats, indices = mesh
+                below = p[t][:, :, 2].max(1) < 9.5
+                if tunnel:
+                    self.assertFalse(below.any())
+                else:
+                    horizontal = np.abs(np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]])[:, 2]) > 1e-6
+                    self.assertEqual(set(np.array(mats)[indices[below & horizontal]]), {roadmesh.DECK_UNDERSIDE})
+
+    def test_terrain_shares_oblique_banked_row_and_preserves_other_levels(self):
+        from scenery import structurecut
+        # The diagonal of the square is the terminal row. Both vertices already coincide in XY.
+        p = np.array([[0., 0., 9.5], [2., 0., 9.5], [0., 2., 9.5], [2., 2., 9.5]])
+        t = np.array([[0, 1, 3], [0, 3, 2]])
+        floor = np.array([[[0., 0., 10.], [2., 0., 10.], [2., 2., 10.2]]])
+        for dz in [0., -8., 12.]:
+            pos = p + [0, 0, dz]
+            result, faces, _ = structurecut.cut(pos, t, floor, np.array([[4., 4., 4.]]), floor[:, [0, 2]])
+            triangles = result[faces]
+            if dz:
+                np.testing.assert_allclose(triangles, pos[t])
+            else:
+                np.testing.assert_allclose(triangles[:, :, :2], p[[[0, 3, 2]], :2])
+                np.testing.assert_allclose(triangles[:, :, 2], [[10., 10.2, 9.5]])
+
+    def test_only_marked_row_binds_even_beyond_slab_depth(self):
+        from scenery import structurecut
+        floor = np.array([[[0., 0., 10.], [2., 0., 10.], [2., 2., 10.2]]])
+        row = floor[:, [0, 2]]
+        p = np.array([[-1., 0., 8.5], [2., 0., 8.5], [2., 3., 8.5]])
+        result, faces, _ = structurecut.cut(p, np.array([[0, 1, 2]]), floor, np.full((1, 3), 4.), row)
+        v = result[faces].reshape(-1, 3)
+        seam = v[np.isclose(v[:, 0], v[:, 1]) & (v[:, 0] >= 0.)]
+        self.assertGreater(len(seam), 0)
+        np.testing.assert_allclose(seam[:, 2], 10. + .1 * seam[:, 0])
+
+    def test_independently_quantized_cut_welds_back_to_the_marked_row(self):
+        from scenery import structurecut
+        row = np.array([[[0., 0., 10.], [0., 2., 10.2]]])
+        floor = np.array([[[0., 0., 10.], [2., 1., 10.], [0., 2., 10.2]]])
+        shell = floor - [0.00002, 0., 0.]
+        p = np.array([[-1., .5, 9.4], [1., 1., 9.4], [-1., 1.5, 9.4]])
+        pos, faces, _ = structurecut.cut(p, np.array([[0, 1, 2]]), np.concatenate([shell, floor]),
+                                         np.full((2, 3), 4.), row)
+        used = pos[np.unique(faces)]
+        rim = used[np.abs(used[:, 0]) < .0001]
+        self.assertGreater(len(rim), 1)
+        np.testing.assert_allclose(rim[:, 0], 0., atol=1.e-10)
+        np.testing.assert_allclose(rim[:, 2], 10. + .1 * rim[:, 1])
+
+    def test_obj_round_trips_the_shared_edge_at_kn5_precision(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from track.make_obj import Obj
+        p = np.array([[4.0001264, .0001235, 17.1235467], [5., 2., 17.], [6., 0., 17.]])
+        for name in ['1ROAD_deck_asphalt_1_2', '1GRASS_ground_1_2']:
+            with TemporaryDirectory() as directory:
+                file = Path(directory) / 'tile.obj'
+                obj = Obj(str(file))
+                obj.add(name, 'material', p, np.zeros((3, 2)), np.array([[0, 1, 2]]))
+                obj.close()
+                verts = np.array([line.split()[1:] for line in file.read_text().splitlines()
+                                  if line.startswith('v ')], dtype=np.float32)
+                np.testing.assert_array_equal(verts, (p[:, [0, 2, 1]] * [1., 1., -1.]).astype(np.float32))
+
+    def test_short_row_on_a_long_grid_edge_is_split_in_both_terrain_tiles(self):
+        from scenery import structurecut
+        row = np.array([[[0., .5, 10.], [0., 1.5, 10.1]]])
+        floor = np.array([[row[0, 0], [2., 1., 10.], row[0, 1]]])
+        p = np.array([[0., 0., 9.5], [0., 2., 9.5], [-2., 1., 9.5]])
+        pos, faces, _ = structurecut.cut(p, np.array([[0,1,2]]), floor, np.full((1, 3), 4.), row)
+        used = pos[np.unique(faces)]
+        for q in row[0]:
+            self.assertTrue(np.any(np.all(np.isclose(used, q), axis=1)))
+        for point in p:
+            self.assertTrue(np.any(np.all(np.isclose(used, point), axis=1)))
+
+    def test_deck_exports_two_actual_edge_segments_per_bank_row(self):
+        import roads
+        spec = roads.Spec(8., 'paved', False, 'primary')
+        axis = np.array([[.00123, .00456, 10.12345], [2., 1., 10.2], [12., 1., 10.4]])
+        chunks = roads._deck_chunks([('way', spec, axis, 0.)], (-1., -2., 8., 9.),
+                                    lambda xy: np.full(len(xy), 10.), [np.full(3, .045)])
+        chunks = [c for c in chunks if c.get('deck') and not c.get('ctx')]
+        joins = []
+        mesh = roadmesh.deck(chunks, (0., 0., 0.), joins=joins, parapets=[])
+        self.assertEqual(len(joins), 2)
+        p, t, _, mats, mi = mesh
+        tri = p[t[mi == mats.index(roadmesh.DECK_TOP)]].astype(np.float32)
+        for a, b in np.asarray(joins, np.float32):
+            self.assertEqual(sum(np.any(np.all(face == a, axis=1)) and np.any(np.all(face == b, axis=1))
+                                 for face in tri), 1)
+        np.testing.assert_allclose(joins[0][1], axis[0], atol=1e-6)
+
+    def test_lamps_and_arch_caps_follow_the_same_bank_as_the_shell(self):
+        for height, mat in [(roadmesh.TUNNEL_H, roadmesh.TUNNEL_LIGHT), (4., roadmesh.TUNNEL_SOIL)]:
+            ch = dict(self.slab(True), n=[[0., 0., 10.], [60., 0., 10.]], tunnel_h=height, portal=[True, True])
+            for bank in [0., .04]:
+                ch['bank'] = [bank, bank]
+                p, t, _, mats, mi = roadmesh.tunnel([ch], (0., 0., 0.))
+                pts = p[np.unique(t[mi == mats.index(mat)])]
+                self.assertGreater(len(pts), 0)
+                if bank:
+                    np.testing.assert_allclose(pts[:, 2], flat[:, 2] + bank * pts[:, 1])
+                else:
+                    flat = pts
+
+class JunctionGeometry(unittest.TestCase):
+    def test_pad_fills_only_the_gap_and_matches_both_banked_rims(self):
+        ring = np.array([[-6., -4., 10.], [6., -4., 10.], [6., 4., 10.], [-6., 4., 10.]])
+        def slab(x0, x1, z):
+            v = np.array([[x0, -6., z-.24], [x1, -6., z-.24], [x1, 6., z+.24], [x0, 6., z+.24]])
+            return v[[[0,1,2], [0,2,3]]]
+        occupied = np.concatenate([slab(-9., -2., 10.), slab(2., 8., 10.4), slab(-2., 2., 17.)])
+        mesh = roadmesh.deck([], (0,0,0), pads=[(ring, [0.,0.,10.], [])], occupied=occupied)
+        p, t, _, mats, m = mesh
+        faces = p[t[m == mats.index(roadmesh.DECK_TOP)]]
+        area = np.cross(faces[:,1]-faces[:,0], faces[:,2]-faces[:,0])[:,2].sum() / 2
+        self.assertAlmostEqual(area, 32.)
+        for x, z in [(-2., 10.), (2., 10.4)]:
+            pts = faces.reshape(-1,3)
+            edge = pts[np.isclose(pts[:,0], x)]
+            self.assertGreater(len(edge), 1)
+            np.testing.assert_allclose(edge[:,2], z + .04*edge[:,1])
+
+    def test_bent_continuation_uses_one_common_top_row_across_ids(self):
+        import roads
+        spec = roads.Spec(8., "paved", False, "primary")
+        a = np.array([[-10.,0.,9.], [0.,0.,10.]])
+        b = np.array([[0.,0.,10.], [10.,3.,11.]])
+        chunks = roads._deck_chunks([("first",spec,a,0.), ("second",spec,b,0.)], (-20.,-20.,20.,20.),
+                                    lambda xy: np.full(len(xy),10.), [np.full(2,.04),np.full(2,.05)])
+        chunks = [c for c in chunks if c.get("deck") and not c.get("ctx")]
+        def rim(c):
+            p, t, _, mats, mi = roadmesh.deck([c], (0.,0.,0.), parapets=[])
+            top = np.unique(p[t[mi == mats.index(roadmesh.DECK_TOP)]].reshape(-1,3), axis=0)
+            return {tuple(q) for q in top.round(8)}
+        self.assertEqual(len(rim(chunks[0]) & rim(chunks[1])), 3)
+        # The surface, markings and attachments must read the same end slope on either arm.
+        self.assertAlmostEqual(chunks[0]['bank'][-1], chunks[1]['bank'][0])
+
+    def test_offset_bridge_ends_share_one_row_only_for_a_continuation(self):
+        import roads
+        spec = roads.Spec(8., "paved", False, "primary")
+        axis = np.array([[-10., 0., 10.], [0., 0., 10.]])
+        for direction, z, shared in [([10., 0.], 10., True), ([0., 10.], 10., False),
+                                     ([10., 0.], 10.7, False)]:
+            other = np.array([[.6, 0., z], [*direction, z]])
+            chunks = roads._deck_chunks([("first", spec, axis, 0.), ("second", spec, other, 0.)],
+                                        (-20., -20., 20., 20.), lambda xy: np.full(len(xy), 10.))
+            a, b = [c for c in chunks if c.get("deck") and not c.get("ctx")]
+            with self.subTest(direction=direction, z=z):
+                self.assertEqual((a["ground_ends"][-1], b["ground_ends"][0]), (not shared, not shared))
+                self.assertIsNotNone(a["end_rows"][-1])
+                self.assertIsNotNone(b["end_rows"][0])
+                if shared:
+                    np.testing.assert_array_equal(a["end_rows"][-1], b["end_rows"][0])
+
+    def test_offset_pair_meets_across_tile_boundary_in_both_orders(self):
+        import roads
+        spec = roads.Spec(8., "paved", False, "primary")
+        a = ("a", spec, np.array([[-10., 0., 10.], [-.3, 0., 10.]]), 0.)
+        b = ("b", spec, np.array([[10., 0., 10.], [.3, 0., 10.]]), 0.)
+        rims = []
+        for decks, tile in [([a,b], (-20.,-10.,0.,10.)), ([b,a], (0.,-10.,20.,10.))]:
+            chunks = roads._deck_chunks(decks, tile, lambda xy: np.full(len(xy), 10.))
+            chunks = [c for c in chunks if c.get("deck") and not c.get("ctx")]
+            p, t, _, mats, mi = roadmesh.deck(chunks, (0.,0.,0.), parapets=[])
+            top = np.unique(p[t[mi == mats.index(roadmesh.DECK_TOP)]].reshape(-1,3), axis=0)
+            rims.append(top[top[:,0] == 0.])
+        self.assertEqual(len(rims[0]), 3)
+        np.testing.assert_array_equal(*rims)
+
+    def test_junction_exports_each_free_face_with_an_incident_roads_material_and_id(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        import json
+        import roads
+        from roads.build import _editor_value
+        from track import make_obj
+        spec = roads.Spec(4., "paved", False, "primary")
+        arms = [("west", spec._replace(surf="concrete"), [[0., 0.], [-20., 0.]], 10.),
+                ("east", spec, [[0., 0.], [20., 0.]], 10.),
+                ("over", spec, [[0., 0.], [0., 20.]], 17.)]
+        decks = [(fid, sp, np.array(xy), np.full(2, z)) for fid, sp, xy, z in arms]
+        ground = [("south", spec, np.array([[0., 0.], [0., -20.]]), None)]
+        pads = roads.deck_pads(decks, ground, (-40., -40., 40., 40.), lambda xy: np.full(len(xy), 10.))
+        self.assertEqual(len(pads), 1)
+        with TemporaryDirectory() as tmp:
+            Path(tmp, "roads_test_0_0.json").write_text(json.dumps(_editor_value({"junctions": pads})))
+            with patch.object(make_obj, "_deck_floors", return_value=(np.empty((0,3,3)), np.empty((0,3)))):
+                _, parts, labels = make_obj._structure_tile(tmp, "test", 0, 0)
+            seen = set()
+            for mat, _, _, faces, _ in parts:
+                if mat not in (roadmesh.DECK_CONCRETE, roadmesh.DECK_TOP):
+                    continue
+                self.assertEqual(len(labels[mat]), len(faces))
+                for fid in labels[mat]:
+                    self.assertIn(fid, ("west", "east", "south"))
+                    self.assertEqual(mat == roadmesh.DECK_CONCRETE, fid == "west")
+                    seen.add(fid)
+            self.assertIn("west", seen)
+            self.assertIn("east", seen)
+
+    def test_through_road_across_map_id_keeps_width_at_sloping_node(self):
+        def road(fid, nodes):
+            return dict(fid=fid, n=nodes, deck=True, fixed=True, w=8., m='m',
+                        ends=roadmesh.part_ends(np.array(nodes)))
+        roads = [road('a', [[-10.,0.,9.], [0.,0.,10.]]), road('b', [[0.,0.,10.], [10.,1.,11.]])]
+        pairs = roadmesh.ribbon_pairs(roads)
+        for (new, _), (original, _) in zip(roadmesh.trim_overlaps(pairs), pairs):
+            np.testing.assert_allclose(new[0], original[0])
+            np.testing.assert_allclose(new[1], original[1])
+
+class SharedProfile(unittest.TestCase):
+    def test_build_workers_read_the_same_tunnel_solution(self):
+        from tempfile import TemporaryDirectory
+        from roads import tunnels
+        with TemporaryDirectory() as directory:
+            calls = []
+            def solve():
+                calls.append(True)
+                return {"floor": [2., 3.], "lows": [[1., 2.]]}
+            first = tunnels.shared_solution(directory, "shared", solve)
+            second = tunnels.shared_solution(directory, "shared", solve)
+            self.assertEqual(first, second)
+            self.assertEqual(len(calls), 1)

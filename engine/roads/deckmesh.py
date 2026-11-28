@@ -5,12 +5,13 @@ import numpy as np
 
 import mapgeom
 
-from .style import CONCRETE, EDGE_DECAL, GUTTER, LOOK, SIDEWALK, SIMPLIFY_Z_M, terrain_surface
+from .style import CONCRETE, EDGE_DECAL, GUTTER, LOOK, SIDEWALK, SIMPLIFY_Z_M, look_of, terrain_surface
 from .levels import bridge_parts
 from .tiles import _chunk, box_owns, split
 from .walks import clip_polyline, densify, extras, simplify
 from .decks import DECK_CLEAR, _EndJoin, _smooth_pinned, deck_heights
 from .bridges import DECK_STEP
+from .rows import attach_rows, continuations
 
 
 DECK = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 20}      # bridge decks (roadmesh.deck)
@@ -123,39 +124,6 @@ def _deck_tilt(center, bank, q):
     return b, off
 
 
-def under_deck_ground(q, z, parts, banks, max_drop=np.inf, margin=1.0):
-    """Ground heights z (m,) at points q (m, 2) kept under the deck parts over them, tilted by their banks: parts [(xy
-    (k, 2), z (k,), half width)], banks per part (k,) or None. A deck takes its height from its road, so the ground
-    follows it: DECK_CLEAR under it, within UNDER_DECK_END_M of a part's end at most on its top, as the terrain cell
-    across the joint carries the road. Left over its top, that ground is what the car rides, whatever the deck's shape:
-    the grading's blend held one point 14 cm over a deck on an 8 % road, and a car at 40 km/h left the ground coming
-    down off it (the road to Heiligenblut). Only lowered, so ground under a deck's end stays as it is. Past a part's ends
-    is the road's own. max_drop preserves terrain with enough headroom to carry a separate upper road. Pure."""
-    z = np.array(z, np.float64)
-    q = np.asarray(q, np.float64).reshape(-1, 2)
-    for (xy, zd, half), bank in zip(parts, banks):
-        xy, zd = np.asarray(xy, np.float64)[:, :2], np.asarray(zd, np.float64)
-        if len(xy) < 2 or not len(q):
-            continue
-        lo, hi = xy.min(0) - half - margin, xy.max(0) + half + margin
-        near = np.flatnonzero(((q >= lo) & (q <= hi)).all(1))
-        if not len(near):
-            continue
-        s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
-        zq, off = _deck_tilt(xy, zd, q[near])
-        arc, _o = _deck_tilt(xy, s, q[near])
-        b = 0.0 if bank is None else _deck_tilt(xy, np.asarray(bank, np.float64), q[near])[0]
-        top = zq + b * np.clip(off, -half, half)
-        on = (np.abs(off) <= half + margin) & (arc > 0.0) & (arc < s[-1])
-        on &= z[near] - top < max_drop
-        middle = (arc >= UNDER_DECK_END_M) & (arc <= s[-1] - UNDER_DECK_END_M)
-        z[near[on]] = np.minimum(z[near[on]], top[on] - np.where(middle[on], DECK_CLEAR, 0.0))
-    return z
-
-
-UNDER_DECK_END_M = 2.0      # m: one terrain cell
-
-
 def tilt_rows_on_decks(rows, parts, bridges):
     """The guard rail rows (guardrails.forest_rows: [group, x, y, z, ...]) that stand on a tilted
     deck (deck_bank) raised or lowered with it at their offset from its centre line. parts: bridges.parts()'."""
@@ -202,11 +170,7 @@ PAD_STRAIGHT_COS = -0.97
 # its own approach, or a way split on the bridge), at any angle; a pad there would lie just under the deck and the road
 # over metres, both colliding, and take a short bridge's parapets.
 PAD_MIN_PARTS = 3
-# The pad reaches PAD_MARGIN_M past the carriageways (a turn cut across the corner stays that far from its rim); the
-# decks' parapets stand nowhere inside it, and its rim has a railing where the ground under it lies PAD_WALL_DROP_M or
-# more lower, except where a carriageway leaves it (within its half width + PAD_OPEN_M): the station road's parapet
-# began at the joint, in the turn's path, and the AI clipped its end (Charles Street over I-83).
-PAD_MARGIN_M = 2.5
+# On the exposed rim a railing stops short of each outgoing carriageway.
 PAD_OPEN_M = 0.75
 PAD_WALL_DROP_M = 1.0
 PAD_RIM_STEP_M = 1.0
@@ -230,7 +194,7 @@ def _pad_banks(parts, on_decks, bridges):
     at the joint (bridges.road_bank), level under 0.1 % as deck_bank. Pure given bridges."""
     rb = getattr(bridges, "road_bank", None)
     out = []
-    for k, (line, _z, _h, bank) in enumerate(parts):
+    for k, (line, _z, _h, bank, _fid, _spec) in enumerate(parts):
         if k >= on_decks and rb is not None:
             b = rb(line[0], line[1] - line[0])
             bank = None if b is None or abs(b) <= 1e-3 else np.full(len(line), float(b))
@@ -239,7 +203,7 @@ def _pad_banks(parts, on_decks, bridges):
 
 
 def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
-    """[(ring (k, 3), centre (3,), walls [(pts (m, 3), out (m, 2))])] of the junction pads of the joints of decks
+    """Junction pads (ring, centre, walls, ground triangles, incident road arms) at the joints of decks
     [(fid, spec, xy (k, 2), z (k,))] (the bridge parts round tile box, as bridges.parts gives them) whose joint the box
     owns (own False: every joint, the parapets' test round the tile); ground_roads [(fid, spec, pts (k, 2+), _)] the
     ground carriageways near it (build_tile roads_out), the ground's heights ground_fn(xy) (the decks' abutments').
@@ -248,6 +212,7 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
     if not PADS_ON or not decks:
         return []
     import fast
+    import roadmesh
     fast.require(115, "deck_pad's bank")
     join = _EndJoin(PAD_JOIN_M)
     nodes, inc = [], {}
@@ -265,17 +230,22 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
             line, zz = (xy, z) if at == 0 else (xy[::-1], z[::-1])
             # (a bank is toward the left of the part's own direction: seen from its far end, the other way)
             bank = None if b is None else (np.asarray(b, np.float64) if at == 0 else -np.asarray(b, np.float64)[::-1])
-            inc.setdefault(nd, []).append((line, zz, spec.width / 2, bank))
+            levels = inc.setdefault(nd, [])
+            group = next((group for group in levels if abs(group[0][1][0] - zz[0]) <= ABUT_GROUND_M), None)
+            if group is None:
+                group = []
+                levels.append(group)
+            group.append((line, zz, spec.width / 2, bank, fid, spec))
     out = []
-    gl = [(np.asarray(pts, np.float64)[:, :2], spec.width / 2) for _fid, spec, pts, _ in ground_roads
+    gl = [(np.asarray(pts, np.float64)[:, :2], fid, spec) for fid, spec, pts, _ in ground_roads
           if spec is not None and len(pts) >= 2]
-    for nd, parts in sorted(inc.items()):
+    for nd, parts in ((nd, group) for nd, levels in sorted(inc.items()) for group in levels):
         q = nodes[nd]
         if own and not box_owns(box, float(q[0]), float(q[1])):
             continue
         parts = list(parts)
         on_decks = len(parts)
-        for line, half in gl:
+        for line, fid, spec in gl:
             # (a piece lying wholly inside the joint leaves it nowhere: the map split the road there, 0.9 m of Saint Lukes
             # Road in Auckland counted twice, one end each, and made a plain bridge end a junction with a pad and rails)
             if (np.hypot(*(line - q).T) < PAD_GROUND_M).all():
@@ -286,7 +256,9 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
                     s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(ln, axis=0).T))]
                     keep = s <= PAD_REACH_M + 2 * PAD_STEP_M
                     ln = ln[keep] if keep.sum() >= 2 else ln[:2]
-                    parts.append((ln, np.asarray(ground_fn(ln), np.float64), half, None))
+                    heights = np.asarray(ground_fn(ln), np.float64)
+                    if abs(heights[0] - parts[0][1][0]) <= ABUT_GROUND_M:
+                        parts.append((ln, heights, spec.width / 2, None, fid, spec))
         if len(parts) < PAD_MIN_PARTS:
             continue
         if on_decks == 1 and _goes_straight_on(parts[0][0], [p[0] for p in parts[1:]]):
@@ -297,7 +269,7 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
         halves = np.array([p[2] for p in parts], np.float64)
         bank = np.ascontiguousarray(np.concatenate([np.zeros(len(p[0])) if b is None else b for p, b in
                                                     zip(parts, _pad_banks(parts, on_decks, bridges))]), np.float64)
-        hull = np.asarray(fast._ef.deck_pad(pts, zz, off, halves + PAD_MARGIN_M, PAD_REACH_M, PAD_STEP_M, bank), np.float64)
+        hull = np.asarray(fast._ef.deck_pad(pts, zz, off, halves, PAD_REACH_M, PAD_STEP_M, bank), np.float64)
         if len(hull) < 3:
             continue
         zc = float(np.mean([p[1][0] for p in parts]))
@@ -324,11 +296,38 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
                         run = []
                 if len(run) >= 2:
                     walls.append((rim[run, :3], rim[run, 3:5]))
-        out.append((hull, np.array([q[0], q[1], zc]), walls))
+        # Painted roads own their full width through the joint, too. Sample each
+        # rim on graded ground so a banked approach supplies its real boundary height.
+        ground_faces = []
+        for ln, _, half, _, _, _ in parts[on_decks:]:
+            normal = roadmesh._normals(ln) * half
+            l, r = ln + normal, ln - normal
+            l, r = np.c_[l, ground_fn(l)], np.c_[r, ground_fn(r)]
+            ground_faces.extend(np.stack((l[:-1], r[:-1], r[1:]), axis=1))
+            ground_faces.extend(np.stack((l[:-1], r[1:], l[1:]), axis=1))
+        arms = []
+        for k, (line, _, half, _, fid, spec) in enumerate(parts):
+            # Only the part leaving this joint can own a wedge. The same road can
+            # loop back here or pass over itself well beyond the reach of the pad.
+            s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+            stop = np.searchsorted(s, PAD_REACH_M, side="left")
+            local = np.vstack([line[:stop], [np.interp(PAD_REACH_M, s, col) for col in line.T]])
+            if k < on_decks:
+                material = roadmesh.deck_material(_deck_look(spec)["m"])
+            else:
+                ground_kind = terrain_surface(spec) or spec.kind
+                if ground_kind == "paved":
+                    material = roadmesh.deck_material(look_of(spec)["m"])
+                elif ground_kind in ("rock", "grass", "dirt"):
+                    material = "bne_junction_" + ground_kind
+                else:
+                    material = look_of(spec)["m"]
+            arms.append((str(fid), material, half, local))
+        out.append((hull, np.array([q[0], q[1], zc]), walls, ground_faces, arms))
     return out
 
 
-def pad_inside(pads, xy, shrink=0.3):
+def pad_inside(pads, xy, shrink=0.3, heights=None):
     """Per point of xy (n, 2): inside a pad of pads (deck_pads) by shrink m or more (its interior: no parapet). Pure."""
     xy = np.asarray(xy, np.float64).reshape(-1, 2)
     out = np.zeros(len(xy), bool)
@@ -340,7 +339,11 @@ def pad_inside(pads, xy, shrink=0.3):
         # signed distance inside every edge (counter-clockwise: left of each edge is inside)
         d = ((e[None, :, 0] * (xy[:, None, 1] - a[None, :, 1]) - e[None, :, 1] * (xy[:, None, 0] - a[None, :, 0]))
              / ln[None, :])
-        out |= (d >= shrink).all(1)
+        inside = (d >= shrink).all(1)
+        if heights is not None:
+            z = np.asarray(pad[0])[:, 2]
+            inside &= (heights >= z.min() - ABUT_GROUND_M) & (heights <= z.max() + ABUT_GROUND_M)
+        out |= inside
     return out
 
 
@@ -350,11 +353,26 @@ def _deck_chunks(decks, exact, ground_fn=None, banks=None):
     ground_fn(xy) -> heights: a part's ends on the ground are its abutments (each deck chunk's "abut" points: the
     parapets ramp down there)."""
     out = []
+    import roadmesh
     abut = {}
+    terminals = []
+    common = continuations([(axis, spec.width/2 + roadmesh.PARAPET_W, banks[i] if banks else None)
+                            for i, (_, spec, axis, _) in enumerate(decks)], max_gap=DECK_JOIN_M)
+    # Clip the joined axes, including markings and context, in their final positions.
+    # Moving endpoints after clipping would miss a gap straddling a tile boundary.
+    decks = list(decks)
+    for (i, end), edge in common.items():
+        fid, spec, axis, lon = decks[i]
+        axis = axis.copy()
+        axis[(0, -1)[end]] = np.mean(edge, axis=0)
+        decks[i] = (fid, spec, axis, lon)
     ends = [(i, e, np.asarray(pts, np.float64)[e, :2]) for i, (_, _, pts, _) in enumerate(decks) if len(pts) >= 2
             for e in (0, -1)]
     for i, (fid, spec, pts, lon) in enumerate(decks):
-        abut.setdefault(fid, []).extend(_abutments(pts, ground_fn))
+        landed = _abutments(pts, ground_fn)
+        abut.setdefault(fid, []).extend(landed)
+        # Only a shared row takes precedence over the ground row in attach_rows.
+        terminals.append([tuple(pts[at, :2]) in landed for at in (0, -1)])
         # an end no other deck part goes on from is an end of its parapets too (it stood there full height, square, on
         # the slab's edge: a short channel bridge's ends on the Sunshine Skyway causeway)
         for i2, e, q in ends:
@@ -381,7 +399,7 @@ def _deck_chunks(decks, exact, ground_fn=None, banks=None):
                 if len(c) >= 2:
                     ch = _chunk({**_deck_look(spec), "deck": True}, spec.width, c)
                     tilt(ch, i, pts, True)
-                    ch.update(fixed=True, deck=True, fid=fid, ctx=True)
+                    ch.update(fixed=True, deck=True, fid=fid, ctx=True, ends=roadmesh.part_ends(pts))
                     ch['surface_id'] = f'{fid}:{i}'
                     if spec.depth is not None:
                         ch["dd"] = round(float(spec.depth), 3)
@@ -401,6 +419,10 @@ def _deck_chunks(decks, exact, ground_fn=None, banks=None):
                         ch['surface_id'] = f'{fid}:{i}'
                         if look.get("deck"):
                             ch["deck"] = True
+                            attach_rows(ch, c, pts, spec.width / 2 + roadmesh.PARAPET_W,
+                                        banks[i] if banks else None, terminals[i],
+                                        [common.get((i, e)) for e in (0, 1)])
+                            ch["ends"] = roadmesh.part_ends(pts)
                             ch["fid"] = fid             # (roadmesh.deck: no parapet between parts side by side)
                             if spec.depth is not None:
                                 ch["dd"] = round(float(spec.depth), 3)      # (roadmesh.deck: its slab and girders)

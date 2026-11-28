@@ -242,16 +242,13 @@ class JunctionPadTest(unittest.TestCase):
     road over the motorway's cut)."""
 
     def pads(self, ne=True, box=(-50.0, -50.0, 50.0, 50.0), ground_z=22.0):
-        Spec = type("S", (), {})
         def spec(w):
-            s = Spec()
-            s.width = w
-            return s
+            return roads.Spec(w, "paved", False, "primary")
         decks = [("north", spec(13.7), np.c_[np.zeros(11), np.linspace(0, 40, 11)], np.full(11, 22.0))]
         if ne:
             decks.append(("ne", spec(3.5), np.c_[np.linspace(0, 24, 11), np.linspace(0, 36, 11)], np.full(11, 22.0)))
         ground = [("street", spec(10.4), np.c_[np.zeros(11), np.linspace(-60, 0, 11)], None)]
-        return roads.deck_pads(decks, ground, box, lambda xy: np.full(len(xy), ground_z))
+        return roads.deck_pads(decks, ground, box, lambda xy: np.where((np.abs(xy[:, 0]) < 5.21) & (xy[:, 1] <= 0), 22., ground_z))
 
     @staticmethod
     def inside(ring, x, y):
@@ -274,9 +271,7 @@ class JunctionPadTest(unittest.TestCase):
     def test_bend_onto_its_own_approach_none(self):
         """The street bends 40° onto the bridge, nothing else meets there: one road going on, no
         pad; counting two paves it."""
-        Spec = type("S", (), {})
-        s = Spec()
-        s.width = 7.0
+        s = roads.Spec(7.0, "paved", False, "primary")
         a = np.radians(40.0)
         decks = [("bridge", s, np.c_[np.linspace(0, 14 * np.sin(a), 6), np.linspace(0, 14 * np.cos(a), 6)],
                   np.full(6, 22.0))]
@@ -288,9 +283,7 @@ class JunctionPadTest(unittest.TestCase):
 
     def merge(self, degrees, second_deck=False):
         """A road going north onto a deck, a slip road merging with it at the joint from the south-west at degrees."""
-        Spec = type("S", (), {})
-        s = Spec()
-        s.width = 10.7
+        s = roads.Spec(10.7, "paved", False, "primary")
         a = np.radians(degrees)
         decks = [("bridge", s, np.c_[np.zeros(11), np.linspace(0, 40, 11)], np.full(11, 22.0))]
         ground = [("road", s, np.c_[np.zeros(11), np.linspace(-60, 0, 11)], None),
@@ -308,9 +301,7 @@ class JunctionPadTest(unittest.TestCase):
 
     def with_grounds(self, *grounds):
         """A deck going north from the joint, and ground roads [(id, line)], 10.4 m wide."""
-        Spec = type("S", (), {})
-        s = Spec()
-        s.width = 10.4
+        s = roads.Spec(10.4, "paved", False, "primary")
         decks = [("bridge", s, np.c_[np.zeros(11), np.linspace(0, 40, 11)], np.full(11, 22.0))]
         return roads.deck_pads(decks, [(f, s, ln, None) for f, ln in grounds], (-50.0, -50.0, 50.0, 50.0),
                                lambda xy: np.full(len(xy), 22.0))
@@ -337,11 +328,8 @@ class JunctionPadTest(unittest.TestCase):
     def banked(self, road=None, deck=None):
         """The junction with the street's (toward the left of its way out of the joint, south: east) and the north deck's
         cross slope (toward its left as it runs, here toward the joint so south: east), the ne deck level."""
-        Spec = type("S", (), {})
         def spec(w):
-            s = Spec()
-            s.width = w
-            return s
+            return roads.Spec(w, "paved", False, "primary")
         decks = [("north", spec(13.7), np.c_[np.zeros(11), np.linspace(40, 0, 11)], np.full(11, 22.0)),
                  ("ne", spec(3.5), np.c_[np.linspace(0, 24, 11), np.linspace(0, 36, 11)], np.full(11, 22.0))]
         ground = [("street", spec(10.4), np.c_[np.zeros(11), np.linspace(-60, 0, 11)], None)]
@@ -377,18 +365,18 @@ class JunctionPadTest(unittest.TestCase):
         top = T[: len(ring)]
         nrm = np.cross(P[top[:, 1]] - P[top[:, 0]], P[top[:, 2]] - P[top[:, 0]])
         self.assertTrue((nrm[:, 2] > 0).all(), "the top faces up")
-        self.assertAlmostEqual(float(P[top[0, 0], 2]), 22.0 - roadmesh.PAD_DROP, places=6)
+        self.assertAlmostEqual(float(P[top[0, 0], 2]), 22.0, places=6)
 
     def test_no_parapet_in_the_turn(self):
         """The decks' edges inside the pad get no parapet (the station road's began at the joint, in the turn's path,
-        and the AI clipped its end); the pad reaches PAD_MARGIN_M past every carriageway."""
+        and the AI clipped its end); the pad stops at the carriageway rims."""
         pad = self.pads()[0]
         ne_right = np.c_[np.linspace(0, 6, 4), np.linspace(0, 9, 4)] + [1.75 * 0.832, -1.75 * 0.555]
         self.assertTrue(roads.pad_inside([pad], ne_right).all(), "the ramp's outer edge near the joint")
         self.assertFalse(roads.pad_inside([pad], np.array([[0.0, 40.0]])).any())
         ring = np.asarray(pad[0])[:, :2]
         d_street = np.abs(ring[:, 0])[ring[:, 1] < -2.0]       # (the street's arm: x from its line)
-        self.assertGreaterEqual(float(d_street.min()), 5.2 + roads.PAD_MARGIN_M - 0.01)
+        self.assertGreaterEqual(float(d_street.min()), 5.2 - 0.01)
 
     def test_rim_railing_over_a_drop_only(self):
         walls = self.pads(ground_z=15.0)[0][2]

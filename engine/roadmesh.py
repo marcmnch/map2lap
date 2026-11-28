@@ -147,7 +147,13 @@ def ribbons(chunks, sources=None):
             xy, s, z = _resample(p, DRAPE_STEP, keep_vertices=True)
             if len(xy) < 2:
                 continue
-            n = _normals(xy) * (float(c["w"]) / 2)
+            n = _normals(xy)
+            n *= float(c["w"]) / 2
+            for at, row in zip((0, -1), c.get("end_rows", ())):
+                if row is not None:
+                    a, b = np.asarray(row)
+                    delta = a[:2] - b[:2]
+                    n[at] = delta * (float(c["w"]) / 2 / np.linalg.norm(delta))
             out[k] = (xy + n, xy - n, s / float(c.get("tl") or 10.0), c["m"], layer_of(c), z)
             continue
         batch.append(k)
@@ -183,6 +189,31 @@ TRIM_OPPOSITE_COS = -0.85           # cos of the angle between their directions:
 TRIM_GAP_M = 0.05                   # ... each slab ends this short of halfway between their centre lines
 
 
+def part_ends(points):
+    """Mapped part ends and outward directions, retained across tile clipping. Pure."""
+    p = np.asarray(points, np.float64)
+    legs = np.diff(p[:, :2], axis=0)
+    legs = legs[np.linalg.norm(legs, axis=1) > 1e-8]
+    if not len(legs):
+        return []
+    return [np.r_[p[at], d / np.linalg.norm(d)].tolist()
+            for at, d in ((0, -legs[0]), (-1, legs[-1]))]
+
+
+def _continuation(a, b, mid, near, width):
+    """Rows in the overlap of two ends continuing from the same mapped node. Pure."""
+    mask = np.zeros(len(mid), bool)
+    for p in a.get("ends", ()):
+        for q in b.get("ends", ()):
+            # A shared map point survives independent mm rounding. Distinct parallel
+            # carriageways or decks with a clearance at this node keep their own level.
+            if (np.linalg.norm(np.subtract(p[:2], q[:2])) > 0.01 or abs(p[2]-q[2]) > TRIM_DZ_SAME
+                    or np.dot(p[3:], q[3:]) > -0.9):
+                continue
+            mask |= (np.linalg.norm(mid - p[:2], axis=1) <= width) & (np.linalg.norm(near - q[:2], axis=1) <= width)
+    return mask
+
+
 def trim_overlaps(rb, context=()):
     """The deck ribbons rb ([(ribbon, chunk)]: ribbons()' (left, right, v, m, layer, z) of "fixed" decks) with each
     edge pulled in where another deck (rb's or the context's, the decks around the tile: the same trim in every tile)
@@ -198,7 +229,7 @@ def trim_overlaps(rb, context=()):
         if z is None:
             continue
         others.append((c.get("fid", ("n", n)), (left + right) / 2, np.hypot(*(left - right).T) / 2,
-                       np.asarray(z, np.float64)))
+                       np.asarray(z, np.float64), c))
     out = []
     for n, ((left, right, v, m, layer, z), c) in enumerate(rb):
         if z is None:
@@ -210,7 +241,7 @@ def trim_overlaps(rb, context=()):
         u = (left - right) / np.maximum(2 * hw, 1e-9)[:, None]       # unit left
         tl, tr = np.zeros(len(mid)), np.zeros(len(mid))
         lo, hi = mid.min(0) - hw.max() - 30.0, mid.max(0) + hw.max() + 30.0
-        for owner, om, ohw, oz in others:
+        for owner, om, ohw, oz, other in others:
             if owner == own or len(om) < 2:
                 continue
             if (om.max(0) < lo).any() or (om.min(0) > hi).any():
@@ -230,6 +261,8 @@ def trim_overlaps(rb, context=()):
             dj = d[j] / np.sqrt(L2[j])[:, None]       # (TRIM_DZ only between opposite ways)
             opposite = (u[:, 1] * dj[:, 0] - u[:, 0] * dj[:, 1]) < TRIM_OPPOSITE_COS
             hit = (dc < hw + wo) & (dz >= np.where(opposite, TRIM_DZ[0], TRIM_DZ_SAME)) & (dz < TRIM_DZ[1]) & (dc > 1e-3)
+            if hit.any() and c.get("ends") and other.get("ends"):
+                hit &= ~_continuation(c, other, mid, qj, hw + wo)
             if not hit.any():
                 continue
             cut = np.maximum(hw - (dc / 2 - TRIM_GAP_M), 0.0)
@@ -402,7 +435,7 @@ def _shared(P, UV, T):
 def _deck_skins(P, T, UV, M, TL, groups, lifts, chunks, context):
     """Fixed paint triangles on their owning deck's final triangles, including UV cuts. Pure."""
     import fast
-    refs = [c for c in chunks if c.get('deck') and not c.get('tunnel')]
+    refs = [c for c in chunks if c.get('deck')]
     if not refs:
         return P, T, UV, M, TL, groups
     fast.require(117, 'deck_skin')
@@ -506,7 +539,7 @@ def off_level(draped, plans, tunnels):
 
 def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None, drawn=None, context=(),
           clip_poly=None, face_owners=None):
-    """The road mesh of a tile (render only; on bridges it lies DECK_SKIN over deck()'s slab): (positions
+    """The road mesh of a tile (render only; fixed markings follow deck()'s top): (positions
     relative to origin, tris, uvs, materials, tri material index), or None. elev(lat, lon) -> m (graded,
     as the physics block). One elev call. lift: m more for the draped surfaces (detail mode: the physics
     block is drawn, so the asphalt must sit over it, not in it; earthd DETAIL_ROAD_LIFT). clip: the tile's box
@@ -520,19 +553,13 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     to instead of the box (a geotile's quad in the anchor's world: earthfast.clip_tris_convex, the neighbours' cuts
     along the very same lines); clip then only says where the ribbons reach past the tile (_reach_past)."""
     tunnels = [c for c in chunks if c.get("tunnel")]
-    chunks = [c for c in chunks if not c.get("tube_only")]  # (twin tunnels' tube: no road surface, roads._tunnel_chunks)
+    # Paint projects onto the owner's finished top. Its width cannot affect a slab or another line.
+    decks = [c for c in chunks if c.get("deck")]
+    chunks = [c for c in chunks if not c.get("deck") and not c.get("tube_only")]
     if clip is not None:
-        chunks = [_reach_past(c, clip) for c in chunks]
+        chunks = [_reach_past(c, clip) if not c.get("fixed") else c for c in chunks]
     rb_sources = []
-    rb = ribbons(chunks, rb_sources)             # deck surfaces too: their asphalt over deck()'s concrete
-    tilts = None                                # (per ribbon a deck's cross slope by row)
-    if any(r[5] is not None for r in rb):       # (trimmed as deck() trims their slabs: context, the decks around)
-        ctx = [(r, c) for r, c in ribbon_pairs(list(context)) if r[5] is not None]
-        rbc = trim_overlaps(ribbon_pairs(chunks), ctx)
-        rb = [r for r, _c in rbc]
-        rb_sources = [c for _r, c in rbc]
-        tilts = [(_row_bank(c, (r[0] + r[1]) / 2), _row_off(c, r[0], r[1])) if r[5] is not None and c.get("bank") else None
-                 for r, c in rbc]
+    rb = ribbons(chunks, rb_sources)
     polys = [c for c in chunks if c.get("poly")]
     if not rb and not polys:
         return None
@@ -550,18 +577,14 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     k0 = nverts = 0
     for n_rb, (left, right, v, m, layer, fz) in enumerate(rb):
         k = len(left)
-        tb = tilts[n_rb] if tilts else None
         if fz is None:
             z = u[k0:k0 + 2 * k] + LIFT[layer] + lift
             if follow:                          # (follow_ground reads x, y alone: z carries the road's planned
                 pz = _plan_heights(rb_sources[n_rb]["n"], (left + right) / 2)       # height for off_level)
                 z = np.concatenate((pz, pz)) + LIFT[layer] + lift
             k0 += 2 * k
-        elif tb is not None:                    # a tilted deck: its edges either side of its line (_row_off)
-            hw = np.hypot(*(left - right).T) / 2
-            z = np.concatenate((fz + tb[0] * (tb[1] + hw), fz + tb[0] * (tb[1] - hw))) + LIFT[layer] + DECK_SKIN
-        else:                                   # on a deck: over its opaque concrete top
-            z = np.concatenate((fz, fz)) + LIFT[layer] + DECK_SKIN
+        else:
+            z = np.concatenate((fz, fz)) + LIFT[layer]
         if m not in mats:
             mats.append(m)
         mi = mats.index(m)
@@ -581,7 +604,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         T.append(tri[keep])
         owner = rb_sources[n_rb].get('surface_id')
         groups.append(np.full(int(keep.sum()), owner, object))
-        skin_lifts.append(np.full(int(keep.sum()), LIFT[layer] + DECK_SKIN))
+        skin_lifts.append(np.full(int(keep.sum()), LIFT[layer]))
         M.append(np.full(int(keep.sum()), mi))
         TL.append(np.full(int(keep.sum()), np.nan if fz is not None else LIFT[layer] + lift))
         nverts += 2 * k
@@ -609,7 +632,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     P, T, UV, M = np.concatenate(P), np.concatenate(T), np.concatenate(UV), np.concatenate(M)
     TL = np.concatenate(TL)
     P, T, UV, M, TL, groups = _deck_skins(P, T, UV, M, TL, np.concatenate(groups),
-                                         np.concatenate(skin_lifts), chunks, context)
+                                         np.concatenate(skin_lifts), decks, context)
     tid = np.arange(len(T))
     if clip_poly is not None:
         import fast
@@ -664,9 +687,10 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
 
 
 DECK_DEPTH = 1.2        # m of deck slab under the surface
-DECK_SKIN = 0.01        # m the road mesh lies over a deck's top (the decal materials are translucent:
-                        # a deck topped with road_asphalt_2lane was see-through)
-DECK_TOP = "bne_bridge_asphalt"     # the slab's top: plain opaque asphalt (the stock terrain's), under the road's own
+DECK_TOP = "bne_bridge_asphalt"
+TUNNEL_FLOOR = "bne_tunnel_floor"
+DECK_CONCRETE = "bne_road_concrete"
+DECK_UNDERSIDE = "bne_bridge_underside"  # visible concrete below the deck, with no second driving surface
 DECK_TOP_TILE_M = 4.0               # m of asphalt a texture tile covers across ...
 DECK_TOP_V = 10.0 / DECK_TOP_TILE_M  # ... and along (v: the road's, 10 m a tile)
 DECK_SIDE = "bne_bridge_concrete"  # the slab, girders, parapets, piers and tunnel tubes: plain concrete (the stock
@@ -795,10 +819,9 @@ def barrier_solid(edge, inward, z, h, v=None, section=JERSEY):
 
 
 def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=None, parapet_h=PARAPET_H,
-         low_parapet_decks=(), pads=(), surface_only=False, ownership=None, pier_owners=None):
+         low_parapet_decks=(), pads=(), surface_only=False, ownership=None, pier_owners=None, joins=None, occupied=(), pad_owners=None):
     """The bridge decks of a tile as one colliding mesh: per "deck" chunk a slab of opaque concrete
-    (DECK_SIDE) whose top is at the chunk's fixed heights (the road surface, drawn DECK_SKIN above it
-    by build()), with sides and underside DECK_DEPTH below; the piers, and the truss beams (p, q, width, height:
+    (DECK_SIDE) whose top is at the chunk's fixed heights (the visible road surface), with sides and underside DECK_DEPTH below; the piers, and the truss beams (p, q, width, height:
     bridgetypes.truss_members) in painted steel (TRUSS_STEEL). (positions, tris, uvs, materials, tri
     material index) or None. ground: the tile's ground carriageways (roads.build_tile cover_out) for the parapet
     test, drawn or not (with the roads painted into the ground the chunks have none). Pure."""
@@ -847,7 +870,6 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     side = mats.index(DECK_SIDE)                # opaque concrete; the asphalt is the road mesh's
     if DECK_TOP not in mats:
         mats.append(DECK_TOP)
-    top = mats.index(DECK_TOP)
     cr = [r for r in ribbons(list(context)) if r[5] is not None]
     cov_ctx = [(r, c) for r, c in zip(cr, context)] + _ground_carriageways(list(chunks) + list(ground))
     covered = _parapet_cover([(r, c) for r, c in rb], cov_ctx)
@@ -861,20 +883,19 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         u = lat / np.maximum(np.hypot(lat[:, 0], lat[:, 1]), 1e-9)[:, None]     # unit left
         axis = (left + right) / 2 - u * _row_off(c, left, right)[:, None]
         bank = _row_bank(c, (left + right) / 2)
-        row_tilt = None if bank is None or c.get('tunnel') else (axis - np.asarray(origin)[:2], u, bank)
+        row_tilt = None if bank is None else (axis - np.asarray(origin)[:2], u, bank)
         wide = 0.0 if c.get("tunnel") else PARAPET_W
         gl, gr = medians[n]
         covered[n] = (covered[n][0] | (gl > 0), covered[n][1] | (gr > 0))
         # the slab's edges, past the road's (to the middle of a median beside another deck)
-        el = left + u * np.maximum(wide, gl / 2 + 0.05)[:, None]
-        er = right - u * np.maximum(wide, gr / 2 + 0.05)[:, None]
+        el = left if c.get("tunnel") else left + u * np.maximum(wide, gl / 2 + 0.05)[:, None]
+        er = right if c.get("tunnel") else right - u * np.maximum(wide, gr / 2 + 0.05)[:, None]
         L = np.c_[el, z] - origin
         R = np.c_[er, z] - origin
         # (a chunk's "dd": its bridge's slab and girders, roads.deck_depth of its span, split 1.2 : 1.0 as the full deck)
         dd = float(c.get("dd") or (DECK_DEPTH + GIRDER_D))
         slab = DECK_DEPTH * dd / (DECK_DEPTH + GIRDER_D)
         gird = dd - slab
-        Lb, Rb = L - [0, 0, slab], R - [0, 0, slab]
         out_l = np.c_[u, np.zeros(k)]
         # (the top plain asphalt, under the road's own surface: where that does not cover it, between decks side by
         # side, a median, a gore, the slab showed as pale concrete wedges, US-101 over the Los Angeles River)
@@ -882,21 +903,40 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         # Preserve the planned centre profile as mesh edges. Two triangles across the entire
         # width invent a crest on the centreline when bank changes, even on a straight bridge.
         C = np.c_[axis, z] - origin
-        quads(L, C, 0.0, across / 2, v * DECK_TOP_V, v * DECK_TOP_V, top if not c.get("tunnel") else side,
+        material = deck_material(m, c.get("tunnel"))
+        if material not in mats:
+            mats.append(material)
+        surface = mats.index(material)
+        # A terminal is the boundary of the finished top, including its median/parapet strip.
+        # Use these same float32 CDAE coordinates for the terrain worker in the adjacent tile.
+        for at, row in zip((0, -1), c.get("end_rows", ())):
+            if row is None:
+                continue
+            a, b = np.asarray(row) - origin
+            centre = (a + b) / 2
+            L[at], C[at], R[at] = a, centre, b
+            if row_tilt is not None:
+                # quads applies the cross slope to these three base heights.
+                for point in (L[at], C[at], R[at]):
+                    point[2] -= bank[at] * ((point[:2] - row_tilt[0][at]) @ u[at])
+            if joins is not None and c["ground_ends"][at]:
+                row3 = np.array([a, centre, b], np.float32).astype(np.float64) + origin
+                joins.extend(row3[[[0, 1], [1, 2]]].tolist())
+        quads(L, C, 0.0, across / 2, v * DECK_TOP_V, v * DECK_TOP_V, surface,
               np.array([0.0, 0.0, 1.0]))
-        quads(C, R, across / 2, across, v * DECK_TOP_V, v * DECK_TOP_V, top if not c.get("tunnel") else side,
+        quads(C, R, across / 2, across, v * DECK_TOP_V, v * DECK_TOP_V, surface,
               np.array([0.0, 0.0, 1.0]))
-        if surface_only:
+        if surface_only or c.get("tunnel"):
             if ownership is not None and c.get('fid') is not None:
                 ownership.append((first_vertex, nv, str(c['fid'])))
             continue
+        Lb, Rb = L - [0, 0, slab], R - [0, 0, slab]
         quads(L, Lb, 0.0, 0.1, v, v, side, out_l)
         quads(R, Rb, 0.0, 0.1, v, v, side, -out_l)
-        quads(Lb, Rb, 0.0, 1.0, v, v, side, np.array([0.0, 0.0, -1.0]))
-        if c.get("tunnel"):                     # a tunnel's floor: the slab alone
-            if ownership is not None and c.get('fid') is not None:
-                ownership.append((first_vertex, nv, str(c['fid'])))
-            continue
+        if DECK_UNDERSIDE not in mats:
+            mats.append(DECK_UNDERSIDE)
+        underside = mats.index(DECK_UNDERSIDE)
+        quads(Lb, Rb, 0.0, 1.0, v, v, underside, np.array([0.0, 0.0, -1.0]))
         # girders under the slab
         half = float(np.median(np.hypot(lat[:, 0], lat[:, 1]))) / 2
         ng = max(2, int(round(2 * half / GIRDER_EVERY)))
@@ -907,7 +947,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
             GLb, GRb = GL - [0, 0, gird], GR - [0, 0, gird]
             quads(GL, GLb, 0.0, 0.1, v, v, side, out_l)
             quads(GR, GRb, 0.0, 0.1, v, v, side, -out_l)
-            quads(GLb, GRb, 0.0, 0.05, v, v, side, np.array([0.0, 0.0, -1.0]))
+            quads(GLb, GRb, 0.0, 0.05, v, v, underside, np.array([0.0, 0.0, -1.0]))
         # a parapet on each free edge (parapet_runs: not where another deck goes on beside it, a ramp leaving, a
         # carriageway); a low curb under the rail where mapped guard rails put stock rail modules on it (guardrails)
         p0 = len(P)  # slab and girders already use their own rows' bank, not a nearest-row guess
@@ -933,9 +973,18 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         owner = pier_ids.get(id(p))
         if ownership is not None and owner is not None:
             ownership.append((first_vertex, nv, str(owner)))
+    if pads:
+        decks = [np.asarray(occupied, np.float64).reshape(-1, 3, 3)]
+        if T:
+            tri = np.concatenate(T)
+            driven = np.isin(np.array(mats)[np.concatenate(M)], (DECK_TOP, DECK_CONCRETE, TUNNEL_FLOOR))
+            decks.append(np.concatenate(P)[tri[driven]] + origin)
+        decks = np.concatenate(decks)
     for pad in pads:                # (junction pads on bridges: roads.deck_pads; their rim's railings)
         ring, centre = pad[0], pad[1]
-        _pad(ring, centre, origin, P, T, UV, M, top, side)
+        ground_faces = pad[3] if len(pad) > 3 else ()
+        arms = pad[4] if len(pad) > 4 else ()
+        _pad(ring, centre, origin, P, T, UV, M, mats, side, decks, ground_faces, joins, arms, pad_owners)
         nv = sum(len(a) for a in P)
         for pts, out in (pad[2] if len(pad) > 2 else ()):
             pts = np.asarray(pts, np.float64)
@@ -943,7 +992,7 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
             edge = pts[:, :2] + out * (JERSEY_HALF_W + 0.02)
             ends = [tuple(edge[0]), tuple(edge[-1])]
             h = parapet_heights(edge, ends)
-            bp, bt_, buv = barrier_solid(edge, -out, pts[:, 2] - PAD_DROP, h)
+            bp, bt_, buv = barrier_solid(edge, -out, pts[:, 2], h)
             P.append(bp - origin)
             UV.append(buv)
             T.append(bt_ + nv)
@@ -1004,37 +1053,93 @@ def _beams(beams, origin, P, T, UV, M, mat):
     M.append(np.full(len(Tn), mat))
 
 
-PAD_DROP = 0.06        # m a junction pad's top lies under the roads' surfaces at its edge points (they draw over it)
-PAD_SKIRT = 0.5        # m of slab edge under its rim
+PAD_SKIRT = 0.5        # m of exposed slab edge below a junction's outer rim
 
 
-def _pad(ring, centre, origin, P, T, UV, M, top, side):
-    """A junction pad (roads.deck_pads: ring (k, 3) counter-clockwise, centre (3,)): its top a fan from the centre in
-    the decks' top material, its rim a skirt PAD_SKIRT deep, appended to P, T, UV, M (part of the colliding deck
-    mesh)."""
+def deck_material(look, tunnel=False):
+    """Export material of a carriageway from its mapped road look. Pure."""
+    if look == "m_gm_concrete_plain":
+        return DECK_CONCRETE
+    if tunnel:
+        return TUNNEL_FLOOR
+    return DECK_TOP
+
+
+def _pad_faces(pos, tri, arms, mats, owners):
+    """Material indices and optional per-material road IDs of the remaining junction faces."""
+    import fast
+    if not arms:  # Road tiles built before incident roads were retained.
+        return np.full(len(tri), mats.index(DECK_TOP))
+    arms = sorted(arms, key=lambda arm: (arm[0], arm[1]))
+    centres = np.ascontiguousarray(pos[tri, :2].mean(axis=1))
+    # Only incident arms on this level participate. Measure from the carriageway
+    # edge so a wide main road keeps its adjacent wedge beside a narrow ramp.
+    distance = [fast._ef.polyline_dist(np.asarray(line, np.float64), centres) - half
+                for _, _, half, line in arms]
+    nearest = np.argmin(distance, axis=0)
+    ids = np.array([arm[0] for arm in arms])[nearest]
+    materials = np.array([arm[1] for arm in arms])[nearest]
+    indices = np.empty(len(tri), np.int64)
+    for material in np.unique(materials).tolist():
+        if material not in mats:
+            mats.append(material)
+        mask = materials == material
+        indices[mask] = mats.index(material)
+        if owners is not None:
+            owners.setdefault(material, []).extend(ids[mask].tolist())
+    return indices
+
+
+def _pad(ring, centre, origin, P, T, UV, M, mats, side, decks, ground, joins, arms, owners):
+    """Subtract occupied road triangles from the junction, sharing their banked boundary. Pure apart from output."""
+    import fast
+    from roads.bridges import LIDAR_HEADROOM_M
     ring = np.asarray(ring, np.float64)
-    if len(ring) < 3:
+    i = np.arange(len(ring))
+    pos = np.vstack([centre, ring])
+    tri = np.c_[np.zeros(len(ring), np.int64), 1 + i, 1 + (i + 1) % len(ring)]
+    ground = np.asarray(ground, np.float64).reshape(-1, 3, 3)
+    floors = np.concatenate([decks, ground])
+    if len(floors):
+        lo, hi = ring[:, :2].min(0), ring[:, :2].max(0)
+        floors = floors[((floors[:, :, :2].max(1) >= lo) & (floors[:, :, :2].min(1) <= hi)).all(1)]
+    if len(floors):
+        fast.require(125, "junction cut")
+        edges = floors[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 3)
+        extra, tri, _ = fast._ef.structure_cut(pos, tri, floors.reshape(-1, 3),
+            np.full((len(floors), 3), LIDAR_HEADROOM_M), LIDAR_HEADROOM_M, edges, LIDAR_HEADROOM_M)
+        pos = np.concatenate([pos, extra])
+    if not len(tri):
         return
-    c = np.asarray(centre, np.float64)
-    o = np.asarray(origin, np.float64)
     nv = sum(len(a) for a in P)
-    k = len(ring)
-    top_v = np.vstack([c - [0, 0, PAD_DROP], ring - [0, 0, PAD_DROP]]) - o
-    P.append(top_v)
-    UV.append(np.c_[top_v[:, 0] / DECK_TOP_TILE_M, top_v[:, 1] / DECK_TOP_TILE_M])
-    i = np.arange(k)
-    T.append(np.c_[np.zeros(k, np.int64), 1 + i, 1 + (i + 1) % k] + nv)       # (counter-clockwise from above: up)
-    M.append(np.full(k, top))
-    nv += k + 1
-    a = ring - [0, 0, PAD_DROP]
-    b = a - [0, 0, PAD_SKIRT]
-    sk = np.vstack([a, b]) - o
-    P.append(sk)
-    UV.append(np.c_[np.r_[np.zeros(k), np.ones(k)] * 0.1, np.r_[i, i] * 0.25])
-    j = (i + 1) % k
-    # (outward: the ring runs counter-clockwise, so (a_i, b_j, a_j) and (a_i, b_i, b_j) face out)
-    T.append(np.concatenate([np.c_[i, k + j, j], np.c_[i, k + i, k + j]]) + nv)
-    M.append(np.full(2 * k, side))
+    P.append(pos - origin)
+    UV.append((pos[:, :2] - np.asarray(origin)[:2]) / DECK_TOP_TILE_M)
+    T.append(tri + nv)
+    M.append(_pad_faces(pos, tri, arms, mats, owners))
+    # Only exposed segments of the original perimeter carry a skirt. A vertical
+    # wall on a cut edge would obstruct the turn from the carriageway into the gap.
+    edges = pos[tri[:, [[0, 1], [1, 2], [2, 0]]]].reshape(-1, 2, 3)
+    def along(segments):
+        if not len(segments):
+            return np.zeros(len(edges), bool)
+        # For each candidate edge both endpoints must lie on the same finite rim segment.
+        a = segments[:, 0, :2]
+        delta = segments[:, 1, :2] - a
+        length = np.maximum(np.linalg.norm(delta, axis=1), 1e-12)
+        rel = edges[:, None, :, :2] - a[None, :, None, :]
+        t = (rel * delta[None, :, None, :]).sum(-1) / length[None, :, None]**2
+        dist = abs(rel[..., 0]*delta[None, :, None, 1] - rel[..., 1]*delta[None, :, None, 0])
+        return ((dist < 1e-7 * length[None, :, None]) & (t >= -1e-8) & (t <= 1+1e-8)).all(2).any(1)
+    if joins is not None and len(ground):
+        ground_edges = ground[:, [[0,1],[1,2],[2,0]]].reshape(-1,2,3)
+        quantized = (edges[along(ground_edges)] - origin).astype(np.float32).astype(np.float64)
+        joins.extend((quantized + origin).tolist())
+    for edge in edges[along(np.stack([ring, np.roll(ring, -1, axis=0)], axis=1))]:
+        nv = sum(len(a) for a in P)
+        P.append(np.vstack([edge, edge - [0, 0, PAD_SKIRT]]) - origin)
+        UV.append(np.array([[0.,0.],[1.,0.],[0.,1.],[1.,1.]]))
+        T.append(np.array([[0, 3, 1], [0, 2, 3]]) + nv)
+        M.append(np.full(2, side))
 
 
 def _piers_clear(piers, rb):
@@ -1247,9 +1352,9 @@ def parapet_runs(chunks, context=(), _rb=None, ground=(), pads=()):
         covered[n] = (covered[n][0] | (gl > 0), covered[n][1] | (gr > 0))
         if len(pads):               # (none inside a junction pad: roads.deck_pads)
             import roads as _roads
-            covered[n] = (covered[n][0] | _roads.pad_inside(pads, left), covered[n][1] | _roads.pad_inside(pads, right))
-        el = left + u * np.maximum(wide, gl / 2 + 0.05)[:, None]
-        er = right - u * np.maximum(wide, gr / 2 + 0.05)[:, None]
+            covered[n] = (covered[n][0] | _roads.pad_inside(pads, left, heights=z), covered[n][1] | _roads.pad_inside(pads, right, heights=z))
+        el = left if c.get("tunnel") else left + u * np.maximum(wide, gl / 2 + 0.05)[:, None]
+        er = right if c.get("tunnel") else right - u * np.maximum(wide, gr / 2 + 0.05)[:, None]
         k = len(z)
         for sgn, edge, inner, cov in ((1, el, left, covered[n][0]),
                                       (-1, er, right, covered[n][1])):
@@ -1559,6 +1664,43 @@ def _galleries(gals, origin, P, T, UV, M, nv):
     return nv
 
 
+def tube_rows(left, right, z, c, origin):
+    """Shell cross sections, shared by the tunnel mesh and the terrain clearance cut. Pure."""
+    # a piece ending at a tile edge reaches TUNNEL_OVERLAP past it: the next tile's piece meets it there without a
+    # hairline of daylight (inside Eisenhower)
+    portal = c.get("portal") or (False, False)
+    left, right, z = left.copy(), right.copy(), z.copy()
+    for at, nb in ((0, 1), (-1, -2)):
+        if portal[0 if at == 0 else 1] or len(left) < 2:
+            continue
+        for arr in (left, right):
+            t = arr[at] - arr[nb]
+            arr[at] += t / max(float(np.hypot(*t)), 1e-9) * TUNNEL_OVERLAP
+    mid = (left + right) / 2
+    lat = left - right
+    lw = np.maximum(np.hypot(lat[:, 0], lat[:, 1]), 1e-9)
+    u = lat / lw[:, None]                               # unit left
+    hw = float(np.median(lw)) / 2 + TUNNEL_SHOULDER
+    th = float(c.get("tunnel_h") or TUNNEL_H)
+    low = th < TUNNEL_H - 0.05                          # a low arch: stone, a short portal face
+    # (a major road's low arch in concrete, as its cutting's walls: the Gotthard road tunnel's portal, a cut-and-cover
+    # box under the meadow at Goeschenen, stood as a park's stone arch)
+    stone = low and not c.get("concrete")
+    mat = 3 if stone else 5                               # (its portal faces: 2, the stone in daylight; a full
+                                                        # tube's inside: 5, TUNNEL_INNER)
+    sec = _tunnel_section(hw, th, low)
+    k, m = len(mid), len(sec)
+    rows = np.empty((m, k, 3))
+    for j, (off, h) in enumerate(sec):
+        rows[j, :, :2] = mid + u * off
+        rows[j, :, 2] = z + h
+    bank = _row_bank(c, mid)
+    if bank is not None:
+        rows[:, :, 2] += sec[:, :1] * bank
+    rows -= origin
+    return rows, mid, u, z, hw, th, low, stone, mat, sec, bank
+
+
 def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
     """The tunnels of a tile as one colliding mesh: around every "tunnel" chunk (its road surface: a deck, deck()
     makes its slab) a tube of concrete (TUNNEL_SIDE) faced inwards: shoulders, walls and a vault TUNNEL_H over the
@@ -1575,35 +1717,8 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
     if galleries:
         nv = _galleries(galleries, np.asarray(origin, np.float64), P, T, UV, M, nv)
     for (left, right, v, _, _, z), c in rb:
-        # a piece ending at a tile edge reaches TUNNEL_OVERLAP past it: the next tile's piece meets it there without a
-        # hairline of daylight (inside Eisenhower)
-        portal = c.get("portal") or (False, False)
-        left, right, z = left.copy(), right.copy(), z.copy()
-        for at, nb in ((0, 1), (-1, -2)):
-            if portal[0 if at == 0 else 1] or len(left) < 2:
-                continue
-            for arr in (left, right):
-                t = arr[at] - arr[nb]
-                arr[at] += t / max(float(np.hypot(*t)), 1e-9) * TUNNEL_OVERLAP
-        mid = (left + right) / 2
-        lat = left - right
-        lw = np.maximum(np.hypot(lat[:, 0], lat[:, 1]), 1e-9)
-        u = lat / lw[:, None]                               # unit left
-        hw = float(np.median(lw)) / 2 + TUNNEL_SHOULDER
-        th = float(c.get("tunnel_h") or TUNNEL_H)
-        low = th < TUNNEL_H - 0.05                          # a low arch: stone, a short portal face
-        # (a major road's low arch in concrete, as its cutting's walls: the Gotthard road tunnel's portal, a cut-and-cover
-        # box under the meadow at Goeschenen, stood as a park's stone arch)
-        stone = low and not c.get("concrete")
-        mat = 3 if stone else 5                               # (its portal faces: 2, the stone in daylight; a full
-                                                            # tube's inside: 5, TUNNEL_INNER)
-        sec = _tunnel_section(hw, th, low)
+        rows, mid, u, z, hw, th, low, stone, mat, sec, bank = tube_rows(left, right, z, c, origin)
         k, m = len(mid), len(sec)
-        rows = np.empty((m, k, 3))
-        for j, (off, h) in enumerate(sec):
-            rows[j, :, :2] = mid + u * off
-            rows[j, :, 2] = z + h
-        rows -= origin
         # inward: towards the tube's axis (a point th / 2 over the floor's centre)
         axis = np.c_[mid, z + th / 2] - origin
         for j in range(m - 1):
@@ -1631,7 +1746,9 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
             nv += 2 * k
         # the lamps: under the vault along both lines, every other step, faced down (a long tunnel's; not under an arch)
         if not low:
+            first = len(P)
             nv = _tunnel_lamps(P, T, UV, M, nv, mid, u, z, hw, origin)
+            _tilt_since(P, first, mid - np.asarray(origin)[:2], u, bank)
         pups = c.get("portal_up") or (None, None)
         caps = c.get("cap_m") or (None, None)       # (a road over the mouth: its stone top shorter, TunnelProfiles.caps)
         for end, at, pup, cap_m in zip(c.get("portal") or (False, False), (0, k - 1), pups, caps):
@@ -1653,7 +1770,7 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
                 o[:, 1] = np.where(o[:, 1] > 0.0, o[:, 1] + up, -2.0)
             outer = np.empty((m, 3))
             outer[:, :2] = mid[at] + u[at] * o[:, :1]
-            outer[:, 2] = z[at] + o[:, 1]
+            outer[:, 2] = z[at] + o[:, 1] + (bank[at] * o[:, 0] if bank is not None else 0.)
             outer -= origin
             P.append(np.concatenate([inner, outer]))
             sc = STONE_UV_M if stone else 4.0
@@ -1665,8 +1782,10 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
             M.append(2 if stone else 0)
             nv += 2 * m
             if low and (cap_m is None or cap_m >= LOW_CAP_MIN):
+                first = len(P)
                 nv = _arch_cap(P, T, UV, M, nv, mid, u, z, at, k, float(np.max(o[:, 0])), float(o[:, 1].max()), th, origin,
                                LOW_CAP_M if cap_m is None else min(LOW_CAP_M, float(cap_m)), 2 if stone else 0)
+                _tilt_since(P, first, mid - np.asarray(origin)[:2], u, bank)
     allm = [TUNNEL_SIDE, TUNNEL_LIGHT, TUNNEL_STONE, TUNNEL_STONE_IN, TUNNEL_SOIL, TUNNEL_INNER]
     Tall = np.concatenate(T)
     Mall = np.concatenate([np.full(len(t), m, np.int64) for t, m in zip(T, M)]) if M else np.zeros(len(Tall), np.int64)

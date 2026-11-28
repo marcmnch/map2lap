@@ -65,10 +65,9 @@ class Markings(unittest.TestCase):
         q = np.c_[np.linspace(.01, 5.59, 501), np.zeros(501)]
         line = top_at(skin, 'line_white', q)
         top = top_at(slab, roadmesh.DECK_TOP, q)
-        asphalt = top_at(skin, 'road_asphalt_2lane', q)
-        self.assertTrue(np.isfinite(line + top + asphalt).all())
-        self.assertGreater(float((line - top).min()), 0., 'marking penetrates collision deck')
-        self.assertGreater(float((line - asphalt).min()), 0., 'marking penetrates visible asphalt')
+        self.assertNotIn('road_asphalt_2lane', skin[3])
+        self.assertTrue(np.isfinite(line + top).all())
+        self.assertGreater(float((line - top).min()), 0., 'marking penetrates visible asphalt')
 
     def test_constant_bank_control(self):
         self.check_bank([.014, .014])
@@ -93,15 +92,6 @@ class EndConnections(unittest.TestCase):
 
 
 class TerrainOwnership(unittest.TestCase):
-    def test_portal_apron_clears_terrain_across_its_width_but_not_an_upper_road(self):
-        part = ('tube', roads.Spec(8., 'paved', False, 'primary', False),
-                np.array([[0., 0.], [20., 0.]]), np.zeros(2), 0.)
-        q = np.array([[22., 3.], [22., -3.], [22., 6.], [22., 0.]])
-        result = roads.portal_ground(q, np.array([1., 1., 1., 6.]), [part])
-        self.assertLessEqual(result[0], .04)
-        self.assertLessEqual(result[1], .04)
-        np.testing.assert_array_equal(result[2:], [1., 6.])
-
     def test_another_roads_margin_cannot_fill_the_tunnel_carriageway(self):
         part = ('tube', roads.Spec(6., 'paved', False, 'primary', False),
                 np.array([[-20., 0.], [20., 0.]]), np.zeros(2), 0.)
@@ -111,13 +101,6 @@ class TerrainOwnership(unittest.TestCase):
         result = spare_carriageways(mask, [part], [other], FRAME, 1., 1., 2.)
         self.assertTrue(result[5, 5], 'an existing clearance hole inside the tube must remain')
         self.assertFalse(result[9, 5], 'the neighbouring road outside the tube stays supported')
-
-    def test_under_deck_keeps_a_separate_upper_level(self):
-        part = (np.array([[0., 0.], [20., 0.]]), np.zeros(2), 4.)
-        q = np.array([[10., 0.], [10., 1.]])
-        result = roads.under_deck_ground(q, np.array([.16, 6.]), [part], [None], max_drop=4.)
-        self.assertLessEqual(result[0], 0.)
-        self.assertEqual(result[1], 6.)
 
 
 if __name__ == '__main__':

@@ -72,7 +72,7 @@ class _State:
                     self.plan_store = gradingmod.PlanStore(
                         self.md, lambda la, lo: self.dem.sample(la, lo, gradingmod.PROFILE_ZOOM), self.widths)
                     # (its tunnels' drowned question asked of the road tiles' chain store: resolved once for both)
-                    self.plan_store.tunnel_store = lambda: self.__dict__.get("chain_stores", {}).get("tunnels")
+                    self.plan_store.tunnel_store = lambda: tunnel_profiles(None, frame, self.plan_store.elev).cs
                 self.graders[aid] = (gradingmod.Grader(frame, self.md, self.plan_store.elev, self.widths,
                                                        store=self.plan_store)
                                      if self.grading else None)
@@ -277,6 +277,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         bridges.plans_at = lambda xy: g.plans(*map(np.asarray, frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)[:2]))
         bridges.cs.set_road_end(gradingmod.road_end_reader(g))
     tunnels = tunnel_profiles(None, frame, elev, g)
+    tunnels.plans_at = bridges.plans_at
     P.bridges, P.tunnels = bridges, tunnels
     mark("profiles")
     walks = []
@@ -398,10 +399,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     guardrail_rows = roadsmod.tilt_rows_on_decks(guardrail_rows, deck_parts, bridges)
     mark("medians")
     pier_items = bridges.pier_items_in(box)
-    P.downers = []
+    P.pads = pads
+    P.downers, P.joins = [], []
     P.dmesh = roadmeshmod.deck(chunks, (x0, y0, 0.0), [p for _owner, p in pier_items], ctx,
                                bridges.beams_in(box), ground=cover, parapets=parapets,
-                               low_parapet_decks=low_parapet_decks, pads=pads, ownership=P.downers,
+                               low_parapet_decks=low_parapet_decks, ownership=P.downers, joins=P.joins,
                                pier_owners=[owner for owner, _p in pier_items])
     mark("deck_mesh")
     P.wall_objects = []
@@ -475,7 +477,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                               P.bld, P.props, P.wires, P.park, tunnel_mesh=P.tmesh, fuel=P.fuel, rail_mesh=P.rmesh,
                               guardrail_rows=P.guardrail_rows, garage_sound=P.garage_sound,
                               wells=P.wells, footprints=P.footprints, wall_objects=P.wall_objects,
-                              walk_builder=P.walk_builder, deck_ownership=P.downers,
+                              walk_builder=P.walk_builder, deck_ownership=P.downers, joins=P.joins, junctions=P.pads,
                               road_ownership=P.road_owners) + (P.fuel_pads, P.wall_cuts)
     mark("write")
     return out
@@ -590,9 +592,10 @@ def tunnel_profiles(aid, frame, elev, g=None):
         sea = getattr(_s, "sea", None)
         t.wet = sea.depth if sea is not None else None
         t.raw = lambda la, lo: ground(None, la, lo, _s.dem.sample(la, lo, gradingmod.PROFILE_ZOOM))  # noqa: E731
-        if g is not None:
-            t.ends = roadsmod.portal_ends(g, t.raw)
-    return roadsmod.ChainView(_chain_store("tunnels", roadsmod.TunnelProfiles, elev, setup), frame)
+        run = os.environ.get(plancache.RUN_ENV)
+        if run:
+            t.solution_dir = os.path.join(_s.cache_dir, "plans", run, "tunnels")
+    return roadsmod.ChainView(_chain_store("tunnels", roadsmod.TunnelProfiles, lambda la, lo: ground(None, la, lo, _s.dem.sample(la, lo, gradingmod.PROFILE_ZOOM)), setup), frame)
 
 
 # --- CPU accounting ---------------------------------------------------------------------------------------------------

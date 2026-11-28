@@ -18,6 +18,11 @@ terrain with holes, other shaders), deviate on purpose, with a short reason in t
 
 ## How the ground is built
 
+Where a structure cuts a terrain triangle, both faces sharing its original edge use the same
+subdivision of each surviving segment. This keeps their XYZ endpoints identical after KN5 rounding.
+At a tile boundary the worker also cuts the incident face from the neighbouring tile as input to
+this calculation. Only the tile's own faces are exported, with their original surface materials.
+
 Road parts share a bounded quadratic spline (`roads.levels._curve_part`, `earthfast.road_curve`) before grading,
 asphalt painting, markings, bridge decks and tunnel floors consume them. Level ranges are cut on the original map
 line first; their boundaries, feature endpoints and mapped interior junctions stay fixed. Rounding stays inside
@@ -25,16 +30,13 @@ the corner's control triangle and moves at most one tenth of the carriageway wid
 90-degree or sharper turn stays mapped: it may be a junction or a reversal rather than a sampled road bend.
 Rail geometry is unchanged. The raw feature geometry remains available for map rules and provenance.
 
-Bridge slabs retain the planned centreline as triangle edges; changing bank must not invent a crest between
-profile rows. Fixed asphalt and markings are clipped to the triangles of their own bridge part
-(`roadmesh._deck_skins`, `earthfast.deck_skin`), with their existing paint lifts and interpolated UVs. Separate
-owners prevent an overlapping upper roadway from attracting lower-road paint. Inferred endpoint repairs obey
-mapped layers; exact mapped connections still allow ramps between layers.
+Bridge slabs retain the planned centreline as triangle edges so a change in bank preserves the profile
+between rows. The slab top carries the road material, collision and road ID. Markings follow their own
+deck's triangles. At a fork the junction surface fills the space between incident carriageways.
+Mapped layers keep crossing decks separate.
 
-Ground under junction bridges follows the same clearance rule as ground under single bridges. Terrain with
-enough headroom for a separate upper road is preserved. At tunnel mouths, a neighbouring carriageway's buffer
-cannot refill an opening inside the actual tunnel floor footprint; ground under the physical portal apron
-is capped at that floor. These rules use mapped widths and solved floors, including offset twin portals.
+The ground is clipped against the exported floor and vault geometry. The vertical extent of the cut
+preserves other roads with sufficient clearance, including the road over an underpass.
 
 Spline samples have at most 5 mm chord error. Render simplification keeps a 1 cm tolerance and ribbon sampling
 retains the resulting knots; a coarse two-metre sampling lattice alone would shortcut the curve again. This
@@ -64,12 +66,15 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   markings, without changing source elevations or the legacy BeamNG heightmap; see [build options](architecture.md#terrain-and-scenery-build-options).
 - One mesh for looks **and** physics per tile. Object name per cell by BeamNG.Earth's surface: asphalt/cobbles →
   `1ROAD_ground_…`, gravel/dust/rock → `1GRAVEL_ground_…`, else `1GRASS_ground_…` (the sample in the SW corner).
-- The tunnel kernel tests a cell's corners and flags the whole cell; the ground writer drops exactly that cell. Low-arch
-  mouth flags are per sample and become the cells around them first. Dropping every cell with a flagged corner made each
-  full-tube cut a grid step wider to the west and south: sky beside portals facing that way. In a dropped cell, the
-  ground outside the tube (its faceted vault narrowing above the wall) and outside the floor's apron is put back in
-  quarter-metre patches at the cell's own heights. The apron counts only at a part's ends that are portals, as
-  `roads._tunnel_chunks` draws it there (guarded without one, 4.2 m of road before Griffen's west portal stayed open).
+- The shared tunnel profile supplies the floor and its approach heights. The exported end row carries
+  the road width, height and bank into the terrain cut at the portal.
+  At junctions near a portal, the profile that supplies a branch's end height uses the same tunnel approach heights
+  as the through road. A pin from uncorrected terrain can hold a branch up on the cliff after the roads rejoin.
+  In IGN coverage, matched road heights also take precedence on fine terrain. A surveyed surface road or bridge
+  sharing the IGN tunnel endpoint anchors that portal on the local elevation datum. The approach follows the connected
+  pavement until the map connection becomes ambiguous. At a unique nearby tunnel endpoint the direction of the
+  connected outside road determines the match, including where the tunnel bends at its mouth. Where the survey
+  is unavailable the terrain supplies the profile.
 - A tunnel part's sections (open, low arch, full tube) end at its portals as one structure: an open end shorter than
   `SECTION_MIN_M` that `portal_cover` covers takes the kind of the section behind it, and a covered run grows along
   roads over it with its own end's kind (`earthfast.tunnel_cover_roads`). As a low arch of 1.5 m, or of one sample, a

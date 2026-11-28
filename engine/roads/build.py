@@ -640,7 +640,7 @@ def _editor_value(value):
 def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None, deck_mesh=None, bld=None,
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, decals=True, footprints=None,
-               wall_objects=(), walk_builder=None, deck_ownership=None, road_ownership=None):
+               wall_objects=(), walk_builder=None, deck_ownership=None, road_ownership=None, joins=(), junctions=()):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -660,6 +660,8 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
     # the Editor even when the game needs only meshes; no change to what is built or drawn.
     data["editor"] = _editor_value({"chunks": chunks, "walks": [{k: v for k, v in wk.items() if k != "blockers"}
                                                          for wk in (walks or [])]})
+    if junctions:
+        data["junctions"] = _editor_value(junctions)
     sound = sound_boxes(chunks) + list(garage_sound)      # (garage_sound: buildings.garage_sound_boxes)
     if sound:
         data["sound"] = sound
@@ -677,6 +679,8 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         shape = f"deck_{aid}_{tx}_{ty}.cdae"
         roadmesh.write(os.path.join(out_dir, shape), deck_mesh)
         data["deck"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
+        if joins:
+            data["deck"]["joins"] = joins
         if deck_ownership is not None:
             data["deck"]["ownership"] = roadmesh.deck_owner_runs(deck_mesh, deck_ownership)
     if tunnel_mesh is not None:     # roadmesh.tunnel: the tubes and portals (colliding)

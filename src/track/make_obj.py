@@ -59,6 +59,11 @@ SURFACE = {
     "bne_tunnel_soil": ("1WALL", "grass"),      # tile ground material replaces grass in shape_material
     "bne_bridge_concrete": ("1WALL", "concrete"), "bne_wire": (None, "wire"),
     "bne_bridge_asphalt": ("1ROAD", "asphalt"),     # (road on bridges: as a wall you'd have crashed into it)
+    "bne_tunnel_floor": ("1ROAD", "asphalt"),
+    "bne_road_concrete": ("1ROAD", "concrete"),
+    "bne_junction_rock": ("1GRAVEL", "rock"), "bne_junction_grass": ("1GRASS", "grass"),
+    "bne_junction_dirt": ("1GRASS", "dirt"),
+    "bne_bridge_underside": (None, "concrete"),
     "m_dirt_road": ("1GRAVEL", "dirt"),         # (OSM surface=gravel/unpaved/dirt: its own surface, less grip)
     "bne_bld_marble": ("1WALL", "concrete"),
     "bne_tunnel_inner": ("1WALL", "concrete"), "bne_tunnel_light": (None, "paint"),
@@ -245,7 +250,12 @@ class Obj:
                 self.source_ownership[part] = [[labels[a], int(b - a)]
                                                for a, b in zip(starts, np.r_[starts[1:], len(labels)])]
             self.f.write(f"o {part}\nusemtl {mat}\n")
-            self.f.write("".join(f"v {x:.3f} {z:.3f} {-y:.3f}\n" for x, y, z in p))
+            if "_deck_" in name or "_ground_" in name:
+                # KN5 stores float32. Preserve the shared banked edge and its subdivisions
+                # through OBJ conversion, including very narrow junction triangles.
+                self.f.write("".join(f"v {x:.9g} {z:.9g} {-y:.9g}\n" for x, y, z in p.astype(np.float32)))
+            else:
+                self.f.write("".join(f"v {x:.3f} {z:.3f} {-y:.3f}\n" for x, y, z in p))
             self.f.write("".join(f"vt {u:.4f} {v:.4f}\n" for u, v in uv))
             if N is None:
                 self.f.write("".join(f"f {a}/{a} {b}/{b} {c}/{c}\n" for a, b, c in t))
@@ -696,6 +706,9 @@ def to_treefx(listed, items, wet, zone):
 
 
 def _init_scenery(tiles_dir, tex_dir):
+    _terrain_borders.cache_clear()
+    _structure_tile.cache_clear()
+    _deck_floors.cache_clear()
     with open(os.path.join(tiles_dir, "anchor.json"), encoding="utf-8") as f:
         anc = json.load(f)
     blockworker._s = blockworker._State(os.path.join(ROOT, "cache"), offline=False, roads=True, grading=True,
@@ -725,7 +738,7 @@ def _init_scenery(tiles_dir, tex_dir):
     veg = vegetation.Vegetation(blockworker._s.md, os.path.join(ROOT, "cache"))
     veg.dem = dem               # (rocks by slope)
     _ctx["dry"] = dryness.load(tiles_dir) if anc.get("ground_quality", "sd") == "sd" else None
-    _ctx.update(anc=anc, tiles_dir=tiles_dir, frame=frame, elev=elev, raw=raw, veg=veg, g=g, tex_dir=tex_dir, walls=walls)
+    _ctx.update(anc=anc, tiles={tuple(t) for t in anc["tiles"]}, tiles_dir=tiles_dir, frame=frame, elev=elev, raw=raw, veg=veg, g=g, tex_dir=tex_dir, walls=walls)
 
 
 def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
@@ -785,6 +798,88 @@ def _scenery_job(tx, ty, part_path):
     return parallel.retry_locked(lambda: _scenery_tile(tx, ty, part_path))
 
 
+@functools.lru_cache(maxsize=24)
+def _deck_floors(tiles_dir, aid, tx, ty):
+    """Actual CDAE top triangles of this tile, shared by the ground and junction cuts."""
+    from scenery import structurecut
+    deck = os.path.join(tiles_dir, f"deck_{aid}_{tx}_{ty}.cdae")
+    x, y, _, _ = roadsmod.tile_bbox(tx, ty)
+    parts = shape_parts(deck, (x, y, 0)) if os.path.isfile(deck) else ()
+    return structurecut.volumes(parts, ())
+
+
+@functools.lru_cache(maxsize=24)
+def _structure_tile(tiles_dir, aid, tx, ty):
+    """Clearance, marked joins and junction mesh of a completed road tile in anchor coordinates."""
+    import roadmesh
+    from scenery import structurecut
+    floors, heads = _deck_floors(tiles_dir, aid, tx, ty)
+    metadata = os.path.join(tiles_dir, f"roads_{aid}_{tx}_{ty}.json")
+    data = {}
+    if os.path.isfile(metadata):
+        with open(metadata, encoding="utf-8") as f:
+            data = json.load(f)
+    joins = list(data.get("deck", {}).get("joins", ()))
+    chunks = data.get("editor", {}).get("chunks", ()) if "tunnel" in data else ()
+    tubes, tube_heads = structurecut.volumes((), chunks)
+    parts = []
+    pad_owners = {}
+    junctions = data.get("junctions")
+    if junctions:
+        # The other arm can be drawn by a neighbouring road tile. Only completed
+        # tops know its real bank, median width and trim at the fork.
+        neighbours = [_deck_floors(tiles_dir, aid, tx+dx, ty+dy)[0]
+                      for dx in (-1,0,1) for dy in (-1,0,1)]
+        x, y, _, _ = roadsmod.tile_bbox(tx, ty)
+        mesh = roadmesh.deck([], (x, y, 0.), pads=junctions, occupied=np.concatenate(neighbours),
+                             joins=joins, pad_owners=pad_owners)
+        if mesh is not None:
+            p, t, uv, mats, indices = mesh
+            p = p.astype(np.float32).astype(np.float64) + (x, y, 0.)
+            parts = [(mat, p, uv, t[indices == i], None) for i, mat in enumerate(mats) if (indices == i).any()]
+            pad, pad_heads = structurecut.volumes(parts, (), pad_owners)
+            floors, heads = np.concatenate([floors, pad]), np.concatenate([heads, pad_heads])
+    return (np.concatenate([floors, tubes]), np.concatenate([heads, tube_heads]),
+            np.asarray(joins, np.float64).reshape(-1, 2, 3)), parts, pad_owners
+
+
+@functools.lru_cache(maxsize=8)
+def _terrain_borders(tx, ty):
+    """Original terrain faces incident to each edge of a neighbouring tile, including its wall cuts."""
+    from scenery import structurecut
+    anc, frame, raw = (_ctx[k] for k in ("anc", "frame", "raw"))
+    state = blockworker._s
+    depth, _, _ = water.water_tile(frame, state.md, raw, tx, ty, CELL)
+    p, faces, _, _, _ = ground.terrain_mesh(frame, anc["aid"], tx, ty, _ctx["g"], state.dem,
+        anc["dem_zoom"], depth, state.md, _ctx["walls"], print)
+    box = roadsmod.tile_bbox(tx, ty)
+    return {(j%2, at): p[structurecut.border_faces(p, faces, j%2, at)] for j, at in enumerate(box)}
+
+
+def _adjacent_ground(tx, ty, tiles, volumes):
+    """Terrain across a tile boundary where a structure can subdivide either incident cell."""
+    box = roadsmod.tile_bbox(tx, ty)
+    for i, (dx, dy) in enumerate(((-1,0), (0,-1), (1,0), (0,1))):
+        if (tx+dx, ty+dy) not in tiles:
+            continue
+        axis, at = i%2, box[i]
+        if any(_touches_cut_buckets(floors, joins, axis, at) for floors, _, joins in volumes):
+            yield axis, at, _terrain_borders(tx+dx, ty+dy)[axis, at]
+
+
+def _touches_cut_buckets(floors, joins, axis, at):
+    """Whether either row of terrain cells at the border shares the native cut's spatial buckets. Pure."""
+    import fast
+    bucket = fast._ef.STRUCTURE_BUCKET_M
+    low, high = np.floor((at-CELL)/bucket), np.floor((at+CELL)/bucket)
+    for geometry in (floors, joins):
+        if len(geometry):
+            coords = geometry[:, :, axis]
+            if np.any((np.floor(coords.min(1)/bucket) <= high) & (np.floor(coords.max(1)/bucket) >= low)):
+                return True
+    return False
+
+
 def _scenery_tile(tx, ty, part_path):
     """Terrain, water, ground, roads, houses, furniture and trees of one tile into part_path (worker process);
     returns (objects, vertices, triangles per prefix, unknown materials, messages)."""
@@ -809,10 +904,17 @@ def _scenery_tile(tx, ty, part_path):
               for what, v in data.items() if isinstance(v, dict) and "shape" in v]
     # terrain like BeamNG.Earth's terrain block: looks and physics in one, roads as texture (ground.py)
     gmat = f"ground_{tx}_{ty}"
+    # The centreline owns a road tile. An oblique end row or a wide pad can reach across its boundary.
+    volumes = [v for dx in (-1,0,1) for dy in (-1,0,1)
+               if len((v := _structure_tile(tiles_dir, anc["aid"], tx+dx, ty+dy)[0])[0])]
+    _, junctions, pad_owners = _structure_tile(tiles_dir, anc["aid"], tx, ty)
+    if junctions:
+        shapes.append(("deck_junction", junctions))
     P, UV, ggroups, _ = ground.build(frame, anc["aid"], tx, ty, _ctx["g"], blockworker._s.dem, anc["dem_zoom"],
                                      depth, blockworker._s.md, TEX_SRC, _ctx["tex_dir"],
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
-                                     paint=obj.editor, dry=_ctx["dry"])
+                                     paint=obj.editor, dry=_ctx["dry"], volumes=volumes,
+                                     borders=_adjacent_ground(tx, ty, _ctx["tiles"], volumes))
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)
     for pre, T in ggroups.items():
         obj.add(f"{pre}_ground_{tx}_{ty}", gmat, P, UV, T)
@@ -858,6 +960,8 @@ def _scenery_tile(tx, ty, part_path):
                     raise ValueError("Road face ownership does not match its shape")
             elif what == "deck" and deck_vertices is not None:
                 source_ids = deck_vertices[T[:, 0]]
+            elif what == "deck_junction" and bname in pad_owners:
+                source_ids = np.asarray(pad_owners[bname])
             if what == "road" and bname == "line_white":
                 original = T
                 T = buildscenery.clear_covered_mark_mesh(P, T, blocked_parking_lines)

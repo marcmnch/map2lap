@@ -9,6 +9,7 @@ import unittest.mock
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
 import cdae  # noqa: E402
 import roadmesh  # noqa: E402
 import math  # noqa: E402
@@ -337,7 +338,7 @@ class BridgeTest(unittest.TestCase):
         deck = {"m": "road_asphalt_2lane", "w": 8.0, "tl": 11.0, "p": 20, "deck": True, "fixed": True,
                 "n": [[0, 0, 20.0], [50, 0, 22.0]]}
         P, T, UV, mats, M = roadmesh.deck([deck], (0.0, 0.0, 0.0))
-        self.assertEqual(mats, [roadmesh.DECK_SIDE, roadmesh.DECK_TOP], "an opaque slab, a plain asphalt top")
+        self.assertEqual(mats, [roadmesh.DECK_SIDE, roadmesh.DECK_TOP, roadmesh.DECK_UNDERSIDE], "an opaque slab, a plain asphalt top")
         n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
         n /= np.linalg.norm(n, axis=1)[:, None]
         flat = np.abs(n[:, 2]) > 0.5
@@ -349,9 +350,7 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue((n[flat & ~high, 2] < 0).all() and (flat & ~high).any(), "the underside faces down")
         self.assertAlmostEqual(P[:, 2].max(), 22.0 + roadmesh.PARAPET_H, msg="a parapet on each edge")
         self.assertAlmostEqual(P[:, 2].min(), 20.0 - roadmesh.DECK_DEPTH - roadmesh.GIRDER_D, msg="girders under it")
-        Pr, Tr, _, mr, _ = roadmesh.build(FRAME, [deck], lambda la, lo: la, (0, 0, 0))
-        self.assertEqual(mr, ["road_asphalt_2lane"], "the asphalt is in the road mesh ...")
-        self.assertAlmostEqual(Pr[:, 2].max(), 22.0 + roadmesh.DECK_SKIN, msg="... just over the slab")
+        self.assertIsNone(roadmesh.build(FRAME, [deck], None, (0, 0, 0)))
 
 
 class BridgeLookTest(unittest.TestCase):
@@ -443,12 +442,17 @@ class BridgeLookTest(unittest.TestCase):
         t = self.parapet_tops(P)
         self.assertEqual(((t[:, 0] > 21.0) & (t[:, 0] < 29.0)).sum(), 0, "ground=: no wall across the road either")
 
-    def test_tunnel_floor_is_a_slab(self):
+    def test_tunnel_floor_has_only_the_driving_face(self):
         d = self.deck(0.0, "a")
         d["tunnel"] = True
-        P = roadmesh.deck([d], (0.0, 0.0, 0.0))[0]
+        P, T, _, mats, M = roadmesh.deck([d], (0.0, 0.0, 0.0))
         self.assertAlmostEqual(P[:, 2].max(), 20.0)
-        self.assertAlmostEqual(P[:, 2].min(), 20.0 - roadmesh.DECK_DEPTH)
+        self.assertAlmostEqual(P[:, 2].min(), 20.0)
+        from track.make_obj import SURFACE
+        physics = np.array([SURFACE[mats[i]][0] for i in M])
+        top = (P[T, 2] == 20.0).all(axis=1)
+        self.assertTrue(np.all(physics[top] == "1ROAD"))
+        self.assertTrue(top.all())
 
     def test_piers_reach_the_ground(self):
         p = (25.0, 0.0, 1.0, 0.0, 17.8, 3.0, 8.0)

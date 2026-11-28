@@ -22,7 +22,7 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
 import sys
 import types
 
-from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, deckmesh, tunnels, walls, build
+from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, tunnels, walls, build
 
 from .style import (
     BUILT, CENTRE, DRAIN, EDGE_DECAL, EDGE_DECAL_AT, EDGE_DECAL_GAP_M, EDGE_LINE, EDGE_LINE_CLASSES, GUTTER,
@@ -67,14 +67,13 @@ from .bridges import (
 )
 from .chains import ChainStore, ChainView
 from .deckmesh import (
-    DECK, PAD_MARGIN_M, PAD_MIN_PARTS, _abutments, _corner_look, _deck_chunks, deck_pads, pad_inside,
-    tilt_rows_on_decks, under_deck_ground
+    DECK, PAD_MIN_PARTS, _abutments, _corner_look, _deck_chunks, deck_pads, pad_inside,
+    tilt_rows_on_decks
 )
 from .tunnels import (
-    APPROACH_JOIN_M, ARCH_SOIL_MIN, PORTAL_APRON_M, PORTAL_GROUND_M, TUNNEL, TUNNEL_SOIL_M, TUNNEL_WET_SHARE,
+    APPROACH_JOIN_M, ARCH_SOIL_MIN, PORTAL_GROUND_M, TUNNEL, TUNNEL_SOIL_M, TUNNEL_WET_SHARE,
     TunnelProfiles, _line_gap, _tunnel_chunks, approach_floor, approach_heights, approach_lines, approach_reach,
-    approach_samples, arch_raise, block_arch_raise, block_tunnel_holes, gallery_kinds, portal_approaches, portal_ends,
-    portal_ground,
+    approach_samples, arch_raise, block_arch_raise, block_tunnel_holes, gallery_kinds, portal_approaches,
     portal_lows, portal_roads, spare_open_floors, tunnel_floor_at, tunnel_hole_mask, tunnel_sections, twin_spans,
     twin_tunnels, wet_run_inside
 )
@@ -91,7 +90,7 @@ class _Package(types.ModuleType):
     only here would change nothing and a test of it would pass without testing."""
 
     def __setattr__(self, name, value):
-        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, deckmesh, tunnels, walls, build,):
+        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, tunnels, walls, build,):
             if hasattr(part, name):
                 setattr(part, name, value)
         super().__setattr__(name, value)

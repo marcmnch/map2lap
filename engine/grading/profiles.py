@@ -19,9 +19,8 @@ from .snap import shoulder
 # Banked curves ("improve how roads generate"; BeamNG's Hero Road editor banks its curves, our
 # carriageways were graded level across): a motorway's or trunk's curve leans into its turn, the cross slope by the
 # design-speed rule e = BANK_E_MAX x min(1, r_min / R), r_min = v² / (127 (e_max + f)) of the class's design speed v
-# (km/h) and side friction f; a gentle bend (under 1 %) keeps level. It comes in over BANK_RUNOFF_M and fades out over
-# BANK_FADE_M where the road meets a bridge (a deck is level across) or ends without a road going on (a tunnel's
-# floor, a junction). The grading pass (grade_points) tilts the core across the carriageway by it.
+# (km/h) and side friction f; a gentle bend (under 1 %) keeps level. It comes in over BANK_RUNOFF_M.
+# The approach and the structure use the same bank at their common row.
 BANK_ON = os.environ.get("BNE_BANK", "on") != "off"
 BANK_E_MAX = 0.08
 BANK_DESIGN = {"motorway": (110.0, 0.10), "trunk": (90.0, 0.12)}     # km/h, side friction
@@ -33,7 +32,6 @@ BANK_LINK = (60.0, 0.16)                                              # their sl
 # roads' too (plan_roads bank_xy), then smoothed.
 BANK_STENCIL_M = 100.0      # 200 m baseline
 BANK_RUNOFF_M = 100.0       # full 8 % transition at <= 0.08 / 100 m away from ends
-BANK_FADE_M = 100.0         # smoothstep to level at a bridge / loose end; no deck-height changes
 BANK_SIGMA_M = 12.0         # remove discrete box-window steps in cross slope, not road elevation
 
 # Where the elevation is lidar (plan_roads fine: not dem.coarse_at) a motorway's or trunk's cross slope is the
@@ -183,7 +181,7 @@ def _normals(xy):
 
 
 def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, coarse=False, fine=False, under=None,
-               obs=None, walls=None, onto=None):
+               obs=None, walls=None, onto=None, portal_lows=(), portals=None):
     """plan_road for many (lonlat, spec) parts with one elev call (its cost is per call); abut: per part (start, end)
     flags, the ends leading onto a bridge (fill_abutment); ext: per part (before, after), the lines (k, 2) in the frame
     from its start / end outward along the part the road goes on in (Grader._extensions), or None: their ground is in
@@ -254,6 +252,12 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
         nb, na = len(before), len(after)
         zx = zall[k:k + nb + len(xy) + na]
         k += nb + len(xy) + na
+        if portal_lows:
+            # The extension is part of the smoothing window. At a tunnel it can sample the
+            # cliff above the adjoining road even when the road's own samples are level.
+            extended = np.concatenate((before, xy, after)) if nb or na else xy
+            floor = roadsmod.approach_heights(extended, portal_lows)
+            zx = np.where(np.isfinite(floor), floor, zx)
         if obs is not None:
             o = obs(xy, spec)
             if o is not None and len(o) == len(xy) and np.isfinite(o).any():
@@ -281,11 +285,22 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
             for at_end, n in ((False, nb), (True, na)):
                 if n and whole[int(at_end)] and onto[j][int(at_end)]:
                     zx = fill_abutment(zx, at_end, fine=fine)
+        # A branch through the mountain is a poor smoothing extension at a solved portal.
+        # End the longitudinal smoothing window on the measured floor, keeping bank context.
+        node_heights = [(portals or {}).get(tuple(lonlat[at][:2])) for at in (0, -1)]
+        if any(z is not None for z in node_heights):
+            zx = zx.copy()
+            if node_heights[0] is not None:
+                zx, nb = zx[nb:], 0
+                zx[0] = node_heights[0]
+            if node_heights[1] is not None:
+                zx, na = zx[:len(zx) - na], 0
+                zx[-1] = node_heights[1]
         pin = pins[j] if pins is not None else (None, None)
-        if pin[0] is not None and not nb and not ab[0]:     # (the end sample held: the smoothing keeps an end's height)
+        if pin[0] is not None and not nb and not ab[0] and node_heights[0] is None:     # (the end sample held: the smoothing keeps an end's height)
             zx = zx.copy()
             zx[0] = pin[0]
-        if pin[1] is not None and not na and not ab[1]:
+        if pin[1] is not None and not na and not ab[1] and node_heights[1] is None:
             zx = zx.copy()
             zx[-1] = pin[1]
         # Curvature and its runoff need the joined-road context too. Computing
@@ -784,17 +799,12 @@ def bank(xy, spec, abut=(False, False), ext=(0, 0)):
     r_min = v * v / (127.0 * (BANK_E_MAX + f))
     import fast
     fast.require(84, "bank_profile")
-    fade = [BANK_FADE_M if (abut[k] or not ext[k]) else 0.0 for k in (0, 1)]
+    # Connected structure rows inherit the road bank, including at a mapped portal or abutment.
     b = np.asarray(fast._ef.bank_profile(np.ascontiguousarray(np.asarray(xy, np.float64)[:, :2]), float(BANK_E_MAX),
-                                         float(r_min), float(BANK_STENCIL_M), float(BANK_RUNOFF_M),
-                                         float(fade[0]), float(fade[1])), np.float64)
+                                         float(r_min), float(BANK_STENCIL_M), float(BANK_RUNOFF_M), 0., 0.), np.float64)
     step = float(np.median(np.linalg.norm(np.diff(np.asarray(xy)[:, :2], axis=0), axis=1)))
     if step > 0.0:
-        b = smooth_profile(b, step, BANK_SIGMA_M)  # pinned ends keep bridge abutments level
-    if fade[0]:
-        b[0] = 0.0
-    if fade[1]:
-        b[-1] = 0.0
+        b = smooth_profile(b, step, BANK_SIGMA_M)
     return b if np.any(b != 0.0) else None
 
 
@@ -832,8 +842,7 @@ def _lidar_banks(frame, elev, items):
 
 def _bank_lidar(raw, step, abut, ext, xy):
     """The measured cross slope raw (n,; NaN: no reading) filled from its valid neighbours,
-    smoothed along the road (BANK_LIDAR_SIGMA_M), held from ABUT_NEAR_M before a bridge to it, and faded to level over
-    BANK_FADE_M at an end with no road going on (not at a bridge: its deck takes it); None when level."""
+    smoothed along the road and held from ABUT_NEAR_M to a bridge. None when level."""
     b = np.asarray(raw, np.float64)
     s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(np.asarray(xy, np.float64)[:, :2], axis=0).T))]
     ok = np.isfinite(b)
@@ -845,7 +854,4 @@ def _bank_lidar(raw, step, abut, ext, xy):
     for e, d in ((0, s), (1, s[-1] - s)):
         if abut[e] and s[-1] > ABUT_NEAR_M:
             b = np.where(d < ABUT_NEAR_M, np.interp(ABUT_NEAR_M if e == 0 else s[-1] - ABUT_NEAR_M, s, b), b)
-        elif not abut[e] and not ext[e]:
-            w = np.clip(d / BANK_FADE_M, 0.0, 1.0)
-            b = b * w * w * (3.0 - 2.0 * w)
     return b if np.any(np.abs(b) > 1e-4) else None

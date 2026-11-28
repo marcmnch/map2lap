@@ -283,7 +283,12 @@ The terrain after grading; what the car drives on beside bridges and tunnels.
 The 4 cm the physics ground is raised under roads (`ROAD_LIFT`); it is in the mesh, not in a plan's heights.
 
 **Deck**:
-A bridge's driving surface.
+A bridge's driving surface: its slab's top is the road there, `1ROAD_` with its road's id.
+
+**End row**:
+A structure's first cross section where the road leaves the ground: a bridge's abutment or a tunnel's portal
+(`roads.rows.EndRow`). The structure's mesh ends on it and the ground is cut along it (`scenery/structurecut.py`), at its
+heights across the whole width.
 
 **Deck depth**:
 How far a deck's slab and girders reach under its road, per bridge part (`Spec.depth`, `roads.deck_depth`): it sets the concrete's
@@ -313,7 +318,8 @@ A retaining wall supports a cut/level step; a parapet borders a falling road edg
 whole-wall texture or cap height with fixed feet, never the terrain cut (`app/trackwalls.py`).
 
 **Hull**:
-A tunnel floor's height line: the lower convex hull of the ground along the tunnel and the road beyond its portals.
+A tunnel floor's height line: the lower convex hull of the ground along the tunnel and the road beyond its portals. It
+is solved once (`roads.TunnelProfiles`); the plans, the tiles and the terrain read that solution.
 
 **Chain**:
 Bridge or tunnel parts that follow on from each other, solved together once per process, across tiles (`roads/chains.py`).

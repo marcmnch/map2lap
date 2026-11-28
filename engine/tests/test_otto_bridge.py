@@ -218,10 +218,9 @@ class OttoBridgeTest(TestCase):
             for c in chunks:
                 left, right, _, _, _, h = roadmesh.ribbons([c])[0]
                 np.testing.assert_allclose(np.linalg.norm(left - right, axis=1), spec.width, atol=0.003)
-                surface, *_ = roadmesh.build(self.frame, [c], None, (0, 0, 0))
+                self.assertIsNone(roadmesh.build(self.frame, [c], None, (0, 0, 0)))
                 collision, *_ = roadmesh.deck([c], (0, 0, 0))
-                k = len(h)
-                np.testing.assert_allclose(surface[:k, 2], h + roadmesh.DECK_SKIN)
+                np.testing.assert_allclose(collision[:len(h), 2], h)
                 # (the parapet is a closed jersey solid on the deck's edge, its toe 7 cm in, its top further in,
                 # and 4 m sloped ends at a run's ends: the deck at the edge, the full height between the ends)
                 run = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(left, axis=0), axis=1))]

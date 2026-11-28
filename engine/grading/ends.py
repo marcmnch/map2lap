@@ -169,7 +169,7 @@ class _Ends:
             memo[str(key)] = (cands, arr)
         return arr
 
-    def _pins(self, parts, ids, ext):
+    def _pins(self, parts, ids, ext, portal_lows):
         """plan_roads' pins of a cell's parts: an end that no part of its own smoothing goes on from (ext None there) and
         that ends on another road's part smoothed as much or more (a slip road on a motorway, a side road on a trunk or
         on a street of its own class) is held at that road's planned height there (_stronger_z), so the two meet at one
@@ -214,7 +214,8 @@ class _Ends:
                         best = (c, bool(int(h) % 2))
                 if best is not None:
                     todo.append((j, end, best[0], best[1]))
-        for (j, end, _c, _l), z in zip(todo, self._stronger_zs([(c, last) for _j, _e, c, last in todo])):
+        heights = self._stronger_zs([(c, last) for _j, _e, c, last in todo], portal_lows)
+        for (j, end, _c, _l), z in zip(todo, heights):
             if z is not None:
                 out[j][end] = z
                 held = True
@@ -254,11 +255,13 @@ class _Ends:
             out[j][end] = bool(np.hypot(*(a + t[:, None] * ab - q[k]).T).min() < CHAIN_JOIN_M)
         return [tuple(o) for o in out]
 
-    def _stronger_zs(self, asks):
+    def _stronger_zs(self, asks, portal_lows):
         """_stronger_z of each (candidate, at_last) of asks, the ones not kept yet planned in one plan_roads call (the
         same plans: each part is planned on its own; its cost is per call, ~1 ms, 935 calls in 4 Penn Station cells,
        )."""
-        memo = self.__dict__.setdefault("_strong_memo", {})
+        # A branch at a tunnel approach needs the same floor constraints as the
+        # through road. Neighbouring cells can have different contributing portals.
+        memo = {} if portal_lows else self.__dict__.setdefault("_strong_memo", {})
         keys = [self._strong_key(c, last) for c, last in asks]
         with self.lock:
             miss = [n for n, k in enumerate(keys) if k not in memo]
@@ -275,12 +278,12 @@ class _Ends:
                 ext = self._extensions(parts, fids)
                 plans = plan_roads(self.frame, parts, self.elev, self._own_bridge_ends(parts, fids), ext, cuts=False,
                                    coarse=COARSE_EASE_ON and self._coarse_ll(parts[0][0]), fine=self._fine_ll(parts[0][0]),
-                                   obs=self._obs(None, parts[0][0]), onto=self._onto_bridge(ext))
+                                   obs=self._obs(None, parts[0][0]), onto=self._onto_bridge(ext), portal_lows=portal_lows)
                 for n, (part, last, whole), p in zip(jobs, preps, plans):
-                    self._strong_keep(asks[n][0], keys[n], p, last, whole)
+                    self._strong_keep(asks[n][0], keys[n], p, last, whole, memo)
             except Exception as e:      # one at a time, each its own failure (_stronger_z)
                 fell_back("grading: pin heights at once: %s: %s", type(e).__name__, e)
-        return [self._stronger_z(c, last) for c, last in asks]
+        return [self._stronger_z(c, last, portal_lows, memo) for c, last in asks]
 
     @staticmethod
     def _strong_key(cand, at_last):
@@ -303,7 +306,7 @@ class _Ends:
                 at_last = bool(np.hypot(*(run[-1] - end)) <= np.hypot(*(run[0] - end)))
         return part, at_last, part is ring
 
-    def _strong_keep(self, cand, k, p, at_last, whole):
+    def _strong_keep(self, cand, k, p, at_last, whole, memo):
         """Keep a _stronger_z height (and the other end's, for a part planned whole); the height now kept for k: a thread
         that failed (None) gives way to one that found it."""
         z, other = None, None
@@ -313,7 +316,6 @@ class _Ends:
                 xy, rid = cand[0], cand[2]
                 e2 = xy[0 if at_last else -1]
                 other = ((rid, round(float(e2[0]), 1), round(float(e2[1]), 1)), float(p.z[0] if at_last else p.z[-1]))
-        memo = self.__dict__.setdefault("_strong_memo", {})
         with self.lock:
             if len(memo) > 4096:
                 memo.clear()
@@ -324,12 +326,13 @@ class _Ends:
                 memo.setdefault(*other)
             return got
 
-    def _stronger_z(self, cand, at_last):
+    def _stronger_z(self, cand, at_last, portal_lows=(), memo=None):
         """The planned height of a candidate part (_chain_cands') at its first or last point: its own plan (its chains,
         no pins), within CLIP_MARGIN_M of that point when it is long. Kept per part end (a short part's plan gives both
         ends' heights: the other kept too)."""
         k = self._strong_key(cand, at_last)
-        memo = self.__dict__.setdefault("_strong_memo", {})
+        if memo is None:
+            memo = {} if portal_lows else self.__dict__.setdefault("_strong_memo", {})
         with self.lock:
             if k in memo:
                 return memo[k]
@@ -339,8 +342,8 @@ class _Ends:
             ext = self._extensions([(part, cand[4])], [cand[5]])
             p = plan_roads(self.frame, [(part, cand[4])], self.elev, self._own_bridge_ends([(part, cand[4])], [cand[5]]), ext, cuts=False,
                            coarse=COARSE_EASE_ON and self._coarse_ll(part), fine=self._fine_ll(part),
-                           obs=self._obs(None, part), onto=self._onto_bridge(ext))[0]
-            return self._strong_keep(cand, k, p, last, whole)
+                           obs=self._obs(None, part), onto=self._onto_bridge(ext), portal_lows=portal_lows)[0]
+            return self._strong_keep(cand, k, p, last, whole, memo)
         except Exception as e:      # not held rather than no grading
             fell_back("grading: pin height of %s: %s: %s", cand[5], type(e).__name__, e)
             with self.lock:

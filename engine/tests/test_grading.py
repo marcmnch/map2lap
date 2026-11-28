@@ -17,6 +17,22 @@ from test_roads import features, rules, LAT, LON, FRAME  # noqa: E402
 
 
 class ProfileTest(unittest.TestCase):
+    def test_profile_extension_towards_a_tunnel_uses_its_approach_floor(self):
+        # The short adjoining part at Daluis lies under the cliff in the DEM.
+        # Both map directions must use its floor when smoothing the longer road.
+        x = np.array([0., 90.])
+        la, lo, _ = FRAME.enu_to_geodetic(x, x*0, 0.)
+        part = np.c_[lo, la]
+        approach = np.array([[0., 0.], [-8., 0.]])
+        lows = [(approach, np.full(2, 100.))]
+        spec = roads.Spec(8., "paved", False, "secondary")
+        def elev(lat, lon):
+            east, _, _ = FRAME.geodetic_to_enu(lat, lon, np.zeros_like(lat))
+            return np.where(east < -1., 130., 100.)
+        for line, extended in [(part, (approach, None)), (part[::-1], (None, approach))]:
+            plan, = grading.plan_roads(FRAME, [(line, spec)], elev, ext=[extended], cuts=False, portal_lows=lows)
+            np.testing.assert_allclose(plan.z, 100.)
+
     def test_smoothing_keeps_grades_removes_bumps(self):
         s = np.arange(0, 400, 2.0)
         ramp = 0.05 * s
@@ -103,10 +119,10 @@ class BankTest(unittest.TestCase):
         self.assertIsNone(grading.bank(xy, roads.Spec(11.0, "paved", False, "motorway"), ext=(1, 1)))
         self.assertIsNone(grading.bank(self.arc(150.0, 1.0), roads.Spec(7.0, "paved", False, "residential")))
 
-    def test_faded_to_level_at_a_bridge(self):
+    def test_bank_reaches_the_bridge_abutment(self):
         xy = self.arc(300.0, 1.0)
         b = grading.bank(xy, roads.Spec(11.0, "paved", False, "motorway"), abut=(True, False), ext=(0, 1))
-        self.assertEqual(float(b[0]), 0.0)
+        self.assertAlmostEqual(float(b[0]), float(grading.bank(xy, roads.Spec(11., "paved", False, "motorway"), ext=(1, 1))[0]))
         self.assertLess(abs(float(b[len(b) // 2])), 0.09)
         self.assertGreater(abs(float(b[len(b) // 2])), 0.03)
 
@@ -125,7 +141,7 @@ class LidarBankTest(unittest.TestCase):
         p = grading.plan_roads(FRAME, [part], elev, fine=True)[0]
         self.assertIsNotNone(p.bank)
         self.assertAlmostEqual(float(p.bank[len(p.bank) // 2]), 0.04, delta=0.003)
-        self.assertLess(abs(float(p.bank[0])), 0.005, "faded to level at a loose end")
+        self.assertAlmostEqual(float(p.bank[0]), .04, delta=.003)
         self.assertIsNone(grading.plan_roads(FRAME, [part], elev)[0].bank, "coarse: a straight stays level")
 
 
@@ -398,27 +414,6 @@ class DeckFromItsRoadsTest(unittest.TestCase):
         self.assertAlmostEqual(g, 0.08)
         self.assertAlmostEqual(grading.road_end([p], (0.0, 0.0), (-1.0, 0.0))[1], -0.08)
         self.assertIsNone(grading.road_end([p], (30.0, 0.0), (1.0, 0.0)))
-
-    def test_the_ground_stays_under_the_deck_and_at_its_ends_on_its_top_at_most(self):
-        q = np.array([[1.0, 0.0], [10.0, 0.0], [10.0, 2.0], [10.0, 20.0], [self.XY[-1, 0] - 1.0, 0.0]])
-        z = np.full(5, 200.0)
-        deck = (self.XY, 100.0 + 0.08 * self.XY[:, 0], 3.0)
-        out = roads.under_deck_ground(q, z, [deck], [None])
-        np.testing.assert_allclose(out, [100.08, 100.8 - roads.DECK_CLEAR, 100.8 - roads.DECK_CLEAR, 200.0,
-                                         100.0 + 0.08 * (self.XY[-1, 0] - 1.0)])
-        low = roads.under_deck_ground(q, np.full(5, 50.0), [deck], [None])
-        np.testing.assert_allclose(low, 50.0)
-
-    def test_a_point_over_a_deck_near_its_upper_end_is_brought_down_to_it(self):
-        deck = (self.XY, 100.0 + 0.08 * self.XY[:, 0], 3.0)
-        x = self.XY[-1, 0] - 1.9
-        got = roads.under_deck_ground(np.array([[x, 0.0]]), np.array([100.0 + 0.08 * x + 0.14]), [deck], [None])
-        np.testing.assert_allclose(got, [100.0 + 0.08 * x])
-
-    def test_the_road_past_a_decks_end_is_left_alone(self):
-        deck = (self.XY, 100.0 + 0.08 * self.XY[:, 0], 3.0)
-        q = np.array([[-1.0, 0.0], [self.XY[-1, 0] + 1.0, 0.0]])
-        np.testing.assert_allclose(roads.under_deck_ground(q, np.full(2, 200.0), [deck], [None]), 200.0)
 
 
 class RoadEndOntoBridgeTest(unittest.TestCase):
@@ -1363,6 +1358,21 @@ class StrongerZThreadsTest(unittest.TestCase):
 
 class ChainTest(unittest.TestCase):
     """A road split at a junction (BR-381): its parts are smoothed as one road."""
+
+    def test_branch_pin_uses_the_through_roads_tunnel_approach(self):
+        # The rock above the approach is 15 m above the road. The branch joins at
+        # its mapped end; the precomputed pin must use the through road's profile.
+        f = features([[(-100, 0), (0, 0)], [(0, 0), (100, 0)], [(0, 0), (0, 80)]], ["secondary"] * 3)
+        ground = lambda la, lo: np.full(np.shape(la), 115.)
+        def lows(planner, parts, key, portals):
+            lines = planner._enu_lines([ring for ring, _spec in parts[:2]])
+            return [(line, np.full(len(line), 100.)) for line in lines]
+
+        with unittest.mock.patch.object(grading._Planner, "_portal_lows", lows):
+            grader = grading.Grader(FRAME, FakeMD(f), ground)
+            plans = dict(grader._cell_plans(mapcells.cell_of(LAT, LON)))
+        self.assertAlmostEqual(plans["id000"].z[-1], 100.)
+        self.assertAlmostEqual(plans["id002"].z[0], plans["id000"].z[-1])
 
     @staticmethod
     def hill(la, lo):           # a 20 % grade, with a 1.5 m bump in the data right at the junction

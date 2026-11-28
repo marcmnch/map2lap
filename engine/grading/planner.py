@@ -15,7 +15,7 @@ from .settings import (
     PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_KEEP_IN_M, TUNNEL_KEEP_M, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
-from .snap import _twin_trimmed, _with_lows, road_rank, snap_junctions
+from .snap import _twin_trimmed, road_rank, snap_junctions
 from .profiles import Plan, clip_polyline, mapped_plan, plan_roads, road_id, trim_plan, tunnel_plan
 from .points import PlanPack, grade_points
 from .bridges import junction_ends, regrade_past_ends
@@ -196,13 +196,19 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                                                abut.ravel()).reshape(-1, 2)
                 except Exception as e:      # no fills rather than no grading
                     fell_back("grading: abutments of %s: %s: %s", key, type(e).__name__, e)
+            lows, portals = [], {}
+            if parts:
+                try:
+                    lows = self._portal_lows(parts, key, portals)
+                except Exception as e:      # the approaches as the ground has them rather than no grading
+                    fell_back("grading: tunnel approaches of %s: %s: %s", key, type(e).__name__, e)
             ext = pins = free = onto = None
             if CHAIN_ON and parts:
                 try:
                     self._chain_cands(key, feats, specs)        # (this cell's own: its specs are at hand)
                     ext = self._extensions(parts, ids)
                     onto = self._onto_bridge(ext)
-                    pins = self._pins(parts, ids, ext)
+                    pins = self._pins(parts, ids, ext, lows)
                 except Exception as e:      # each part smoothed alone rather than no grading
                     fell_back("grading: road chains of %s: %s: %s", key, type(e).__name__, e)
             if ext is not None:
@@ -214,16 +220,10 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             pparts = []                         # (fid, spec, lon/lat ring) of each plan (roadcorners.grade_rows)
             coarse = COARSE_EASE_ON and self._coarse(key)
             fine = self._fine(key)
-            lows = []
-            if parts:
-                try:
-                    lows = self._portal_lows(parts, key)
-                except Exception as e:      # the approaches as the ground has them rather than no grading
-                    fell_back("grading: tunnel approaches of %s: %s: %s", key, type(e).__name__, e)
             for j, (fid, part, cl, p) in enumerate(zip(ids, parts, clipped,
                                                        plan_roads(self.frame, parts, self.elev, abut, ext, pins,
                                                                   coarse=coarse, fine=fine, under=under,
-                                                                  obs=_with_lows(self._obs(key), lows), onto=onto,
+                                                                  obs=self._obs(key), portal_lows=lows, onto=onto, portals=portals,
                                                                   walls=(lambda: self._walls(key)) if BETWEEN_ON
                                                                   else None))):
                 if p is not None:
@@ -262,6 +262,13 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                     snap_junctions([p for _f, p in plans], pspecs)
                 except Exception as e:
                     fell_back("grading: junctions after the dips of %s: %s: %s", key, type(e).__name__, e)
+            # Junction smoothing and underpass grading can also move a pinned end. Reapply the
+            # chain's absolute altitude at the mapped node before trimming plans to their cell.
+            for (_, plan), (_, _, ring) in zip(plans, pparts):
+                for at in (0, -1):
+                    height = portals.get(tuple(ring[at][:2]))
+                    if height is not None:
+                        plan.z[at] = height
             if CORNERS_ON and plans:
                 # the rounded corners of curbless junctions (roadcorners.py): the ground under each graded to its roads'
                 # solved heights (trimmed to the cell's box with the roads' plans below)
@@ -295,21 +302,12 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             # every plan only within the cell's own box, so each stretch of road is planned by one cell (its dips
             # made with every road around: _lower_underpasses); the tunnels' ends graded as before, a part shorter
             # than LONG_PART_M by all of it (TunnelProfiles.ends grades them by the roads' plans alone)
-            tplans = plans
             if own is not None:
-                # (by the cell's quad in this frame, not its box: a cell at a planning region's edge stands turned
-                # ~0.16 deg in it, and boxes left slivers planned twice or not at all between neighbouring cells)
                 quad = self._clip_quad(key)
-                kept, tplans = [], []
-                for (fid, p), cl in zip(plans, pclip):
-                    pieces = trim_plan(p, own if quad is None else quad)
-                    kept.extend((fid, q) for q in pieces)
-                    tplans.extend((fid, q) for q in (pieces if cl else [p]))
-                plans = kept
-            secs = self._tunnel_sections(feats, key, [p for _f, p in tplans])
+                plans = [(fid, piece) for fid, plan in plans for piece in trim_plan(plan, own if quad is None else quad)]
+            secs = self._tunnel_sections(feats, key)
             plans.extend((fid + TUNNEL_TAG, tunnel_plan(xy, z, spec))
                          for fid, spec, xy, z, k in secs if k == 0)
-            plans.extend(self._mouth_plans(secs))
             covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs) if k]
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         else:

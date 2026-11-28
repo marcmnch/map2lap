@@ -162,12 +162,12 @@ class WyomingBankingTest(unittest.TestCase):
         normals = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
         self.assertTrue((normals[:, 2] > 0).all())
 
-    def test_bridge_banking_fade_is_gradual_but_still_level_at_abutment(self):
+    def test_constant_curve_keeps_its_bank_at_both_abutments(self):
         s = np.arange(0., 1002., 2.)
         xy = np.c_[400 * np.sin(s / 400), 400 * (1 - np.cos(s / 400))]
         b = grading.bank(xy, roads.Spec(8., "paved", False, "motorway"), abut=(True, True))
-        self.assertAlmostEqual(b[0], 0., places=9)
-        self.assertAlmostEqual(b[-1], 0., places=9)
+        self.assertAlmostEqual(b[0], b[len(b)//2], places=9)
+        self.assertAlmostEqual(b[-1], b[len(b)//2], places=9)
         self.assertGreater(float(abs(b).max()), .07)  # realistic bank retained
         self.assertLess(float(abs(np.diff(b) / 2.).max()), .00125)
 
