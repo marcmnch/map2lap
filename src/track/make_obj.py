@@ -810,9 +810,9 @@ def _deck_floors(tiles_dir, aid, tx, ty):
 
 @functools.lru_cache(maxsize=24)
 def _structure_tile(tiles_dir, aid, tx, ty):
-    """Clearance, marked joins and junction mesh of a completed road tile in anchor coordinates."""
+    """Clearance, junction mesh and owners, and ground-paint end rows in anchor coordinates."""
     import roadmesh
-    from scenery import structurecut
+    from scenery import roadpaint, structurecut
     floors, heads = _deck_floors(tiles_dir, aid, tx, ty)
     metadata = os.path.join(tiles_dir, f"roads_{aid}_{tx}_{ty}.json")
     data = {}
@@ -820,8 +820,8 @@ def _structure_tile(tiles_dir, aid, tx, ty):
         with open(metadata, encoding="utf-8") as f:
             data = json.load(f)
     joins = list(data.get("deck", {}).get("joins", ()))
-    chunks = data.get("editor", {}).get("chunks", ()) if "tunnel" in data else ()
-    tubes, tube_heads = structurecut.volumes((), chunks)
+    chunks = data.get("editor", {}).get("chunks", ())
+    tubes, tube_heads = structurecut.volumes((), chunks if "tunnel" in data else ())
     parts = []
     pad_owners = {}
     junctions = data.get("junctions")
@@ -840,7 +840,7 @@ def _structure_tile(tiles_dir, aid, tx, ty):
             pad, pad_heads = structurecut.volumes(parts, (), pad_owners)
             floors, heads = np.concatenate([floors, pad]), np.concatenate([heads, pad_heads])
     return (np.concatenate([floors, tubes]), np.concatenate([heads, tube_heads]),
-            np.asarray(joins, np.float64).reshape(-1, 2, 3)), parts, pad_owners
+            np.asarray(joins, np.float64).reshape(-1, 2, 3)), parts, pad_owners, roadpaint.end_rows(chunks)
 
 
 @functools.lru_cache(maxsize=8)
@@ -905,15 +905,16 @@ def _scenery_tile(tx, ty, part_path):
     # terrain like BeamNG.Earth's terrain block: looks and physics in one, roads as texture (ground.py)
     gmat = f"ground_{tx}_{ty}"
     # The centreline owns a road tile. An oblique end row or a wide pad can reach across its boundary.
-    volumes = [v for dx in (-1,0,1) for dy in (-1,0,1)
-               if len((v := _structure_tile(tiles_dir, anc["aid"], tx+dx, ty+dy)[0])[0])]
-    _, junctions, pad_owners = _structure_tile(tiles_dir, anc["aid"], tx, ty)
+    nearby = [_structure_tile(tiles_dir, anc["aid"], tx+dx, ty+dy) for dx in (-1,0,1) for dy in (-1,0,1)]
+    volumes = [v for v, _, _, _ in nearby if len(v[0])]
+    paint_rows = [row for _, _, _, rows in nearby for row in rows]
+    _, junctions, pad_owners, _ = _structure_tile(tiles_dir, anc["aid"], tx, ty)
     if junctions:
         shapes.append(("deck_junction", junctions))
     P, UV, ggroups, _ = ground.build(frame, anc["aid"], tx, ty, _ctx["g"], blockworker._s.dem, anc["dem_zoom"],
                                      depth, blockworker._s.md, TEX_SRC, _ctx["tex_dir"],
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
-                                     paint=obj.editor, dry=_ctx["dry"], volumes=volumes,
+                                     paint=obj.editor, dry=_ctx["dry"], volumes=volumes, paint_rows=paint_rows,
                                      borders=_adjacent_ground(tx, ty, _ctx["tiles"], volumes))
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)
     for pre, T in ggroups.items():

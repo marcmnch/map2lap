@@ -20,6 +20,49 @@ from buildings.build import _listed  # noqa: E402
 
 
 class BuildFactsTest(unittest.TestCase):
+    def test_asphalt_stops_at_oblique_structure_row_and_preserves_crossing_road(self):
+        # Pixel and ENU northing run in opposite directions. The deck starts on
+        # x = 16 + (pixel_y - 12)/2 and the final approach leg is only one pixel.
+        row = [[14., 24., 2.], [18., 16., 3.]]
+        deck = {"fid": "bridge", "n": [[16., 20., 2.5], [24., 24., 3.]],
+                "ground_ends": [True, False], "end_rows": [row, None]}
+        segs = np.array([[2,12,15,12], [15,12,16,12], [19,0,19,32]], np.float64)
+        widths = np.array([4., 4., 0.9])
+        rings = [("approach", 2), ("lower road", 1)]
+        from scenery import roadpaint
+        cuts = roadpaint.terminal_cuts(segs, widths, rings, roadpaint.end_rows([deck]), 0., 32., 1.)
+        alpha = roadpaint.mask(32, segs, widths, cuts)
+        self.assertEqual(0, alpha[10, 16])  # behind the slanted row, inside both approach caps
+        self.assertEqual(255, alpha[14, 16])  # road extends to the row on the other side
+        self.assertGreater(alpha[11, 19], 0)  # separate road in the same asphalt layer
+        self.assertEqual(255, alpha[12, 1])   # ordinary round end at the far end
+
+    def test_repeated_endpoint_and_neighbour_tile_keep_the_same_portal_edge(self):
+        from scenery import roadpaint
+        row = [[32., 12., 0.], [32., 20., 0.]]
+        deck = {"fid": "tube", "tunnel": True, "n": [[32., 16., 0.], [40., 16., 0.]],
+                "ground_ends": [True, False], "end_rows": [row, None]}
+        for tile_x, expected in ((0, 255), (32, 0)):
+            segs = np.array([[16, 16, 32, 16], [32, 16, 32, 16]], np.float64) - [tile_x, 0, tile_x, 0]
+            widths = np.array([4., 4.])
+            cuts = roadpaint.terminal_cuts(segs, widths, [("approach", 2)], roadpaint.end_rows([deck]),
+                                           tile_x, 32., 1.)
+            alpha = roadpaint.mask(32, segs, widths, cuts)
+            self.assertEqual(expected, alpha[16, 31 if tile_x == 0 else 0])
+
+    def test_extended_portal_only_clips_the_ground_piece_that_reaches_its_row(self):
+        from scenery import roadpaint
+        deck = {"fid": "tube", "tunnel": True, "n": [[12., 16., 0.], [20., 16., 0.]],
+                "ground_ends": [True, False], "end_rows": [[[12., 12., 0.], [12., 20., 0.]], None]}
+        # The same mapped road emerges after a short tunnel, then continues on the ground.
+        segs = np.array([[0,16,14,16], [20,16,27,16]], np.float64)
+        widths = np.array([3., 3.])
+        cuts = roadpaint.terminal_cuts(segs, widths, [("tube", 1), ("tube", 1)],
+                                       roadpaint.end_rows([deck]), 0., 32., 1.)
+        alpha = roadpaint.mask(32, segs, widths, cuts)
+        self.assertEqual(0, alpha[16, 13])
+        self.assertEqual(255, alpha[16, 24])
+
     def test_bridge_concrete_ids_follow_both_collision_faces_and_numeric_tile(self):
         with tempfile.TemporaryDirectory() as folder:
             part = str(Path(folder) / "t_-1_0.obj")

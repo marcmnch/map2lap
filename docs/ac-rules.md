@@ -37,6 +37,9 @@ Mapped layers keep crossing decks separate.
 
 The ground is clipped against the exported floor and vault geometry. The vertical extent of the cut
 preserves other roads with sufficient clearance, including the road over an underpass.
+At bridge abutments and tunnel portals, the approach's asphalt paint ends on the structure's end row.
+Each approach is clipped before its paint is combined with crossing roads. This keeps asphalt off the
+embankment or rock face while preserving the road colour on a lower crossing.
 
 Spline samples have at most 5 mm chord error. Render simplification keeps a 1 cm tolerance and ribbon sampling
 retains the resulting knots; a coarse two-metre sampling lattice alone would shortcut the curve again. This

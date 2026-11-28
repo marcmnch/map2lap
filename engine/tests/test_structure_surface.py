@@ -274,7 +274,7 @@ class JunctionGeometry(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             Path(tmp, "roads_test_0_0.json").write_text(json.dumps(_editor_value({"junctions": pads})))
             with patch.object(make_obj, "_deck_floors", return_value=(np.empty((0,3,3)), np.empty((0,3)))):
-                _, parts, labels = make_obj._structure_tile(tmp, "test", 0, 0)
+                _, parts, labels, _ = make_obj._structure_tile(tmp, "test", 0, 0)
             seen = set()
             for mat, _, _, faces, _ in parts:
                 if mat not in (roadmesh.DECK_CONCRETE, roadmesh.DECK_TOP):

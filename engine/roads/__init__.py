@@ -43,6 +43,7 @@ from .levels import (
     gallery_parts, ground_parts, level_ranges, lidar_gap_candidates, rule_level_ranges_near, sub_polyline, tunnel_parts,
     tunnel_specs
 )
+from .rows import end_leg
 from .tiles import (
     _chunk, box_gap, box_owns, cells_of_tile, lane_layout, lane_tags, split, tile_bbox, tile_distance, tile_needs,
     tile_side, tiles_near

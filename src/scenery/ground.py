@@ -29,7 +29,7 @@ import roadmesh
 import roads as roadsmod
 import surface as surfacemod
 
-from scenery import groundcover, leisure, structurecut, wallcut, water
+from scenery import groundcover, leisure, roadpaint, structurecut, wallcut, water
 from track import groundmaterial
 from track.textures import ring_indices
 
@@ -170,7 +170,7 @@ def _segment_looks(frame, x0, y0, feats_list, urban, widths, kind, roads_of):
     return np.array(looks + [names.index("motorway")], np.uint8)[np.minimum(nr, len(looks))]
 
 
-def _open_segments(frame, x0, y1, opened):
+def _open_segments(frame, x0, y1, opened, rings=None):
     """(segs (m, 4) in pixels of the tile texture, half widths (m,) in pixels, look (m,) ROAD_LOOKS number) of the
     tunnels' open sections opened ([(lat (k,), lon (k,), Spec)], grading's open_tunnels), or None. They are roads on
     the ground that the map calls tunnels (an avalanche gallery's open side, an underpass in the open): the physics
@@ -184,6 +184,8 @@ def _open_segments(frame, x0, y1, opened):
         e, n, _ = frame.geodetic_to_enu(np.asarray(la, np.float64), np.asarray(lo, np.float64), np.zeros(len(la)))
         c, r = (np.asarray(e) - x0) * px, (y1 - np.asarray(n)) * px
         segs.append(np.stack([c[:-1], r[:-1], c[1:], r[1:]], axis=1))
+        if rings is not None:
+            rings.append(("", len(c) - 1))
         hws.append(np.full(len(c) - 1, (spec.width / 2 + surfacemod.PHOTO_ROAD_EDGE_M) * px))
         look.append(np.full(len(c) - 1, names.index(_look(spec, None)), np.uint8))
     if not segs:
@@ -277,16 +279,17 @@ def _paint_paths(idx, paths, x0, y0):
     return out
 
 
-def _paint_looks(img, segs, hws, look, wx, wy, sp, gc_dir, worn, paint=None, dry=None, t=None):
+def _paint_looks(img, segs, hws, look, wx, wy, sp, gc_dir, worn, paint=None, dry=None, t=None, cuts=None):
     """img with the segments (m, 4) in pixels, half widths hws (pixels), look (ROAD_LOOKS number per segment)
     painted in, anti-aliased. worn: the roads' patches and cracks (WEAR) and a dirt track's grass strip."""
-    white = np.array([(255.0, 255.0, 255.0, 1.0)], np.float32)
     for k, (name, (texname, rep, bright)) in enumerate(ROAD_LOOKS.items()):
         sel = look == k
         if not sel.any():
             continue
-        one = np.zeros(int(sel.sum()), np.uint8)
-        alpha = fast._ef.paint_lines(np.zeros((TEX_PX, TEX_PX, 3), np.uint8), segs[sel], hws[sel], one, white)[..., 0]
+        planes = {}
+        if cuts and texname == "road_asphalt":
+            planes = {j: cuts[i] for j, i in enumerate(np.flatnonzero(sel)) if i in cuts}
+        alpha = roadpaint.mask(TEX_PX, segs[sel], hws[sel], planes)
         if not alpha.any():
             continue
         am = alpha > 0
@@ -301,8 +304,7 @@ def _paint_looks(img, segs, hws, look, wx, wy, sp, gc_dir, worn, paint=None, dry
         if paint is not None:
             paint.layer(texname, alpha, repeat=rep, brightness=bright, road_class=name)
         if worn and name == "dirt":      # grass strip between the wheel tracks
-            alpha = fast._ef.paint_lines(np.zeros((TEX_PX, TEX_PX, 3), np.uint8), segs[sel], hws[sel] * TRACK_GRASS,
-                                         one, white)[..., 0]
+            alpha = roadpaint.mask(TEX_PX, segs[sel], hws[sel] * TRACK_GRASS, {})
             am = alpha > 0
             grass = _sample(_texture(os.path.join(gc_dir, "gc_meadow.png"), int(round(TERRAIN_UV_M / sp))),
                             wx[am], wy[am], TERRAIN_UV_M)
@@ -368,7 +370,7 @@ def terrain_mesh(frame, aid, tx, ty, g, dem, zoom, depth, md, walls, log):
     return p, faces, owners, lift, keep
 
 
-def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=()):
+def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=(), paint_rows=()):
     """Terrain of tile (tx, ty): (ENU vertices, UV, triangles by AC prefix,
     texture file). Vertices start with the lattice, then wall cuts and tunnel
     edge patches. depth (n, n) lowers water; walls are cut lines. Writes the
@@ -524,17 +526,20 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
                      sp, gc_dir, worn=False, paint=paint)
     if feats:
         ro = []
+        rings = [] if paint_rows else None
         got = surfacemod._road_segments(frame, x0, y0, TILE, TEX_PX, TEX_PX, feats, s.surface.urban, s.widths,
-                                        roads_of=ro)
+                                        roads_of=ro, rings=rings)
         if got is not None:
             segs, hws, kind = got
             got = (segs, hws, _segment_looks(frame, x0, y0, feats, s.surface.urban, s.widths, kind, ro))
-        more = _open_segments(frame, x0, y1, opened)
+        more = _open_segments(frame, x0, y1, opened, rings)
         if more is not None:
             got = more if got is None else tuple(np.concatenate([a, b]) for a, b in zip(got, more))
         if got is not None:
             segs, hws, look = got
+            cuts = roadpaint.terminal_cuts(segs, hws, rings, paint_rows, x0, y1, sp)
             _paint_looks(img, np.ascontiguousarray(segs, np.float64), np.ascontiguousarray(hws, np.float64),
-                         np.ascontiguousarray(look, np.uint8), wx, wy, sp, gc_dir, worn=True, paint=paint, dry=dry, t=t)
+                         np.ascontiguousarray(look, np.uint8), wx, wy, sp, gc_dir, worn=True, paint=paint, dry=dry, t=t,
+                         cuts=cuts)
     Image.fromarray(phased(np.clip(img, 0, 255).astype(np.uint8), (tx, ty))).save(out_tex, quality=88)
     return P, UV, groups, out_tex
