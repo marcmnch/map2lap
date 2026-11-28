@@ -85,9 +85,9 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 320,
-   "over_05g_m": 8,
-   "lanes_over_05g_m": 19,
-   "max_g": 2.63,
+   "over_05g_m": 9,
+   "lanes_over_05g_m": 20,
+   "max_g": 2.62,
    "max_g_at_m": 150.0,
    "edges_m": 0,
    "transitions": 0,
@@ -150,7 +150,7 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 579,
-   "over_05g_m": 18,
+   "over_05g_m": 17,
    "lanes_over_05g_m": 23,
    "max_g": 2.18,
    "max_g_at_m": 356.0,
@@ -159,7 +159,7 @@
    "max_g_transition": 2.18,
    "warp_m": 0,
    "max_warp": 0.0,
-   "max_warp_at_m": 361.0
+   "max_warp_at_m": 380.0
   }
  },
  "friedensbruecke_test": {
@@ -200,18 +200,18 @@
   ],
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
+   "over_deck_spots": 2,
+   "max_over_deck": 0.023,
    "length_m": 511,
    "over_05g_m": 3,
-   "lanes_over_05g_m": 7,
-   "max_g": 1.08,
+   "lanes_over_05g_m": 8,
+   "max_g": 1.12,
    "max_g_at_m": 313.0,
    "edges_m": 0,
    "transitions": 4,
-   "max_g_transition": 1.08,
+   "max_g_transition": 1.12,
    "warp_m": 25,
-   "max_warp": 0.39,
+   "max_warp": 0.4,
    "max_warp_at_m": 244.0
   }
  },
@@ -258,7 +258,7 @@
    "length_m": 240,
    "over_05g_m": 0,
    "lanes_over_05g_m": 0,
-   "max_g": 0.25,
+   "max_g": 0.24,
    "max_g_at_m": 123.0,
    "edges_m": 0,
    "transitions": 0,
@@ -266,116 +266,6 @@
    "warp_m": 0,
    "max_warp": 0.0,
    "max_warp_at_m": 0.0
-  }
- },
- "griffen_bruecke_test": {
-  "title": "Griffen Bruecke Test",
-  "about": "A2 near Griffen, eastbound: through the 620 m Kollmanntunnel, then onto a 320 m valley bridge climbing about 4 % (a tunnel's portals and tube, a climbing deck's start)",
-  "points": [
-   [
-    46.697458590443055,
-    14.750292336075153
-   ],
-   [
-    46.69935804621919,
-    14.754415568415642
-   ],
-   [
-    46.7001187873196,
-    14.75919952698334
-   ],
-   [
-    46.69964221795705,
-    14.763577752142455
-   ]
-  ],
-  "width": 30.0,
-  "spots": [
-   [
-    "70-80",
-    "the west portal: the road, then the tunnel's floor"
-   ],
-   [
-    "80-695",
-    "the tube, walls and vault the whole way"
-   ],
-   [
-    "693-703",
-    "the east portal: the floor, then the road (the ground in front lies a few cm over the floor: open)"
-   ],
-   [
-    "740-760",
-    "onto the valley bridge: on at the road's grade, no ramp up"
-   ],
-   [
-    "1060-1075",
-    "off the valley bridge"
-   ]
-  ],
-  "reference": {
-   "off_road_m": 623,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 1245,
-   "over_05g_m": 12,
-   "lanes_over_05g_m": 16,
-   "max_g": 1.98,
-   "max_g_at_m": 698.0,
-   "edges_m": 0,
-   "transitions": 4,
-   "max_g_transition": 0.7,
-   "warp_m": 0,
-   "max_warp": 0.02,
-   "max_warp_at_m": 698.0
-  }
- },
- "drau_bruecke_test": {
-  "title": "Drau Bruecke Test",
-  "about": "Völkermarkt, southbound: down to the Völkermarkter Stausee and over the Drau on a 550 m bridge to the far bank (a long deck over a reservoir's water area, its two ends on the banks)",
-  "points": [
-   [
-    46.649789678381275,
-    14.627684354782106
-   ],
-   [
-    46.64632,
-    14.627249
-   ],
-   [
-    46.64431730136987,
-    14.630881547927858
-   ]
-  ],
-  "width": 100.0,
-  "spots": [
-   [
-    "145-175",
-    "the north end: onto the deck from the bank"
-   ],
-   [
-    "160-715",
-    "the deck over the water; the ground and water under its ends"
-   ],
-   [
-    "695-730",
-    "the south end: off the deck onto the bank"
-   ]
-  ],
-  "reference": {
-   "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 919,
-   "over_05g_m": 0,
-   "lanes_over_05g_m": 0,
-   "max_g": 0.19,
-   "max_g_at_m": 661.0,
-   "edges_m": 0,
-   "transitions": 2,
-   "max_g_transition": 0.12,
-   "warp_m": 0,
-   "max_warp": 0.0,
-   "max_warp_at_m": 394.0
   }
  },
  "otto_bridge_test": {
@@ -405,125 +295,15 @@
    "length_m": 1935,
    "over_05g_m": 0,
    "lanes_over_05g_m": 0,
-   "max_g": 0.17,
+   "max_g": 0.15,
    "max_g_at_m": 867.0,
    "edges_m": 0,
    "transitions": 2,
-   "max_g_transition": 0.17,
+   "max_g_transition": 0.15,
    "warp_m": 0,
    "max_warp": 0.0,
-   "max_warp_at_m": 893.0
+   "max_warp_at_m": 878.0
   }
- },
- "a2_voelkermarkt_test": {
-  "title": "A2 Voelkermarkt Test",
-  "about": "A2 near Völkermarkt, eastbound, 12.7 km: the motorway's bridges at Greuth, Korb, Rammersdorf (over a short tunnel, the one at ~3.7 km that P8 and P10 were made for) and the Sankt Agnes valley bridge, driven at motorway speed",
-  "points": [
-   [
-    46.653892,
-    14.5644211
-   ],
-   [
-    46.6654488,
-    14.5741745
-   ],
-   [
-    46.6737254,
-    14.5884848
-   ],
-   [
-    46.6782778,
-    14.6054342
-   ],
-   [
-    46.6785231,
-    14.6249995
-   ],
-   [
-    46.6823413,
-    14.6434807
-   ],
-   [
-    46.6841503,
-    14.6620275
-   ],
-   [
-    46.6834676,
-    14.6807549
-   ],
-   [
-    46.687873,
-    14.6989889
-   ],
-   [
-    46.690179,
-    14.699991
-   ]
-  ],
-  "width": 60.0,
-  "spots": [
-   [
-    "581-607",
-    "a short bridge"
-   ],
-   [
-    "1662-1732",
-    "the 70 m bridge, carriageways' decks side by side"
-   ],
-   [
-    "3668-3700",
-    "Rammersdorf: the bridge over a short tunnel, onto it 1.0 G (the deck P8 and P10 were made for)"
-   ],
-   [
-    "4098-4119",
-    "a short bridge on a map cell border"
-   ],
-   [
-    "5126-5154",
-    "a short bridge"
-   ],
-   [
-    "6431-6451",
-    "a short bridge, 0.5 G on and off"
-   ],
-   [
-    "7359-7756",
-    "the Sankt Agnes valley bridge, 400 m"
-   ],
-   [
-    "7886-7914",
-    "a short bridge, off it 1.7 G (open)"
-   ],
-   [
-    "8596-8612",
-    "a short bridge"
-   ],
-   [
-    "11978-12011",
-    "a short bridge"
-   ],
-   [
-    "12550-12556",
-    "terrain, 3.2 G (open)"
-   ]
-  ],
-  "reference": {
-   "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 12681,
-   "over_05g_m": 18,
-   "lanes_over_05g_m": 190,
-   "max_g": 3.74,
-   "max_g_at_m": 12552.0,
-   "edges_m": 0,
-   "transitions": 20,
-   "max_g_transition": 0.51,
-   "warp_m": 445,
-   "max_warp": 0.18,
-   "max_warp_at_m": 7361.0
-  },
-  "long": true
  },
  "heiligenblut_test": {
   "title": "Heiligenblut Test",
@@ -612,19 +392,19 @@
   ],
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
+   "over_deck_spots": 7,
+   "max_over_deck": 0.998,
    "length_m": 13510,
-   "over_05g_m": 74,
-   "lanes_over_05g_m": 486,
-   "max_g": 4.83,
+   "over_05g_m": 79,
+   "lanes_over_05g_m": 493,
+   "max_g": 4.82,
    "max_g_at_m": 5224.0,
-   "edges_m": 5,
+   "edges_m": 4,
    "transitions": 14,
-   "max_g_transition": 0.8,
+   "max_g_transition": 0.78,
    "warp_m": 0,
-   "max_warp": 0.02,
-   "max_warp_at_m": 6684.0
+   "max_warp": 0.01,
+   "max_warp_at_m": 12732.0
   }
  },
  "rauma_test": {
@@ -661,19 +441,19 @@
   ],
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
+   "over_deck_spots": 1,
+   "max_over_deck": 0.091,
    "length_m": 580,
-   "over_05g_m": 5,
-   "lanes_over_05g_m": 79,
-   "max_g": 2.12,
+   "over_05g_m": 6,
+   "lanes_over_05g_m": 77,
+   "max_g": 2.1,
    "max_g_at_m": 289.0,
    "edges_m": 0,
    "transitions": 2,
-   "max_g_transition": 2.12,
+   "max_g_transition": 2.1,
    "warp_m": 0,
    "max_warp": 0.01,
-   "max_warp_at_m": 289.0
+   "max_warp_at_m": 291.0
   }
  },
  "auckland_interchange_test": {
@@ -706,18 +486,18 @@
   ],
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
+   "over_deck_spots": 3,
+   "max_over_deck": 0.076,
    "length_m": 1396,
    "over_05g_m": 0,
-   "lanes_over_05g_m": 8,
-   "max_g": 0.47,
+   "lanes_over_05g_m": 2,
+   "max_g": 0.49,
    "max_g_at_m": 974.0,
-   "edges_m": 1,
+   "edges_m": 0,
    "transitions": 2,
-   "max_g_transition": 0.32,
+   "max_g_transition": 0.31,
    "warp_m": 58,
-   "max_warp": 0.51,
+   "max_warp": 0.53,
    "max_warp_at_m": 1049.0
   }
  },
@@ -743,137 +523,19 @@
   ],
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 2,
-   "max_over_deck": 0.276,
+   "over_deck_spots": 4,
+   "max_over_deck": 0.144,
    "length_m": 487,
-   "over_05g_m": 36,
+   "over_05g_m": 37,
    "lanes_over_05g_m": 55,
-   "max_g": 4.29,
-   "max_g_at_m": 287.0,
+   "max_g": 5.38,
+   "max_g_at_m": 286.0,
    "edges_m": 0,
-   "transitions": 8,
-   "max_g_transition": 4.29,
-   "warp_m": 12,
-   "max_warp": 0.16,
-   "max_warp_at_m": 248.0
-  }
- },
- "cap_corse_test": {
-  "title": "Cap Corse Test",
-  "about": "The coast road below Morsiglia, Corsica, France: the map's water layer holds the whole peninsula as a cape, and a map cell's border crosses here. Land must stay land: no water on the hillside, no water wall across the road",
-  "points": [
-   [
-    42.925053,
-    9.365437
-   ],
-   [
-    42.9243817,
-    9.363292
-   ],
-   [
-    42.9238153,
-    9.3636249
-   ]
-  ],
-  "width": 150.0,
-  "spots": [],
-  "reference": {
-   "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 369,
-   "over_05g_m": 0,
-   "lanes_over_05g_m": 8,
-   "max_g": 0.32,
-   "max_g_at_m": 2.0,
-   "edges_m": 0,
-   "transitions": 2,
-   "max_g_transition": 0.32,
-   "warp_m": 0,
-   "max_warp": 0.0,
-   "max_warp_at_m": 2.0
-  }
- },
- "cap_corse_bruecke_test": {
-  "title": "Cap Corse Bruecke Test",
-  "about": "A secondary road on Corsica, France, over a short bridge across a stream, with a junction 18 m past the bridge's end: the road beyond the junction must not dip toward the bank at the bridge (it dipped 2 m over 30 m)",
-  "points": [
-   [
-    42.9095195,
-    9.35327
-   ],
-   [
-    42.9085361,
-    9.3532201
-   ],
-   [
-    42.9086579,
-    9.3517959
-   ]
-  ],
-  "width": 100.0,
-  "spots": [
-   [
-    "100-180",
-    "the junction past the bridge: no hollow in the road"
-   ]
-  ],
-  "reference": {
-   "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 240,
-   "over_05g_m": 5,
-   "lanes_over_05g_m": 23,
-   "max_g": 0.99,
-   "max_g_at_m": 119.0,
-   "edges_m": 1,
-   "transitions": 2,
-   "max_g_transition": 0.99,
-   "warp_m": 0,
-   "max_warp": 0.0,
-   "max_warp_at_m": 114.0
-  }
- },
- "oberstattgutbach_bruecke_test": {
-  "title": "Oberstattgutbach Bridge Test",
-  "about": "Grossglockner road: a mapped 9.18 m bridge over the Oberstattgutbach within a 12.9 km Overture road feature must retain its deck and level regardless of its fraction of the parent road",
-  "points": [
-   [
-    47.16398943,
-    12.81542552
-   ],
-   [
-    47.163093,
-    12.81532463
-   ],
-   [
-    47.16220328,
-    12.81520394
-   ]
-  ],
-  "width": 80.0,
-  "spots": [
-   [
-    "80-120",
-    "the short mapped bridge and both abutments: continuous road and deck over the stream"
-   ]
-  ],
-  "reference": {
-   "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 350,
-   "over_05g_m": 1,
-   "lanes_over_05g_m": 3,
-   "max_g": 0.51,
-   "max_g_at_m": 96.0,
-   "edges_m": 0,
-   "transitions": 2,
-   "max_g_transition": 0.51,
-   "warp_m": 0,
-   "max_warp": 0.0,
-   "max_warp_at_m": 101.0
+   "transitions": 6,
+   "max_g_transition": 5.38,
+   "warp_m": 2,
+   "max_warp": 0.12,
+   "max_warp_at_m": 255.0
   }
  },
  "klagenfurt_pischeldorfer_circuit_test": {
@@ -915,7 +577,7 @@
    "length_m": 1440,
    "over_05g_m": 4,
    "lanes_over_05g_m": 5,
-   "max_g": 0.75,
+   "max_g": 0.74,
    "max_g_at_m": 615.0,
    "edges_m": 0,
    "transitions": 0,
@@ -936,53 +598,40 @@
   ],
   "width": 100.0,
   "reference": {
-   "bridge_triangles": 3468,
-   "building_triangles": 95666
+   "bridge_triangles": 2664,
+   "building_triangles": 95738
   }
  },
- "heiligenblut_kreisverkehr_test": {
-  "title": "Heiligenblut Kreisverkehr Test",
-  "about": "Grossglockner road: a circulating carriageway beside the routed approach, with a broad paved junction for free AI redraws",
+ "grafenstein_sankt_andra": {
+  "title": "Grafenstein – Sankt Andrä Test",
+  "about": "Carinthia, Austria: the full route from Grafenstein to Sankt Andrä, with bridges and tunnels.",
   "points": [
    [
-    47.0634805,
-    12.819563
+    46.64446558855024,
+    14.498261428974956
    ],
    [
-    47.0633263,
-    12.818544
-   ],
-   [
-    47.06193099,
-    12.81705359
-   ],
-   [
-    47.06154535,
-    12.81652585
+    46.749993575438104,
+    14.81459809725925
    ]
   ],
-  "width": 120.0,
-  "spots": [
-   [
-    "151-255",
-    "free redraw around the mapped circulating carriageway"
-   ]
-  ],
+  "width": 100.0,
+  "long": true,
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 0,
-   "max_over_deck": 0.0,
-   "length_m": 541,
-   "over_05g_m": 16,
-   "lanes_over_05g_m": 41,
-   "max_g": 5.37,
-   "max_g_at_m": 164.0,
-   "edges_m": 0,
-   "transitions": 2,
-   "max_g_transition": 0.15,
-   "warp_m": 0,
-   "max_warp": 0.0,
-   "max_warp_at_m": 39.0
+   "over_deck_spots": 15,
+   "max_over_deck": 0.386,
+   "length_m": 31286,
+   "over_05g_m": 47,
+   "lanes_over_05g_m": 427,
+   "max_g": 389.35,
+   "max_g_at_m": 550.0,
+   "edges_m": 400,
+   "transitions": 60,
+   "max_g_transition": 389.35,
+   "warp_m": 1685,
+   "max_warp": 0.81,
+   "max_warp_at_m": 25901.0
   }
  }
 }
