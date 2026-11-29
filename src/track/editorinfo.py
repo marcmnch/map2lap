@@ -224,8 +224,9 @@ def source_ownership(kn5, tiles):
 
 
 def surface_face_owners(kn5, name):
-    """Source road ID for each face of a built road or deck mesh; older tracks need rebuilding."""
-    if DECK_TILE.search(name) is None or not name.startswith(("1ROAD_deck_", "1WALL_deck_", "nocol_road_")):
+    """Source road ID for each face of a built road or deck mesh, a bridge's render-only underside (nocol_deck_) included;
+    older tracks need rebuilding."""
+    if DECK_TILE.search(name) is None or not name.startswith(("1ROAD_deck_", "1WALL_deck_", "nocol_deck_", "nocol_road_")):
         raise ValueError("Not a built road or bridge mesh")
     folder = _folder(kn5)
     parts = name.split("_")

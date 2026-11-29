@@ -86,6 +86,18 @@ class BuildFactsTest(unittest.TestCase):
             self.assertEqual(obj.source_ownership,
                              editorinfo.source_ownership(str(Path(folder) / "track.kn5"), ["-1_0"]))
 
+    def test_a_bridges_render_only_underside_keeps_its_road_ids(self):
+        # Bend road asks every deck-kind mesh for its road IDs; a bridge's nocol_deck_concrete underside has them recorded.
+        with tempfile.TemporaryDirectory() as folder:
+            name = "nocol_deck_concrete_-1_0"
+            archive = Path(folder) / "data" / "map2lap_editor"
+            archive.mkdir(parents=True)
+            with zipfile.ZipFile(archive / "-1_0.zip", "w") as z:
+                z.writestr("tile.json", json.dumps({"schema": editorinfo.SCHEMA, "size": 8,
+                           "build": {"source_ownership": {name: [["bridge-a", 2], ["bridge-b", 1]]}}}))
+            np.testing.assert_array_equal(["bridge-a", "bridge-a", "bridge-b"],
+                                          editorinfo.surface_face_owners(str(Path(folder) / "track.kn5"), name))
+
     def test_generated_building_dimensions_and_footprint_are_kept(self):
         spec = SimpleNamespace(ring=np.array([[0, 0], [4, 0], [4, 6], [0, 6]]), cls="house", height=9.0, roof="hipped", floors=3)
         item = _listed(7, (spec, 12.0, 12.0), 0, [])

@@ -132,5 +132,18 @@ class SharedOwnershipTest(unittest.TestCase):
         self.assertEqual([0, 1, 2], [row[0] for row in found["2"]])
 
 
+class LowerRoadTest(unittest.TestCase):
+    def test_a_lower_road_cut_under_a_flat_deck_takes_its_height_along_its_line(self):
+        # Perth: no elevation data, the deck lies at the lower road's height and the structure cut removed its ground.
+        x = np.arange(21) * 2.
+        ground = np.tile(10 + .1 * x, (11, 1))
+        line = np.array([[0., 10.], [40., 10.]])
+        self.assertAlmostEqual(11., roadseparation._lower_height(ground, 0, 0, line, np.array([10., 10.])))
+        ground[:, (x >= 14) & (x <= 26)] = np.nan
+        self.assertAlmostEqual(12., roadseparation._lower_height(ground, 0, 0, line, np.array([20., 10.])))
+        ground[:, x >= 14] = np.nan                                    # (no ground beyond the deck: nothing to span)
+        self.assertTrue(np.isnan(roadseparation._lower_height(ground, 0, 0, line, np.array([20., 10.]))))
+
+
 if __name__ == "__main__":
     unittest.main()

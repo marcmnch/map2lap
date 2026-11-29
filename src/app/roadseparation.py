@@ -36,6 +36,27 @@ def _stations(line):
     return np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
 
 
+def _lower_height(ground, i0, j0, line, point):
+    """The lower road's ground height at a crossing point on its mapped line: the ground there, else the line between the
+    nearest ground before and after it along the road; NaN without ground on both sides. Pure.
+
+    Without elevation data (Perth) a bridge lies at the height of the road it crosses, and the terrain cut under its deck
+    (scenery/structurecut.py) removes that road's ground there: 0 of 104 lattice cells under a Tonkin Highway deck."""
+    here = float(trackband._on_grid(ground, i0, j0, np.asarray(point, np.float64)[None])[0])
+    if math.isfinite(here):
+        return here
+    along = _stations(line)
+    at = float(_project(point, line)[0][0])
+    s = np.arange(0., along[-1], 1.)        # (1 m: half a lattice step, so no ground cell beside the cut is missed)
+    samples = np.c_[np.interp(s, along, line[:, 0]), np.interp(s, along, line[:, 1])]
+    heights = trackband._on_grid(ground, i0, j0, samples)
+    before, after = np.isfinite(heights) & (s < at), np.isfinite(heights) & (s > at)
+    if not before.any() or not after.any():
+        return float("nan")
+    a, b = np.flatnonzero(before)[-1], np.flatnonzero(after)[0]
+    return float(np.interp(at, [s[a], s[b]], [heights[a], heights[b]]))
+
+
 def _project(points, line):
     """Nearest mapped station and distance of AC x/z points. Pure."""
     points = np.asarray(points, np.float64).reshape(-1, 2)
@@ -257,16 +278,19 @@ def describe(path, scan, moved, points):
                  if len(points) == 2 else _intersections(above, below))
     if not crossings:
         raise ValueError('The marked roads do not cross')
+    # Each crossing's lower road line: a marked ground road's own route, else the mapped road under that bridge span.
+    lower_lines = ([line for _edge, line, _point, _upper_s, _lower_s in candidates]
+                   if len(points) == 2 and not selected_lower else [below] * len(crossings))
     lower_points = np.vstack([below, *lower.get('other_lines', [])])
     bounds = np.vstack([lower_points.min(axis=0) - 4, lower_points.max(axis=0) + 4])
     # A marked ground road can have ROAD, GRAVEL or GRASS collision, depending on its surface tags.
     ground, i0, j0 = trackband._ground(path, scan, moved, bounds)
     result = []
-    for point, upper_s, lower_s in crossings:
+    for (point, upper_s, lower_s), lower_line in zip(crossings, lower_lines):
         if roadsurfaces.structures(upper, np.array([point[0]]), np.array([point[1]]))[0] != 1:
             raise ValueError('The crossing is outside the mapped bridge')
         top = _deck_height(path, scan, moved, point)
-        bottom = float(trackband._on_grid(ground, i0, j0, point[None])[0])
+        bottom = _lower_height(ground, i0, j0, lower_line, point)
         if not math.isfinite(bottom):
             raise ValueError('No lower road surface at the crossing')
         result.append({'x': round(float(point[0]), 3), 'z': round(float(point[1]), 3),
