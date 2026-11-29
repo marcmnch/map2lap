@@ -92,10 +92,14 @@ def heights(path, scan, moved, net, points, reach=DECK_REACH_M):
     """
     points = np.asarray(points, np.float64).reshape(-1, 2)
     bounds = np.array([points.min(axis=0) - reach, points.max(axis=0) + reach])
-    deck, distance = deck_at(owned(decks(path, scan, moved, bounds), road_ids(net)), points, reach)
+    ids = road_ids(net)
+    deck, distance = deck_at(owned(decks(path, scan, moved, bounds), ids), points, reach)
     on_deck = np.isfinite(distance)
     grid, i0, j0 = trackband._ground(path, scan, moved, points)
-    return np.where(on_deck, deck + DECK_SKIN_M, trackband._on_grid(grid, i0, j0, points)), on_deck
+    built = np.where(on_deck, deck + DECK_SKIN_M, trackband._on_grid(grid, i0, j0, points))
+    # Where the road's own Auto-Stitch lies, its surface is the visible road: the deck and ground it replaced have no area.
+    stitched = roadsurfaces.heights_on(roadsurfaces.stitch_triangles(path, scan, moved, bounds, ids), points)
+    return np.where(np.isfinite(stitched), stitched, built), on_deck
 
 
 def filled(points, values):

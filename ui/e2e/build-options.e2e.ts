@@ -18,6 +18,31 @@ test("new builds start at 2 m tree spacing with half-metre steps from Original t
   await expect(spacing).toHaveValue("20");
 });
 
+test("Auto-Stitch starts off, joins the track code and the build, and a rebuild keeps it", async ({page, backend}) => {
+  await page.goto("/");
+  const toggle = page.getByTestId("build-options").getByRole("switch", {name: "Auto-Stitch"});
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await page.getByLabel("Track name").fill("Stitched");
+  await clickMap(page, .3, .3);
+  await clickMap(page, .6, .6);
+  const row = card(page).locator("dl > div").filter({has: page.getByText("Auto-Stitch", {exact: true})});
+  await expect(row.locator("dd")).toHaveText("On");
+  await expect(page.getByRole("textbox", {name: "Track code"})).toHaveValue(/^M2L4-/);
+  const requested = page.waitForRequest(r => r.url().endsWith("/api/build"));
+  await page.locator("#go").click();
+  expect((await requested).postDataJSON()).toMatchObject({auto_stitch: true});
+  await expect.poll(backend.calls).toContainEqual(["auto_stitch", "stitched", true]);
+  await expect(card(page)).toContainText("Installed in Assetto Corsa.");
+
+  await page.getByTestId("nav-my-tracks").click();
+  await page.locator("#pane-mine").getByRole("button").filter({hasText: "Stitched"}).click();
+  await expect(toggle).toBeChecked();
+  const rebuilt = page.waitForRequest(r => r.url().endsWith("/api/rebuild"));
+  await page.locator("#go").click();
+  expect((await rebuilt).postDataJSON()).toMatchObject({auto_stitch: true});
+});
+
 test("the rebuild API uses the requested corridor and retains it in the rebuilt track", async ({page, backend}) => {
   const response = await page.request.post('/api/rebuild', {data: {name: 'alpha', width: 200}});
   expect(response.ok()).toBe(true);

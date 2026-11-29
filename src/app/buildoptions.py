@@ -2,7 +2,7 @@
 import math
 import os
 
-DEFAULTS = {"terrain_cell_m": 2, "parked_cars": True, "tree_spacing_m": 0.0, "ground_quality": "sd"}
+DEFAULTS = {"terrain_cell_m": 2, "parked_cars": True, "tree_spacing_m": 0.0, "ground_quality": "sd", "auto_stitch": False}
 
 
 def terrain_cell(value=2):
@@ -24,21 +24,28 @@ def checked(values):
     quality = values.get("ground_quality", "sd")
     if quality not in ("sd", "hd"):
         raise ValueError("Ground textures must be SD or HD")
-    return {"ground_quality": quality, "terrain_cell_m": grid, "parked_cars": cars, "tree_spacing_m": float(spacing)}
+    stitch = values.get("auto_stitch", False)
+    if type(stitch) is not bool:
+        raise ValueError("Auto-Stitch must be on or off")
+    return {"ground_quality": quality, "terrain_cell_m": grid, "parked_cars": cars, "tree_spacing_m": float(spacing),
+            "auto_stitch": stitch}
 
 
 def environment(values):
     """The worker's environment entries for validated build choices. Pure."""
     options = checked(values)
     return {"BNE_AC_GRID_M": str(options["terrain_cell_m"]), "BNE_PARKED_CARS": "1" if options["parked_cars"] else "0",
-            "BNE_TREE_SPACING_M": str(options["tree_spacing_m"]), "BNE_GROUND_QUALITY": options["ground_quality"]}
+            "BNE_TREE_SPACING_M": str(options["tree_spacing_m"]), "BNE_GROUND_QUALITY": options["ground_quality"],
+            "BNE_AUTO_STITCH": "1" if options["auto_stitch"] else "0"}
 
 
 def from_environment():
     """Build choices inherited by this build and its workers."""
-    cars = os.environ.get("BNE_PARKED_CARS", "1")
+    cars, stitch = os.environ.get("BNE_PARKED_CARS", "1"), os.environ.get("BNE_AUTO_STITCH", "0")
     if cars not in ("0", "1"):
         raise ValueError("BNE_PARKED_CARS must be 0 or 1")
+    if stitch not in ("0", "1"):
+        raise ValueError("BNE_AUTO_STITCH must be 0 or 1")
     return checked({"terrain_cell_m": float(os.environ.get("BNE_AC_GRID_M", "2")), "parked_cars": cars == "1",
                     "tree_spacing_m": float(os.environ.get("BNE_TREE_SPACING_M", "0")),
-                    "ground_quality": os.environ.get("BNE_GROUND_QUALITY", "sd")})
+                    "ground_quality": os.environ.get("BNE_GROUND_QUALITY", "sd"), "auto_stitch": stitch == "1"})

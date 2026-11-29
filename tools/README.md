@@ -26,6 +26,7 @@ line here (`engine/tests/test_tools.py`).
 | How did a road's heights come about: elevation, its pins, each step of the planner | `heights.py <track> --from <m> --to <m> --road <name or id> --steps` |
 | What does the spot look like: carriageways, names, drawn asphalt, the plans' widths (look first) | `map_spot.py <track> --route <m>`, then Read the PNG |
 | Which surface is that bump: deck, junction pad or ground? At the lanes you ask for? | `measure.py <track> --profile --from <m> --to <m> [--across -8,-4,0,4,8]` |
+| Which bridge and tunnel ends would the Auto-Stitch build option stitch on an installed track, and why is one skipped? | `auto_stitch.py <track> <its retained build folder> <report.json>` |
 | Which bridge part is here: does it tilt or lie level and why, what meets at its ends, is a pad paved there and why? | `heights.py <track> --from <m> --to <m> --decks` |
 | A spot's G, steps, ground over a deck, against the reference | `measure.py <track> [--from <m> --to <m>]` |
 | Rebuild and compare short and long test tracks, including the Circuit and Perth Area | `measure.py --all --long --build`. Use `--install` to drive them in AC. Add `--reference` only to replace the stored comparison values. |

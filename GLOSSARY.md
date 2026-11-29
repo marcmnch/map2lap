@@ -59,6 +59,11 @@ Green shows selected road, faint green the terrain transition; the driving route
 The Editor's shared road selection and height reading (`app/builtroad.py`): map facts give connections and road IDs, the
 road's own deck faces or graded ground give its level and height; see [editor-tools.md](docs/editor-tools.md#selecting-a-built-road).
 
+**Auto-Stitch**:
+The build option that stitches bridge and tunnel ends along the route over the full road width and writes those stitches
+into the finished kn5 as part of the built road, not as Editor stitches (`app/autostitch.py`); see
+[architecture.md](docs/architecture.md#auto-stitch).
+
 **Racing kerb**:
 An Editor-added, red-white `1KERB_` collision mesh following one selected mapped road edge between two clicks.
 Its width, height and profile are retained in the draft and regenerated on Save; see [editor-tools.md](docs/editor-tools.md).

@@ -168,7 +168,8 @@ def _copy_bytes(source, target, n):
         n -= len(piece)
 
 
-def without_faces(path, out, going, change=None, added=(), texture_bytes=None, materials=None, textures=(), drop_textures=(), renderable=None):
+def without_faces(path, out, going, change=None, added=(), texture_bytes=None, materials=None, textures=(), drop_textures=(), renderable=None,
+                  collapse=False):
     """A copy of the kn5 at path at out without some triangles: going {mesh number (as scan's): bool per triangle, True what goes}.
     A mesh left with none is left out. What doesn't change is copied as it stands, so the rest stays the same to the byte and a 10 GB
     file never lies in memory; a changed mesh keeps only the vertices it still uses, and its bounding sphere: a little too big does no
@@ -176,7 +177,9 @@ def without_faces(path, out, going, change=None, added=(), texture_bytes=None, m
     the source meshes, subject to the same filtering and changes. texture_bytes(i): replacement bytes, or None to stream the
     original image unchanged. materials: a replacement table with the same indexes; textures: additional shared images.
     drop_textures: explicit unreferenced source image names to omit while streaming; other payloads stay byte-identical.
-    Returns {mesh number: its new number, None if left out}."""
+    collapse: the triangles that go stay as zero-area triangles on their first corner and every vertex stays, so each
+    source mesh keeps its number, face order and vertices: face-indexed facts beside the kn5 (Editor road owners, the
+    object list) still hold. Returns {mesh number: its new number, None if left out}."""
     change = change or Moved({}, {}, {})
     scan_ = scan(path)
     textures = tuple(textures)
@@ -195,7 +198,7 @@ def without_faces(path, out, going, change=None, added=(), texture_bytes=None, m
     all_meshes = scan_["meshes"] + list(added)
     for i, m in enumerate(all_meshes):
         gone = going.get(i)
-        left_out = gone is not None and len(gone) and gone.all()
+        left_out = not collapse and gone is not None and len(gone) and gone.all()
         moved[i] = None if left_out else number
         number += 0 if left_out else 1
     with open(path, "rb") as f, open(out, "wb") as g:
@@ -224,7 +227,7 @@ def without_faces(path, out, going, change=None, added=(), texture_bytes=None, m
         g.write(struct.pack("<i", cls) + _s(name) + struct.pack("<iB", children - left + extra, active) + struct.pack("<16f", *matrix))
         mesh = -1
         for _ in range(children):
-            mesh = _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable or {})
+            mesh = _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable or {}, collapse)
         for i, info in enumerate(added, len(scan_["meshes"])):
             if moved[i] is None:
                 continue
@@ -294,9 +297,9 @@ def mesh_arrays(f, info):
     return vertices, np.frombuffer(f.read(info["indices"] * 2), dtype="<u2").reshape(-1, 3)
 
 
-def _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable=None):
-    """The root's next child from f to g: a mesh without its triangles that go, as change moved it. Returns the number of the last mesh
-    passed."""
+def _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable=None, collapse=False):
+    """The root's next child from f to g: a mesh without its triangles that go (collapse: those as zero-area triangles), as change
+    moved it. Returns the number of the last mesh passed."""
     start = f.tell()
     cls = r.take("<i")
     name = r.string()
@@ -332,9 +335,13 @@ def _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable=None):
         vertices = change.vertices.get(mesh, vertices)
         f.read(4)
         faces = np.frombuffer(f.read(m["indices"] * 2), dtype=np.uint16).reshape(-1, 3)
-        if gone is not None:
+        if gone is not None and collapse:
+            faces = faces.copy()
+            faces[gone] = faces[gone][:, :1]
+        elif gone is not None:
             faces = faces[~gone]
-        used, inverse = np.unique(faces.ravel(), return_inverse=True) if gone is not None else (np.arange(len(vertices)), faces.ravel())
+        used, inverse = (np.unique(faces.ravel(), return_inverse=True) if gone is not None and not collapse
+                         else (np.arange(len(vertices)), faces.ravel()))
         g.write(struct.pack("<i", len(used)))
         g.write(vertices[used].tobytes())
         g.write(struct.pack("<i", len(inverse)))

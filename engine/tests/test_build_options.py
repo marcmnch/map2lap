@@ -29,6 +29,25 @@ class TrackCodeGridTest(unittest.TestCase):
         for value in ('HD', 'ultra', None, True, 1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 buildoptions.checked({'ground_quality': value})
+    def test_auto_stitch_roundtrips_and_older_apps_refuse_it(self):
+        for extra in ({}, {"ground_quality": "hd"}):
+            with self.subTest(extra=extra):
+                code = trackcode.encode(self.info(auto_stitch=True, **extra))
+                self.assertTrue(code.startswith("M2L4-"), "Old apps must refuse Auto-Stitch instead of building without it")
+                self.assertTrue(trackcode.decode(code)["auto_stitch"])
+        self.assertFalse(trackcode.decode(trackcode.encode(self.info()))["auto_stitch"])
+        self.assertEqual(trackcode.encode(self.info()), trackcode.encode(self.info(auto_stitch=False)))
+        self.assertNotEqual(mytracks._same(self.info()), mytracks._same(self.info(auto_stitch=True)))
+
+    def test_auto_stitch_validation_and_worker_environment(self):
+        self.assertFalse(buildoptions.checked({})["auto_stitch"])
+        self.assertEqual(buildoptions.environment({"auto_stitch": True})["BNE_AUTO_STITCH"], "1")
+        with mock.patch.dict(os.environ, BNE_AUTO_STITCH="1"):
+            self.assertTrue(buildoptions.from_environment()["auto_stitch"])
+        for value in (1, "on", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                buildoptions.checked({"auto_stitch": value})
+
     def info(self, **extra):
         return {"title": "Grid", "track_version": "0.6.0", "points": [[46., 14.], [46.01, 14.01]],
                 "width": 100, **extra}
@@ -80,6 +99,23 @@ class BuildGridTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def test_auto_stitch_is_captured_and_sent_to_only_the_child(self):
+        with mock.patch.object(server.threading, "Thread") as thread:
+            status, _ = server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True})
+        with mock.patch.object(server.threading, "Thread") as thread:
+            self.assertEqual(server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=1)[0], 400)
+            thread.assert_not_called()
+        process = mock.Mock(stdout=['RESULT {"name":"stitch"}\n'], pid=123, wait=mock.Mock(return_value=0))
+        with (mock.patch.dict(os.environ, BNE_AUTO_STITCH="1"),
+              mock.patch.object(server, "MARK", str(Path(self.root) / "running.json")),
+              mock.patch.object(server, "build_log", return_value=None),
+              mock.patch.object(server.subprocess, "Popen", return_value=process) as popen):
+            server.run_build([], "stitch", False, 0.)
+            self.assertEqual(popen.call_args.kwargs["env"]["BNE_AUTO_STITCH"], "0")
+            self.assertEqual(os.environ["BNE_AUTO_STITCH"], "1")
+
     def test_each_build_captures_its_selected_grid(self):
         with mock.patch.object(server.threading, "Thread") as thread:
             status, _ = server.start_build("grid", "Grid", [(46, 14), (47, 15)], 100, None, terrain_cell_m=1)
@@ -123,6 +159,19 @@ class BuildGridTest(unittest.TestCase):
             server.run_build([], "grid", False, 0.0, terrain_cell_m=2)
             self.assertEqual(popen.call_args.kwargs["env"]["BNE_AC_GRID_M"], "2")
             self.assertEqual(os.environ["BNE_AC_GRID_M"], "1")
+
+
+class GeneratorAutoStitchTest(unittest.TestCase):
+    def test_auto_stitch_bakes_the_finished_kn5_and_a_failure_keeps_the_converted_track(self):
+        import generator
+        from app import autostitch
+        lines = []
+        with mock.patch.object(autostitch, "bake") as bake:
+            generator._auto_stitch("track.kn5", "tiles", ["t_0_0.obj"], lines.append)
+        bake.assert_called_once_with("track.kn5", Path("tiles"), ["t_0_0.obj"], lines.append)
+        with mock.patch.object(autostitch, "bake", side_effect=RuntimeError("broken")):
+            generator._auto_stitch("track.kn5", "tiles", ["t_0_0.obj"], lines.append)
+        self.assertTrue(any("Auto-Stitch failed" in line and "broken" in line for line in lines))
 
 
 class TrackIdentityGridTest(unittest.TestCase):

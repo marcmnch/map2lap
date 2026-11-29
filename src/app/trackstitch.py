@@ -44,7 +44,12 @@ MARK_LIFT_M = 0.012     # markings over the new surface (roadmesh LIFT["mark"] p
 UV_ALONG_M = 11.0       # the build's asphalt texture repeats about every 11 m along the road (nocol_road_asphalt)
 MIN_WIDTH_M, MAX_WIDTH_M = 2.0, 40.0
 CHUNK_ROWS = 2000       # 2000 rows x 9 columns: 18k vertices, below AC's 65,535 per mesh
-CUT = ("1ROAD_deck", "nocol_road_asphalt_", "nocol_road_paint_", "nocol_road_edge_dirt_", "1ROAD_ground_", "1WALL_deck_con")
+# An Auto-Stitch build's kn5 holds stitch meshes as its source (app/autostitch.py): its surface and road remainders
+# (1ROAD_stitch_, 1ROAD_stitchcut_), skirt, paint and decal remainders (nocol_stitch_, nocol_stitchcut_) and terrain
+# remainders. A new stitch over one replaces it like the road it replaced. A draft's own stitch meshes are copies: never cut.
+AUTO = ("1ROAD_stitch", "nocol_stitch")
+AUTO_TERRAIN = ("1GRASS_stitchcut_", "1GRAVEL_stitchcut_")
+CUT = ("1ROAD_deck", "nocol_road_asphalt_", "nocol_road_paint_", "nocol_road_edge_dirt_", "1ROAD_ground_", "1WALL_deck_con") + AUTO
 # A tunnel's own concrete floor top lies flush with the new surface; slab tops under a bridge deck lie decimetres lower
 # and parapets higher, so only own upward concrete faces this close are cut.
 FLOOR_FLUSH_M = 0.05
@@ -128,15 +133,16 @@ def _tops(path, scan, bounds, road_ids):
     Own deck: `1ROAD_deck_*` faces whose owner is one of road_ids (legacy unowned faces count). Concrete tops: the
     road's own `1WALL_deck_con_*` upward faces, the floor of a tunnel (Griffen, Kollmanntunnel: no 1ROAD floor in the
     tube, the slab's top at the asphalt skin); on a bridge they include slab tops under the deck and parapets, so they
-    count only on tunnel rows. Ground: the graded terrain `1ROAD_ground_*`, the driving surface of a ground road.
+    count only on tunnel rows. Ground: the graded terrain `1ROAD_ground_*`, the driving surface of a ground road, and an
+    Auto-Stitch build's surface and road remainders, unowned as it is (AUTO: its cut source faces have no area).
     """
-    found = {"1ROAD_deck": [], "1WALL_deck_con": [], "1ROAD_ground_": []}
+    found = {"1ROAD_deck": [], "1WALL_deck_con": [], "1ROAD_ground_": [], AUTO[0]: []}
     for _i, name, vertices, faces in _faces(path, scan, bounds, tuple(found)):
         p = vertices["pos"][faces].astype(np.float64)
         n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
         up = (n[:, 1] > 1e-8) & (np.hypot(n[:, 0], n[:, 2]) <= trackband.MAX_GRADE * n[:, 1])
         kind = next(k for k in found if name.startswith(k))
-        if kind != "1ROAD_ground_":
+        if kind in ("1ROAD_deck", "1WALL_deck_con"):
             owners = roadsurfaces._face_owners(path, name)
             if owners is not None:
                 # Tunnel slabs carry no road ID (Griffen: owner None), so unowned concrete counts on tunnel rows.
@@ -145,6 +151,7 @@ def _tops(path, scan, bounds, road_ids):
             elif kind == "1WALL_deck_con":
                 continue
         found[kind].append(p[up])
+    found["1ROAD_ground_"] += found.pop(AUTO[0])
     empty = np.zeros((0, 3, 3))
     return tuple(np.concatenate(v) if v else empty for v in found.values())
 
@@ -268,7 +275,7 @@ def _sample(path, scan, net, rows, widths):
     points = xy[:, None, :] + normal[:, None, :] * offsets[:, :, None]
     ends = []
     for k, sign in ((0, -1), (-1, 1)):
-        tangent = xy[k] - xy[k + sign] if sign > 0 else xy[0] - xy[1]
+        tangent = xy[k] - xy[k - sign]       # outward along the end segment: xy[0] - xy[1], xy[-1] - xy[-2]
         tangent = tangent / max(float(np.linalg.norm(tangent)), 1e-9)
         ends.append(xy[k] + tangent * APPROACH_M + normal[k] * offsets[k][:, None])
     every = np.concatenate([points.reshape(-1, 2), *ends])
@@ -548,7 +555,7 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
     hidden, remainders = [], {}
     # Existing saved tracks/drafts replay their original cut until the user applies a new proposal.
     levels = stitch.get("levels")
-    terrain = ("1ROAD_ground_", "1GRASS_ground_", "1GRAVEL_ground_")
+    terrain = ("1ROAD_ground_", "1GRASS_ground_", "1GRAVEL_ground_") + AUTO_TERRAIN
     roofs = _vaults(path, scan, bounds) if levels else np.empty((0, 3, 3))
     roof_min, roof_max = roofs[:, :, [0, 2]].min(1), roofs[:, :, [0, 2]].max(1)
     planes = _strip_planes(frame, length)
@@ -635,9 +642,9 @@ def _joined(hidden):
 
 def _edge_lift(name):
     """How far a cut mesh's edge lies over the new surface: decals just over it, driving surfaces on it. Pure."""
-    if name.startswith("nocol_road_paint_"):
+    if name.startswith(("nocol_road_paint_", "nocol_stitch_paint_")):
         return MARK_LIFT_M
-    if name.startswith(("nocol_road_edge_dirt_", "nocol_road_asphalt_")):
+    if name.startswith(("nocol_road_edge_dirt_", "nocol_road_asphalt_", "nocol_stitchcut_")):
         return 0.004
     return 0.0
 

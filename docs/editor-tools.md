@@ -399,6 +399,13 @@ ends continue across the new surface. The draft stores the stitch rows, heights 
 its meshes from the retained source. This is a prototype: inspect the proposed cut and drive the saved result in AC before
 relying on a difficult crossing.
 
+A track built with Auto-Stitch ([architecture.md](architecture.md#auto-stitch)) has no stitches in its draft: its stitched
+surfaces belong to the built road. A Stitch road over one replaces it like the road it replaced: it reads its heights from
+the built stitch's surface and cuts it and its remainders (`trackstitch.AUTO`). The build facts name each stitch mesh's
+roads (`editorinfo.stitch_roads`): Smooth road, Racing kerbs and the built road query read the stitched surface as those
+roads' own (`roadsurfaces.stitch_triangles`), and the meshes move with height changes and Bend or Bank road like a draft's
+own stitch meshes. A road crossing over or under it has other IDs and never takes it.
+
 ## Racing kerbs
 
 Racing kerb (B) takes two road clicks as the start and end of one mapped, unbranched road stretch. The first click's

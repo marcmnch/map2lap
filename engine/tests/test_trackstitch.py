@@ -17,6 +17,17 @@ def stitch(name, start, end, road="main"):
 
 
 class StitchTest(unittest.TestCase):
+    def test_approach_at_b_follows_last_road_segment(self):
+        rows = np.array([[0., 0., 8.], [10., 0., 8.], [10., 10., 8.]])
+        recorded = []
+        def heights(triangles, points):
+            recorded.append(points.copy())
+            return np.zeros(len(points))
+        net = {"segments": [{"a": [0, 0], "b": [10, 0], "road": "one"}]}
+        with mock.patch.object(trackstitch, "_tops", return_value=(None,) * 3), mock.patch.object(trackstitch, "_height_on", side_effect=heights):
+            trackstitch._sample(None, {}, net, rows, np.full(3, 8.))
+        np.testing.assert_allclose(recorded[-1][trackstitch.COLUMNS // 2], [10., 12.])
+
     def terrain_cut(self, name, triangle, structure="", roof=None, preview=None):
         edit = stitch("portal", 0, 10)
         frame = trackstitch.Frame(edit["rows"], edit["width"])
@@ -42,6 +53,32 @@ class StitchTest(unittest.TestCase):
                 old = vertices["pos"][faces]
                 self.assertTrue(np.isnan(trackstitch._height_on(old, [[2.3, 3.8]])[0]))
                 self.assertTrue(np.isfinite(trackstitch._height_on(old, [[3, 6]])[0]))
+
+    def test_a_built_auto_stitch_and_its_remainders_are_cut_like_the_road_they_replaced(self):
+        # An Auto-Stitch build's kn5 holds these meshes as source: a new Editor stitch over one replaces it.
+        for name in ("1ROAD_stitch_7", "1ROAD_stitchcut_8", "nocol_stitch_paint_9", "nocol_stitch_skirt_10",
+                     "nocol_stitchcut_11", "1GRASS_stitchcut_12", "1GRAVEL_stitchcut_13"):
+            with self.subTest(mesh=name):
+                hidden, remain = self.terrain_cut(name, [[2, 2, 3], [2, 2, 8], [8, 2, 8]], structure="")
+                self.assertEqual([[0, 0, 1]], hidden)
+                self.assertTrue(np.isfinite(trackstitch._height_on(remain[0]["pos"][remain[1]], [[3, 6]])[0]))
+
+    def test_a_drafts_own_stitch_meshes_are_not_cut_by_another_stitch(self):
+        edit = stitch("new", 0, 10)
+        vertices = np.zeros(3, trackstitch.kn5.VERTEX)
+        vertices["pos"] = [[2, 2, -1], [2, 2, 1], [5, 2, 0]]
+        draft = {"name": "1ROAD_stitch_7", "copy": True, "data": (vertices, np.array([[0, 1, 2]])),
+                 "center": [3, 2, 0], "radius": 5}
+        frame = trackstitch.Frame(edit["rows"], edit["width"])
+        self.assertEqual(([], {}), trackstitch._cut(__file__, {"meshes": [draft]}, edit, frame, {"main"}))
+
+    def test_an_auto_stitch_surface_is_the_roads_ground_for_a_new_stitch(self):
+        vertices = np.zeros(3, trackstitch.kn5.VERTEX)
+        vertices["pos"] = [[0, 3, -4], [10, 3, 4], [10, 3, -4]]
+        surface = {"name": "1ROAD_stitch_7", "data": (vertices, np.array([[0, 1, 2]])), "center": [5, 3, 0], "radius": 8}
+        deck, floor, ground = trackstitch._tops(__file__, {"meshes": [surface]}, np.array([[-1, -5], [11, 5]]), {"main"})
+        self.assertEqual((0, 0, 1), (len(deck), len(floor), len(ground)))
+        self.assertEqual(3., trackstitch._height_on(ground, [[8, -2]])[0])
 
     def test_bridge_underpass_and_tunnel_cover_survive_but_ground_inside_the_vault_goes(self):
         def face(y):

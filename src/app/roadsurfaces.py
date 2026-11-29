@@ -44,6 +44,45 @@ def _top_triangles(path, scan, moved=None, bounds=None, include_skins=False):
             yield i, np.flatnonzero(on), p[on]
 
 
+def stitch_triangles(path, scan, moved, bounds, ids):
+    """Upward triangles (n, 3, 3) of the Auto-Stitch surfaces stitched on one of the road IDs near bounds, as moved.
+
+    An Auto-Stitch build (app/autostitch.py) replaced those roads' decks and ground there: the cut source faces have no area,
+    and the stitched surface is the road's own, over its ground and deck alike. Its road IDs are build facts
+    (editorinfo.stitch_roads), so a road crossing over or under the stitch never takes it."""
+    near = [(i, mesh) for i, mesh in enumerate(scan['meshes']) if mesh['name'].startswith('1ROAD_stitch_') and not mesh.get('copy')
+            and not np.any(np.asarray(mesh['center'])[[0, 2]] + mesh['radius'] < bounds[0])
+            and not np.any(np.asarray(mesh['center'])[[0, 2]] - mesh['radius'] > bounds[1])]
+    own = [(i, mesh) for i, mesh in near if set(map(str, ids)).intersection(editorinfo.stitch_roads(path, mesh['name']) or ())]
+    if not own:                             # (a build without Auto-Stitch: its file is not read again)
+        return np.zeros((0, 3, 3))
+    found = []
+    with open(path, 'rb') as f:
+        for i, mesh in own:
+            vertices, faces = kn5.mesh_arrays(f, mesh)
+            if moved and i in moved.vertices:
+                vertices = moved.vertices[i]
+            p = vertices['pos'][faces].astype(np.float64)
+            n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+            found.append(p[n[:, 1] > 1e-8])
+    return np.concatenate(found)
+
+
+def heights_on(triangles, points):
+    """The highest of triangles (n, 3, 3) under each [x, z] point, NaN where none. Pure."""
+    points = np.asarray(points, np.float64).reshape(-1, 2)
+    out = np.full(len(points), np.nan)
+    if not len(triangles):
+        return out
+    low, high = triangles[:, :, [0, 2]].min(axis=1), triangles[:, :, [0, 2]].max(axis=1)
+    for k, point in enumerate(points):
+        for triangle in triangles[((low <= point) & (high >= point)).all(axis=1)]:
+            inside, height = _plane(triangle, point[0], point[1])
+            if inside and not height <= out[k]:
+                out[k] = height
+    return out
+
+
 def _plane(triangle, x, z):
     """Barycentric inclusion and height of triangle at x/z. Pure."""
     a, b, c = triangle
@@ -106,6 +145,16 @@ def ground(path, scan, moved, bounds, net, driveable_only=False):
             allowed = (kind[part] != 0) | (own and driving)
             on = inside & allowed & (error < best[part])
             grid[part][on], best[part][on] = height[on], error[on]
+    # The road's own Auto-Stitch surface (driveable) replaced its ground and deck: it is the surface wherever it covers.
+    for triangle in stitch_triangles(path, scan, moved, bounds, ids):
+        low, high = triangle[:, [0, 2]].min(axis=0), triangle[:, [0, 2]].max(axis=0)
+        c0, r0 = np.maximum(np.floor(low / 2).astype(int) - [i0, j0], 0)
+        c1, r1 = np.minimum(np.ceil(high / 2).astype(int) - [i0, j0] + 1, grid.shape[::-1])
+        if c0 >= c1 or r0 >= r1:
+            continue
+        part = np.s_[r0:r1, c0:c1]
+        inside, height = _plane(triangle, x[part], z[part])
+        grid[part][inside] = height[inside]
     return grid, i0, j0
 
 

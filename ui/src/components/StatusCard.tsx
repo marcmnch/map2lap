@@ -48,6 +48,7 @@ function OptionsSummary({options}: {options: BuildOptions}) {
     <Stat label="Terrain grid" value={`${options.terrain_cell_m} m`} />
     <Stat label="Ground textures" value={options.ground_quality.toUpperCase()} />
     <Stat label="Parked cars" value={options.parked_cars ? "On" : "Off"} />
+    <Stat label="Auto-Stitch" value={options.auto_stitch ? "On" : "Off"} />
     <Stat label="Tree spacing" value={options.tree_spacing_m ? `Min. ${options.tree_spacing_m} m` : "Original"} />
   </dl>;
 }

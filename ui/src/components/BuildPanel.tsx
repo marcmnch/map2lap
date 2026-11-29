@@ -7,7 +7,8 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
   options: BuildOptions; onOptions: (options: Partial<BuildOptions>) => void; disabled: boolean;
   corridor?: {width: number; onWidth: (width: number) => void};
 }) {
-  const {terrain_cell_m: terrainCell, parked_cars: parkedCars, tree_spacing_m: treeSpacing, ground_quality: groundQuality} = options;
+  const {terrain_cell_m: terrainCell, parked_cars: parkedCars, tree_spacing_m: treeSpacing, ground_quality: groundQuality,
+         auto_stitch: autoStitch} = options;
   return (
     <section className={styles.panel} data-testid="build-options" aria-labelledby="build-options-title">
       <h2 id="build-options-title" data-testid="build-options-title" className={styles.title}>Build options</h2>
@@ -40,6 +41,16 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
           <button type="button" role="switch" aria-label="Parked cars" aria-checked={parkedCars}
                   disabled={disabled} className={styles.toggle} onClick={() => onOptions({parked_cars: !parkedCars})}><span /></button>
           <span className={parkedCars ? styles.active : ""}>On</span>
+        </div>
+      </div>
+      <div className={`${styles.row} ${styles.stitch}`}>
+        <div><b className={styles.label}>Auto-Stitch</b><span id="auto-stitch-hint" className={styles.detail}>
+          Smooths bridge and tunnel joins along the route; part of the built road, not editable</span></div>
+        <div className={styles.choice}>
+          <span className={!autoStitch ? styles.active : ""}>Off</span>
+          <button type="button" role="switch" aria-label="Auto-Stitch" aria-checked={autoStitch} aria-describedby="auto-stitch-hint"
+                  disabled={disabled} className={styles.toggle} onClick={() => onOptions({auto_stitch: !autoStitch})}><span /></button>
+          <span className={autoStitch ? styles.active : ""}>On</span>
         </div>
       </div>
       {corridor && <div className={styles.corridor}>

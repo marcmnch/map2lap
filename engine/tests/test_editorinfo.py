@@ -34,6 +34,24 @@ class GroundInfoTest(unittest.TestCase):
     def install(self, *parts):
         editorinfo.install(str(self.kn5), list(map(str, parts)))
 
+    def test_auto_stitch_roads_travel_with_the_facts_and_belong_to_one_kn5_state(self):
+        part, paint = self.tile()
+        paint.finish()
+        stitches = {"1ROAD_stitch_7": ["bridge", "approach"], "nocol_stitchcut_8": ["bridge"]}
+        editorinfo.install(str(self.kn5), [str(part)], stitches)
+        self.assertEqual(["bridge", "approach"], editorinfo.stitch_roads(str(self.kn5), "1ROAD_stitch_7"))
+        self.assertIsNone(editorinfo.stitch_roads(str(self.kn5), "1ROAD_deck_0_0"))
+        target = self.root / "saved" / "track.kn5"
+        target.parent.mkdir()
+        target.write_bytes(b"saved geometry")
+        editorinfo.copy(str(self.kn5), str(target))
+        self.assertEqual(["bridge"], editorinfo.stitch_roads(str(target), "nocol_stitchcut_8"))
+        self.install(part)                                     # a build without Auto-Stitch
+        self.assertIsNone(editorinfo.stitch_roads(str(self.kn5), "1ROAD_stitch_7"))
+        editorinfo.install(str(self.kn5), [str(part)], stitches)
+        self.kn5.write_bytes(b"another build")                 # facts of an older kn5 state hold nothing
+        self.assertIsNone(editorinfo.stitch_roads(str(self.kn5), "1ROAD_stitch_7"))
+
     def test_a_click_uses_actual_layers_and_keeps_the_soft_edge(self):
         part, paint = self.tile()
         alpha = np.zeros((8, 8), np.uint8)

@@ -12,6 +12,7 @@ import re
 import shutil
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -455,6 +456,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     log(f"Terrain grid: {make_obj.CELL:g} m")
     log(f"Parked cars: {'on' if options['parked_cars'] else 'off'}")
     log(f"Tree minimum spacing: {options['tree_spacing_m']:g} m")
+    log(f"Auto-Stitch: {'on' if options['auto_stitch'] else 'off'}")
     points = [(lat, wrap_lon(lon)) for lat, lon in points or ()]
     kind = "area" if area else kind
     circuit = kind == "circuit"
@@ -639,6 +641,17 @@ def finish_obj(name, title=None, log=print, progress=None):
                        time.perf_counter(), log, progress, False, None)
 
 
+def _auto_stitch(kn5_path, tiles_dir, parts, log):
+    """Auto-Stitch the finished kn5 (app/autostitch.py) from the build's tiles folder and the converter's part files. It
+    replaces the kn5 only once its new file is whole, so a failure leaves the converted track; the log says why."""
+    from app import autostitch          # (read by builds with the option alone)
+    try:
+        autostitch.bake(kn5_path, Path(tiles_dir), parts, log)
+    except Exception as error:          # noqa: BLE001 (an optional last step must not cost the whole build)
+        log(f"Auto-Stitch failed, the track is built without it: {error!r}")
+        log(traceback.format_exc().rstrip())
+
+
 def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progress, clean, cache_gb):
     """From the OBJ parts on: distant view, track folder, kn5. anc: the build's anchor.json; xy (n, 2): the route, pts its [lat,
     lon] up to the end pin, None with an area; figures: (objects, vertices, triangles) for the result. Returns as build does."""
@@ -703,6 +716,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     # A refused placement must leave the installed track intact, including during a Rebuild.
     progress("kn5", 0, 0)
     kn5_path = obj_to_kn5.convert(obj_path, None, anchor_path, log=log, parts=kn5_parts, prepare_output=prepare_output)
+    if anc.get("auto_stitch"):          # (before the AI line, which drives the stitched road)
+        _auto_stitch(kn5_path, tiles_dir, kn5_parts, log)
     root = os.path.dirname(kn5_path)
     # the settings into the track folder: "My tracks" on the generator page rebuilds with them (mytracks)
     info = {"version": version.VERSION, "track_version": version.TRACK_VERSION, "title": title,

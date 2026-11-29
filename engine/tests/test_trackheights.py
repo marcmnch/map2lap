@@ -546,5 +546,17 @@ class MovedTest(Base):
         self.assertEqual(100.0, objects["t_0_0"]["at"][0][1])       # (the list given stays)
 
 
+class RoadFollowerTest(unittest.TestCase):
+    def test_a_builds_auto_stitch_follows_its_roads_by_its_build_facts(self):
+        from unittest import mock
+        from track import editorinfo
+        scan = {"meshes": [{"name": "1ROAD_stitch_9"}, {"name": "1ROAD_stitchcut_8"}, {"name": "1ROAD_deck_0_0"},
+                           {"name": "1KERB_racing_1", "road_ids": ["draft"]}]}
+        roads = {"1ROAD_stitch_9": ["bridge"], "1ROAD_stitchcut_8": ["bridge", "approach"]}
+        with mock.patch.object(editorinfo, "stitch_roads", side_effect=lambda path, name: roads.get(name)):
+            owners = trackheights._kerb_owners("track.kn5", scan)
+        self.assertEqual({0: {"bridge"}, 1: {"bridge", "approach"}, 3: {"draft"}}, owners)
+
+
 if __name__ == "__main__":
     unittest.main()

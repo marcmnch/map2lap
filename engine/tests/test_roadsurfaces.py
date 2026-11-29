@@ -12,6 +12,23 @@ from track import kn5, editorinfo
 from test_roadregion import road, lattice_track
 
 
+def auto_stitched_track(test, height):
+    """A straight road 'main' on level ground at 100 m with an Auto-Stitch surface at height over x 30-70: its path."""
+    path, _ = lattice_track(test, [road('main', [[0, 0], [120, 0]])], lambda x, z: 100 + np.zeros_like(x), (-20, 142), (-20, 22))
+    data = kn5.read(path)
+    x, z = np.meshgrid(np.arange(30, 71, 1.), np.arange(-4, 5, 1.))
+    v = np.zeros(x.size, kn5.VERTEX)
+    v['pos'] = np.c_[x.ravel(), np.full(x.size, height), z.ravel()]
+    v['normal'][:, 1] = 1
+    rows, cols = x.shape
+    a = (np.arange(rows - 1)[:, None] * cols + np.arange(cols - 1)).ravel()
+    faces = np.concatenate([np.c_[a, a + cols, a + 1], np.c_[a + 1, a + cols, a + cols + 1]])
+    data['root'].children.append(kn5.Node(2, '1ROAD_stitch_9', 1, vertices=v, indices=faces.astype('<u2').ravel(), material=0,
+                                         bs_center=(50., height, 0.), bs_radius=30.))
+    kn5.write(path, data['textures'], data['materials'], data['root'])
+    return path
+
+
 def structured_track(test, kind):
     before = road('before', [[0, 0], [40, 0]])
     span = road('span', [[40, 0], [80, 0]], layer='1' if kind == 'bridge' else '-1')
@@ -93,6 +110,28 @@ class StructureSmoothingTest(unittest.TestCase):
         net['crossings'] = [{'a': [60, -40], 'b': [60, 40], 'width': 8, 'structure': ''}]
         with self.assertRaisesRegex(ValueError, 'clearance'):
             roadnet.change_of(path, scan, None, net, roadregion.selection(path, net), 6, 1, 's')
+
+    def test_a_builds_auto_stitch_is_its_own_roads_ground_and_no_other_roads(self):
+        from app import roadsurfaces
+        path = auto_stitched_track(self, 100.3)
+        net = roadregion.network([road('main', [[0, 0], [120, 0]])], [[10, 0], [110, 0]])
+        parts = [str(p).replace('.editor.zip', '.obj') for p in Path(path).parent.glob('*.editor.zip')]
+        for roads, expected in ((['main'], 100.3), (['other'], 100.)):
+            with self.subTest(roads=roads):
+                editorinfo.install(path, parts, {'1ROAD_stitch_9': roads})
+                grid, i0, j0 = roadsurfaces.ground(path, kn5.scan(path), None, np.array([[0, -20], [120, 20]]), net)
+                self.assertAlmostEqual(expected, grid[-j0, 25 - i0], places=3)
+
+    def test_road_tools_read_a_builds_auto_stitch_on_its_own_road(self):
+        from app import builtroad
+        path = auto_stitched_track(self, 100.3)
+        net = roadregion.network([road('main', [[0, 0], [120, 0]])], [[10, 0], [110, 0]])
+        parts = [str(p).replace('.editor.zip', '.obj') for p in Path(path).parent.glob('*.editor.zip')]
+        for roads, expected in ((['main'], [100.3, 100.]), (['other'], [100., 100.])):
+            with self.subTest(roads=roads):
+                editorinfo.install(path, parts, {'1ROAD_stitch_9': roads})
+                heights, _on_deck = builtroad.heights(path, kn5.scan(path), None, net, [[50, 3], [90, 0]])
+                np.testing.assert_allclose(heights, expected, atol=1e-3)
 
     def test_a_skewed_deck_end_follows_the_same_field_as_its_approach(self):
         from app import roadsurfaces

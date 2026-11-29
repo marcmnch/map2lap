@@ -115,7 +115,7 @@ releases, the build stops before installing the track. Converting kept OBJ parts
 ### Terrain and scenery build options
 
 `app/buildoptions.py` validates the per-track choices: terrain spacing (2 m by default, optionally 1 m), parked cars
-(on by default), minimum tree spacing and ground texture quality (SD by default). The new-track form starts tree spacing at 2 m. Its slider runs from
+(on by default), minimum tree spacing, ground texture quality (SD by default) and Auto-Stitch (off by default). The new-track form starts tree spacing at 2 m. Its slider runs from
 Original (0 m) to 20 m in 0.5 m steps. The data reader still accepts saved spacings up to 100 m; missing values in old
 tracks and codes mean Original. The generator page captures the choices
 when starting each build and passes an isolated child environment. They are saved in the anchor and track settings;
@@ -123,7 +123,29 @@ Rebuild, Build as copy and track codes retain them. Route rebuilds and copies al
 falling back to the track's saved width when none is supplied. Circuit rebuilds and copies reuse the installed lap
 from `data/map2lap_route.txt` and place the timing lines and grid on the rebuilt road. If the saved line is missing,
 the generator routes the pins again. A malformed saved line stops the rebuild. Choices beyond the legacy defaults use `M2L2-`
-codes so older applications refuse them rather than silently ignoring them; HD uses `M2L3-`. SD with 2 m terrain, cars on and Original trees retains `M2L1-`.
+codes so older applications refuse them rather than silently ignoring them; HD uses `M2L3-` and Auto-Stitch `M2L4-`. SD with 2 m terrain, cars on, Original trees and no Auto-Stitch retains `M2L1-`.
+
+### Auto-Stitch
+
+`BNE_AUTO_STITCH=1` (the Auto-Stitch switch) runs `app/autostitch.py` once after the converter, before the AI line. It
+reads the route's bridge and tunnel ends from the tiles' end rows, groups them with up to 25 m of open road and shorter
+than 50 m structures, and proposes one Editor Stitch road per group (`app/trackstitch.py`) between ten clean metres on
+each side, measured on the finished kn5. A proposal is skipped, with its reason in the build log, when its driving
+surface would not have fewer faulty metre rows (a 3 cm step), would change by more than 60 cm, would warp across the
+carriageway more than before (3 cm deeper or more rows over measure's 10 cm), would leave a gap or step against a
+neighbouring deck, or would leave terrain standing higher than over the old deck: inside the new surface more than 2 cm
+(terrain through the road), on its cut edge more than 10 cm (a kerb-high step at the road edge).
+
+The accepted stitches are part of the built road: the Editor has no auto stitches to select, delete or undo, and a later
+Save starts from the stitched kn5. `kn5.without_faces(collapse=True)` writes their cut source faces as zero-area triangles,
+so every source mesh keeps its number, face order and vertices and the object list and Editor build facts stay valid; they
+are bound again to the new file. Ordinary builds already drive over such triangles: Grafenstein – Sankt Andrä has about
+7,000 physics faces with two corners on one point, 1,500 of them in `1ROAD_ground`. The new surfaces and cut remainders are appended meshes as an Editor Save writes them,
+and their roads' IDs go into the build facts (`stitches.json` beside the tiles' archives), so the Editor's road tools read
+and move them as those roads' surface. An Editor Save copies meshes and facts unchanged; an Editor Stitch road over one
+replaces it ([editor-tools.md](editor-tools.md#stitch-road)).
+`tools/measure.py` measures the OBJ parts and so the track without Auto-Stitch; `tools/auto_stitch.py` lists what it
+would stitch on an installed track. A failure leaves the converted track and is written to the build log.
 
 `BNE_GROUND_QUALITY=hd` samples all terrain colour layers at 4096 px per tile instead of SD's 2048 px:
 land cover, roads, paths, forecourts, stream banks and pitch lines, including procedural wear and colour variation.

@@ -27,6 +27,7 @@ TILE_KEY = re.compile(r"-?\d+_-?\d+")
 GUARDRAIL_MESH = re.compile(r"(nocol_guardrail|1WALL_guardrailcol)_(-?\d+)_(-?\d+)(?:_(\d+))?$")
 DECK_TILE = re.compile(r"_(-?\d+)_(-?\d+)(?:_(\d+))?$")
 GUARDRAIL_FACES_PER_PART = 65000 // 3  # make_obj.Obj.add's triangle split.
+STITCHES = "stitches.json"              # the Auto-Stitch meshes' road IDs, beside the tiles' facts
 
 
 def side_file(part):
@@ -276,13 +277,16 @@ def archives(kn5):
     return [os.path.join(_folder(kn5), key + ".zip") for key in data["tiles"]] if data else []
 
 
-def _publish(kn5, files):
+def _publish(kn5, files, stitches=None):
     folder = _folder(kn5)
     os.makedirs(os.path.dirname(folder), exist_ok=True)
     staging = tempfile.mkdtemp(prefix=".editor_", dir=os.path.dirname(folder))
     try:
         for key, source in files:
             shutil.copyfile(source, os.path.join(staging, key + ".zip"))
+        if stitches:
+            with open(os.path.join(staging, STITCHES), "w", encoding="utf-8") as f:
+                json.dump(stitches, f)
         with open(os.path.join(staging, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump({"schema": SCHEMA, "kn5": objectlist.state_of(kn5), "tiles": [key for key, _ in files]}, f)
         shutil.rmtree(folder, ignore_errors=True)
@@ -292,23 +296,48 @@ def _publish(kn5, files):
             shutil.rmtree(staging)
 
 
-def install(kn5, parts):
-    """Install the build facts beside the finished kn5; old parts without facts remain viewable."""
+def install(kn5, parts, stitches=None):
+    """Install the build facts beside the finished kn5; old parts without facts remain viewable. stitches: {mesh name: road
+    IDs} of the Auto-Stitch meshes in it (app/autostitch.py)."""
     files = []
     for part in parts:
         key = os.path.splitext(os.path.basename(part))[0].removeprefix("t_")
         if TILE_KEY.fullmatch(key) and os.path.exists(side_file(part)):
             files.append((key, side_file(part)))
-    _publish(kn5, files)
+    _publish(kn5, files, stitches)
 
 
 def copy(source, target):
     """Keep valid build facts with a source or Save, bound to the target's own kn5 state."""
     data = manifest(source)
     if data is not None:
-        _publish(target, [(key, os.path.join(_folder(source), key + ".zip")) for key in data["tiles"]])
+        _publish(target, [(key, os.path.join(_folder(source), key + ".zip")) for key in data["tiles"]], _stitches(source))
     else:
         shutil.rmtree(_folder(target), ignore_errors=True)
+
+
+def _stitches(kn5):
+    """{mesh name: road IDs} of the Auto-Stitch meshes of exactly this kn5, {} without them."""
+    if manifest(kn5) is None:
+        return {}
+    path = os.path.join(_folder(kn5), STITCHES)
+    try:
+        return _stitches_read(path, _stamp(path))
+    except (OSError, ValueError):
+        return {}
+
+
+@functools.lru_cache(maxsize=4)
+def _stitches_read(path, _stamp_of_file):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def stitch_roads(kn5, name):
+    """The mapped road IDs an Auto-Stitch mesh of this kn5 was stitched on (its surface, markings, apron and cut
+    remainders), None for any other mesh. The build's stitched surfaces are its roads' own, as their decks are."""
+    roads = _stitches(kn5).get(name)
+    return list(roads) if isinstance(roads, list) else None
 
 
 def _image(z, name, size):

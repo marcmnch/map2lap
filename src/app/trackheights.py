@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-from track import kn5, objectlist
+from track import editorinfo, kn5, objectlist
 
 STEP = 2                    # m between a raster's points: the ground's lattice (GLOSSARY: cell); a cut line's vertices lie between them
 MAX_POINTS = 1 << 20        # 2 km by 2 km at STEP: more than a change of a road's height needs, and a draft stays small
@@ -314,13 +314,14 @@ def _wire_changes(mesh, scan, objects, field, reach):
 
 
 def _kerb_owners(path, scan):
-    """Mapped road IDs for generated kerbs, including drafts placed before IDs were retained. Pure."""
+    """Mapped road IDs for generated kerbs, including drafts placed before IDs were retained, and for an Auto-Stitch
+    build's stitch meshes, by its build facts. Pure apart from reading path."""
     from app import builtroad
     owners, known = {}, {}
     for i, mesh in enumerate(scan["meshes"]):
         if objectlist.kind_of(mesh["name"]) not in ROAD_FOLLOWERS:
             continue
-        ids = set(mesh.get("road_ids", []))
+        ids = set(mesh.get("road_ids", [])) or set(editorinfo.stitch_roads(path, mesh["name"]) or ())
         if not ids and mesh.get("road_points"):
             key = mesh.get("kerb_id", i)
             if key not in known:
