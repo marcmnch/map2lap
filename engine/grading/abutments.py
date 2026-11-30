@@ -185,13 +185,13 @@ class _Abutments:
         f = self.md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
         if f is not None and len(f):
             bs = roadsmod.bridge_specs(f)
-            rs = roadsmod.road_specs(f, None, self.widths) if ground else [None] * len(f)
+            rs = roadsmod.road_specs(f, self.urban, self.widths) if ground else [None] * len(f)
             for i in range(len(f)):
                 if bs[i] is None and rs[i] is None:
                     continue
                 fid = str(f.ids[i])
                 for kind, sp, ps in (("bridge", bs[i], roadsmod.bridge_parts(f, i) if bs[i] is not None else ()),
-                                     ("ground", rs[i], roadsmod.ground_parts(f, i) if rs[i] is not None else ())):
+                                     ("ground", rs[i], roadsmod.ground_parts(f, i, self.urban, self.widths) if rs[i] is not None else ())):
                     for j, ring in enumerate(ps):
                         ring = np.asarray(ring, np.float64)
                         kk = (fid, kind, j)

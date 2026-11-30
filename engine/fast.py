@@ -16,7 +16,7 @@ except ImportError:         # no binary for this platform / Python: require() sa
     _ef = None
 
 AVAILABLE = _ef is not None
-MIN_VERSION = 117 # deck paint follows collision triangles; inferred end joins respect map layers
+MIN_VERSION = 129  # bridge slab depths and tunnel portal cuts in the same terrain mesh
 
 
 class NativeMissing(RuntimeError):

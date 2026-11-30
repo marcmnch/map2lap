@@ -224,7 +224,7 @@ def _shared_nodes(p, q):
     return out
 
 
-def grade_points(px, py, base, plans, lift=0.0):
+def grade_points(px, py, base, plans, lift=0.0, upper=False):
     """base at the points (px, py) graded under the plans (see the module doc; a list or a PlanPack of them), by the
     Rust loop (native/earthfast grade_points: a Python loop per segment was the server's largest CPU cost while driving,
    ). Pure."""
@@ -256,6 +256,22 @@ def grade_points(px, py, base, plans, lift=0.0):
             raise fast.NativeMissing("grade_points' road ends onto a bridge need our earthfast build "
                                      "(tools/build_native.py)")
         extra["past"] = np.ascontiguousarray(PAST, f64)
+    if pack.portal_planes is not None:
+        planes = pack.near_planes(px.min(), py.min(), px.max(), py.max())
+        if np.isfinite(planes[:, (0, 4)]).any():
+            fast.require(127, "grading at tunnel floor edges")
+            extra.update(portals=planes, upper=upper)
+            if not upper and pack.covers:
+                # Only approach contributions are excluded inside a bore. The upper
+                # road's own bank, carriageway and ordinary earthworks still apply.
+                covered = np.zeros(len(px), bool)
+                xy = np.column_stack([px, py])
+                for ring in pack.covers:
+                    lo, hi = ring.min(0), ring.max(0)
+                    near = np.flatnonzero(~covered & ((lo <= xy) & (xy <= hi)).all(1))
+                    if len(near):
+                        covered[near] |= fast._ef.points_inside(ring, xy[near])
+                extra["covered"] = covered
     return fast._ef.grade_points(np.ascontiguousarray(px, f64), np.ascontiguousarray(py, f64),
                                  np.ascontiguousarray(base, f64), A, B, ZA, ZB, H, RH, RID, AB, CUT, BA, BB, float(lift),
                                  float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(BLEND_R), float(BUCKET),
@@ -269,10 +285,12 @@ class PlanPack:
     each plan's box; a call keeps the segments of the plans whose boxes meet its points', in the same order (built per
     call, the plans' Python loop cost a Canton tile set ~1 s)."""
 
-    def __init__(self, plans):
+    def __init__(self, plans, covers=()):
+        self.covers = covers
         self.without = {}       # (frozenset of plan numbers -> the pack of the others: regrade_past_ends)
         rows = [(k, p) for k, p in enumerate(plans) if len(p.xy) >= 2]
         self.n = len(rows)
+        self.portal_planes = None
         if not self.n:
             return
         f64 = np.float64
@@ -315,6 +333,30 @@ class PlanPack:
         self.tun = np.repeat(np.array([getattr(p, "tunnel", False) for _k, p in rows], np.uint8), nseg)
         self.past = np.full(int(s0[-1]), np.nan)
         self._add_past([(n, p) for n, (_k, p) in enumerate(rows)])
+        for n, (_, p) in enumerate(rows):
+            for end, edge in enumerate(p.portals):
+                if edge is None:
+                    continue
+                # Only segments whose grading footprint can reach the floor edge
+                # participate. A long approach can turn back on the far side of a hill.
+                centre = edge.mean(axis=0)
+                tangent = edge[1] - edge[0]
+                normal = np.array([-tangent[1], tangent[0]]) / np.linalg.norm(tangent)
+                reach = p.half + T_MAX + np.linalg.norm(tangent) / 2
+                indices = np.flatnonzero(self.of == n)
+                a, b = self.a[indices], self.b[indices]
+                gap = np.maximum(np.maximum(np.minimum(a,b) - centre, centre - np.maximum(a,b)), 0.)
+                indices = indices[np.linalg.norm(gap, axis=1) <= reach]
+                if len(indices):
+                    if self.portal_planes is None:
+                        self.portal_planes = np.full((len(self.of), 8), np.nan)
+                    self.portal_planes[indices, 4*end:4*end+4] = (*centre, *normal)
+
+    def near_planes(self, x0, y0, x1, y1):
+        """Portal planes in the segment order of near(). Pure."""
+        bx = self.box
+        keep = (bx[:, 2] >= x0) & (bx[:, 0] <= x1) & (bx[:, 3] >= y0) & (bx[:, 1] <= y1)
+        return self.portal_planes if keep.all() else np.ascontiguousarray(self.portal_planes[keep[self.of]])
 
     def _add_past(self, rows):
         """The segments of each road's line going on past its ends onto a bridge (_past_segments) added to the arrays.

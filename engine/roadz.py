@@ -1061,7 +1061,7 @@ class RoadZ:
         """Heights (m, geodetic like dem.sample: on our DEM's datum) at the points xy (k, 2) of a map road part in the
         anchor frame, its carriageway half width `half`, level > 0 a bridge, 0 ground, < 0 a tunnel, `name` its map
         name: NaN where no source knows; None when none covers MIN_COVER of it (or it is off). info: a dict the
-        caller may pass for what was used (source, coverage, datum offset)."""
+        caller may pass for what was used (source, coverage, datum offset). Underground, partial surveys are kept."""
         if not self.enabled or self.fetcher is None:
             return None
         xy = np.asarray(xy, np.float64)[:, :2]
@@ -1117,8 +1117,12 @@ class RoadZ:
             cover = float(np.isfinite(zc).mean())
             if info is not None:
                 info.update(source=src, cover=cover, offset=off, matched=float(np.isfinite(z).mean()))
-            if cover < MIN_COVER:
+            # Underground, the chain supplies the missing stations between its
+            # portals and accepted survey samples. A short surveyed run is an anchor.
+            if level >= 0 and cover < MIN_COVER:
                 return None
+            if not np.isfinite(zc).any():
+                continue
             return zc
         return None
 

@@ -590,7 +590,7 @@ class TwinTunnels(unittest.TestCase):
             def parts(self, cells, exact):
                 return parts
         from unittest.mock import patch
-        with patch("roads.tunnels._tunnel_bank", side_effect=lambda _, xy: np.full(len(xy), .04 if xy[0,0]==0 else -.02)):
+        with patch("roads.tunnels._tunnel_bank", side_effect=lambda _, xy, fid: np.full(len(xy), .04 if xy[0,0]==0 else -.02)):
             tiles = [roads._tunnel_chunks(Profiles(), [], box) for box in
                      ((-50.,-50.,50.,100.), (50.,-50.,150.,100.))]
         for chunks in tiles:
@@ -627,7 +627,11 @@ class TwinTunnels(unittest.TestCase):
         self.assertEqual({fid for _,_,fid in owners}, {"a","b"})
         support = pos[faces]
         volume, head, _depths, _lays = structurecut.volumes([], chunks)
-        self.assertAlmostEqual(volume[:,:,0].min(),3.)
+        vault = volume[np.isfinite(head).all(axis=1)]
+        tail = volume[np.isposinf(head).all(axis=1)]
+        self.assertAlmostEqual(vault[:,:,0].min(),3.)
+        self.assertAlmostEqual(tail[:,:,0].min(),0.)
+        self.assertAlmostEqual(tail[:,:,0].max(),3.)
         self.assertAlmostEqual(volume[:,:,0].max(),100.)
         wall, tri, *_ = roadmesh.tunnel(chunks,(0.,0.,0.))
         shell = wall[tri]
@@ -752,17 +756,29 @@ class PortalClearTest(unittest.TestCase):
         return out
 
     def test_end_under_a_road_carried_past_it(self):
-        (a, b), = self.ends([[(0, -40), (0, 7)], [(-200, 0), (200, 0)]], ["service", "trunk"], [(0, "is_tunnel")])
+        (a, b), = self.ends([[(0, -40), (0, 1)], [(-200, 0), (200, 0)]], ["service", "trunk"], [(0, "is_tunnel")])
         hw = roads.carriageway("trunk", "paved", False) / 2
         self.assertAlmostEqual(a[1], -40.0, delta=0.1, msg="the far end stays")
-        self.assertGreaterEqual(b[1], hw + grading.T_MAX - 0.1, "past the road's graded ground")
-        self.assertLessEqual(b[1], 7.0 + roads.PORTAL_EXTEND_MAX_M + 0.1)
+        self.assertGreaterEqual(b[1], hw + roads.levels.PORTAL_CLEAR_M - 0.1, "the portal clears the mapped carriageway")
+        self.assertLessEqual(b[1], 1.0 + roads.PORTAL_EXTEND_MAX_M + 0.1)
         self.assertAlmostEqual(b[0], 0.0, delta=0.1, msg="straight on")
 
     def test_road_beside_it_not_over_it(self):
         (a, b), = self.ends([[(0, -60), (0, -10)], [(8, -100), (8, 100)]], ["service", "trunk"], [(0, "is_tunnel")])
         self.assertAlmostEqual(a[1], -60.0, delta=0.1)
         self.assertAlmostEqual(b[1], -10.0, delta=0.1)
+
+    def test_extended_bore_and_split_approach_share_the_same_mapped_end(self):
+        from test_roads import features
+        # The next map feature is already inside the shifted mouth. The upper road crosses
+        # in plan only. The surviving approach curves and is mapped toward the tunnel.
+        f = features([[(0,-35),(0,0)], [(0,0),(0,1)], [(3,24),(0,1)],
+                      [(-30,-1),(30,-1)]], ["secondary"]*4, flags=[(0,"is_tunnel")])
+        floor, = roads.tunnel_parts(f, 0)
+        approach, = roads.ground_parts(f, 2)
+        self.assertEqual(len(roads.ground_parts(f, 1)), 0)
+        np.testing.assert_array_equal(approach[-1], floor[-1])
+        np.testing.assert_array_equal(roads.ground_parts(f, 3)[0], f.parts(3)[0][0])
 
 
 class ShallowFullTest(unittest.TestCase):

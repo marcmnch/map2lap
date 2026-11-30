@@ -3,8 +3,7 @@ with the roads painted into the terrain (BeamNG.Earth's default since 22.10.2026
 
 As in BeamNG.Earth:
 - Heights: ground (blockworker.ground) levelled under the roads with grading.ROAD_LIFT (the physics the road mesh
-  lies on there), raised over flat tunnel vaults (roads.block_arch_raise), holes at the tunnel portals
-  (roads.block_tunnel_holes).
+  lies on there). The exported floors and vaults cut the terrain at their physical surfaces.
 - Surface per terrain cell (surface.classify + surface.paint_roads + paint_lots): asphalt, cobbles, gravel, grass ...
   Here it decides the AC object name (1ROAD / 1GRAVEL / 1GRASS), so grip and sound.
 - Looks: one texture per tile (TEX_PX): comic ground (groundcover) with the roads on top in BeamNG.Earth's road shapes
@@ -339,18 +338,7 @@ def terrain_mesh(frame, aid, tx, ty, g, dem, zoom, depth, md, walls, log):
         z = blockworker.ground(frame, la_, lo_, dem.sample(la_, lo_, zoom))
         return g.apply(la_, lo_, z, gradingmod.ROAD_LIFT) if g is not None else z
 
-    half = n * CELL / 2
-    cx, cy = x0 + half, y0 + half   # (heightmap convention: sample (ix, iy) at (cx - half + ix * CELL, ...))
-    box = (cx - half, cy - half, cx + half, cy + half)
     z = np.asarray(elev(la, lo), np.float64)
-    tun = cell_fn = None
-    if md is not None:
-        cell_fn = lambda key: md.cell(key, layers=("roads",), kind="demand").layers.get("roads")   # noqa: E731
-        try:
-            tun = blockworker.tunnel_profiles(aid, frame, elev, g)
-            z = np.asarray(roadsmod.block_arch_raise(tun, cell_fn, frame, la, lo, z, box), np.float64)
-        except Exception as e:  # (like blockworker: rather without the vault raise than without the tile)
-            log(f"Ground {tx},{ty}: arch raise: {type(e).__name__}: {e}")
     if depth is not None:
         if g is not None and (depth > 0.0).any():
             wet = depth.ravel() > 0.0
@@ -401,8 +389,33 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
 
     cell_materials = idx[:-1, :-1].ravel()
     if volumes:
-        floors, headroom, joins, depths, lays = (np.concatenate(values) for values in zip(*volumes))
-        P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders, depths, lays)
+        floors, headroom, joins, depths, lays = (np.concatenate(values) for values in zip(*(v[:5] for v in volumes)))
+        edges = [v[5] for v in volumes if len(v) > 5 and len(v[5])]
+        openings = approaches = None
+        if edges:
+            edges = np.concatenate(edges)
+            lo, hi = edges[:, :, :2].min(1), edges[:, :, :2].max(1)
+            # Include the source cells across the border that share cut vertices.
+            near = ((hi >= (x0-CELL, y0-CELL)) & (lo <= (x1+CELL, y1+CELL))).all(1)
+
+            def surface_height(xy, upper=False):
+                la, lon, _ = frame.enu_to_geodetic(*xy.T, 0.)
+                height = blockworker.ground(frame, la, lon, dem.sample(la, lon, zoom))
+                if g is not None:
+                    height = g.apply(la, lon, height, gradingmod.ROAD_LIFT, upper=upper)
+                return np.asarray(frame.geodetic_to_enu(la, lon, height)[2])
+
+            openings = structurecut.opening_heights(edges[near], CELL, lambda xy: surface_height(xy, True))
+            if g is not None:
+                rows = [row for v in volumes if len(v) > 6 for row in v[6]]
+                if rows:
+                    unique = {(key, row.tobytes()): row for key, row in rows}
+                    keys = [key for key, _ in unique]
+                    rows = np.asarray(list(unique.values()))
+                    lat, lon, _ = frame.enu_to_geodetic(*rows[:, 1, :2].T, 0.)
+                    approaches = structurecut.approach_faces(rows, g.plans(lat, lon), CELL, surface_height, keys)
+        P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders, depths=depths, lays=lays,
+                                            openings=openings, approaches=approaches)
         owners = owners[source]
         lift = np.pad(lift, (0, len(P) - len(lift)))
     material_ids, inverse = np.unique(cell_materials[owners], return_inverse=True)

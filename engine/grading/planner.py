@@ -11,18 +11,18 @@ import roads as roadsmod
 
 from .settings import (
     ABUT_FILL_ON, APPROACH_ON, BETWEEN_ON, BETWEEN_WALL_CLASSES, CHAIN_ON, CLIP_MARGIN_M, COARSE_EASE_ON, COARSE_MAX_SLOPE, COARSE_MAX_STEP_M,
-    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JUNCTION_SNAP_ON, LONG_PART_M, OVER_TUNNEL_SMALL_M, PLAN_SETS_MAX,
-    PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_KEEP_IN_M, TUNNEL_KEEP_M, TUNNEL_TAG, T_MAX,
+    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JUNCTION_SNAP_ON, LONG_PART_M, PLAN_SETS_MAX,
+    PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
-from .snap import _twin_trimmed, road_rank, snap_junctions
+from .snap import near_portal, road_rank, snap_junctions
 from .profiles import Plan, clip_polyline, mapped_plan, plan_roads, road_id, trim_plan, tunnel_plan
 from .points import PlanPack, grade_points
 from .bridges import junction_ends, regrade_past_ends
 from .ends import _Ends
 from .approaches import _Approaches
 from .abutments import _Abutments
-from .tunnels import _Tunnels
+from .tunnels import _Tunnels, connect_floor, tunnel_boundaries
 
 _UNSET = object()
 
@@ -38,7 +38,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         self.failed = {}        # cell key -> monotonic time of the last failed fetch
         self.lock = threading.Lock()
         self.key_locks = {}     # cell key -> Lock: one thread plans a cell, the others wait for it
-        self.covers = {}        # cell key -> [(xy (k, 2), half width)]: the tunnels whose ground over them stays
+        self.covers = {}        # cell key -> XY outlines of the vaults
         self.keeps = {}         # cell key -> [(xy (k, 2), half width)]: the UNGRADED roads' carriageways
         self.opens = {}         # cell key -> [(xy (k, 2), Spec)]: the tunnels' open sections (roads in the open)
 
@@ -58,6 +58,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         return property(get, put)
     shared = _store_attr("shared")
     wet = _store_attr("wet")
+    urban = _store_attr("urban")
     dem = _store_attr("dem")
     del _store_attr
 
@@ -81,7 +82,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         def m(xy):
             return geotiles.world_xy_map(src.frame, self.frame, xy)
         got = ([(fid, mapped_plan(p, m)) for fid, p in plans], [(m(xy), hw) for xy, hw in keeps],
-               [(m(xy), w) for xy, w in covers], [(m(xy), sp) for xy, sp in opens])
+               [m(outline) for outline in covers], [(m(xy), sp) for xy, sp in opens])
         with self.lock:
             self.cells.setdefault(key, got[0])
             self.keeps.setdefault(key, got[1])
@@ -163,20 +164,20 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             return None
         plans = []
         if feats is not None and len(feats):
-            specs = roadsmod.road_specs(feats, None, self.widths)
+            specs = roadsmod.road_specs(feats, self.urban, self.widths)
             parts, ids, clipped = [], [], []
             box = self._clip_box(key)
             keeps = []
             for i in range(len(feats)):
                 if specs[i] is not None and specs[i].cls in UNGRADED:
-                    for ring in roadsmod.ground_parts(feats, i):
+                    for ring in roadsmod.ground_parts(feats, i, self.urban, self.widths):
                         e, n, _ = self.frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.0)
                         keeps.append((np.stack([np.asarray(e), np.asarray(n)], axis=1),
                                       specs[i].width / 2 + UNGRADED_MARGIN_M))
                     continue
                 if specs[i] is None:
                     continue
-                for ring in roadsmod.ground_parts(feats, i):     # not bridges / tunnels
+                for ring in roadsmod.ground_parts(feats, i, self.urban, self.widths):     # not bridges / tunnels
                     pieces = self._near_cell(np.asarray(ring, np.float64), box)
                     for r in pieces:
                         parts.append((r, specs[i]))
@@ -196,17 +197,25 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                                                abut.ravel()).reshape(-1, 2)
                 except Exception as e:      # no fills rather than no grading
                     fell_back("grading: abutments of %s: %s: %s", key, type(e).__name__, e)
-            lows, portals = [], {}
+            secs = self._tunnel_sections(feats, key)
+            lows, portals, neighbours = {}, {}, set()
             if parts:
                 try:
-                    lows = self._portal_lows(parts, key, portals)
+                    lows = self._portal_lows(parts, key, portals, neighbours)
                 except Exception as e:      # the approaches as the ground has them rather than no grading
                     fell_back("grading: tunnel approaches of %s: %s: %s", key, type(e).__name__, e)
+            nearby_sections = list(secs)
+            for other in sorted(neighbours, key=str):
+                features = self.md.cell(other, layers=("roads",), kind="demand").layers.get("roads")
+                if features is not None:
+                    nearby_sections.extend(self._tunnel_sections(features, key))
+            unique_sections = {s[0]: s for s in nearby_sections if s[4]}
+            ends, covers = tunnel_boundaries(unique_sections.values())
             ext = pins = free = onto = None
             if CHAIN_ON and parts:
                 try:
                     self._chain_cands(key, feats, specs)        # (this cell's own: its specs are at hand)
-                    ext = self._extensions(parts, ids)
+                    ext = self._height_extensions(parts, ids, lows)
                     onto = self._onto_bridge(ext)
                     pins = self._pins(parts, ids, ext, lows)
                 except Exception as e:      # each part smoothed alone rather than no grading
@@ -216,6 +225,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                     free = self._free_ends(parts, ids, ext)
                 except Exception as e:      # blended as equals rather than no grading
                     fell_back("grading: free ends of %s: %s: %s", key, type(e).__name__, e)
+            floor_pins = []
             pclip = []
             pparts = []                         # (fid, spec, lon/lat ring) of each plan (roadcorners.grade_rows)
             coarse = COARSE_EASE_ON and self._coarse(key)
@@ -223,13 +233,15 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             for j, (fid, part, cl, p) in enumerate(zip(ids, parts, clipped,
                                                        plan_roads(self.frame, parts, self.elev, abut, ext, pins,
                                                                   coarse=coarse, fine=fine, under=under,
-                                                                  obs=self._obs(key), portal_lows=lows, onto=onto, portals=portals,
+                                                                  obs=self._obs(key), portal_lows=lows, ids=ids, onto=onto, portals=portals,
                                                                   walls=(lambda: self._walls(key)) if BETWEEN_ON
                                                                   else None))):
                 if p is not None:
                     p.rid = road_id(fid)
                     if free is not None:
                         p.free = free[j]
+                    connect_floor(p, fid, ends, lows.get(fid))
+                    floor_pins.append([p.z[at] if p.portals[at] is not None else None for at in (0, -1)])
                     plans.append((fid, p))
                     pspecs.append(part[1])
                     pclip.append(cl)
@@ -264,9 +276,11 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                     fell_back("grading: junctions after the dips of %s: %s: %s", key, type(e).__name__, e)
             # Junction smoothing and underpass grading can also move a pinned end. Reapply the
             # chain's absolute altitude at the mapped node before trimming plans to their cell.
-            for (_, plan), (_, _, ring) in zip(plans, pparts):
+            for (fid, plan), (_, _, ring), pins_at_floor in zip(plans, pparts, floor_pins):
                 for at in (0, -1):
-                    height = portals.get(tuple(ring[at][:2]))
+                    height = pins_at_floor[at]
+                    if height is None:
+                        height = portals.get((fid, tuple(ring[at][:2])))
                     if height is not None:
                         plan.z[at] = height
             if CORNERS_ON and plans:
@@ -305,10 +319,11 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             if own is not None:
                 quad = self._clip_quad(key)
                 plans = [(fid, piece) for fid, plan in plans for piece in trim_plan(plan, own if quad is None else quad)]
-            secs = self._tunnel_sections(feats, key)
-            plans.extend((fid + TUNNEL_TAG, tunnel_plan(xy, z, spec))
-                         for fid, spec, xy, z, k in secs if k == 0)
-            covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs) if k]
+            for fid, spec, xy, z, kind in secs:
+                if kind == 0:
+                    plan = tunnel_plan(xy, z, spec)
+                    connect_floor(plan, fid.split("#")[0].rsplit(".", 1)[0], ends, None)
+                    plans.append((fid + TUNNEL_TAG, plan))
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         else:
             covers, opens, keeps = [], [], []
@@ -423,9 +438,13 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         z = np.ascontiguousarray(np.concatenate([np.asarray(p.z, np.float64) for p in ps]))
         rank = np.array([road_rank(sp) for sp in pspecs], np.int64)
         half = np.array([p.road_half for p in ps], np.float64)
-        take = np.array([0 if (p.abut[0] or p.abut[1]) else 1 for p in ps], np.uint8)
+        take = np.array([not any(p.abut) for p in ps], np.uint8)
+        extra = {}
+        if any(any(edge is not None for edge in p.portals) for p in ps):
+            fast.require(127, "ease_coarse at tunnel approaches")
+            extra["isolated"] = np.concatenate([near_portal(p, p.xy) for p in ps])
         out = fast._ef.ease_coarse(xy, z, off, rank, half, take, COARSE_REACH_M, COARSE_MAX_STEP_M, COARSE_MAX_SLOPE,
-                                   COARSE_SIGMA_M)
+                                   COARSE_SIGMA_M, **extra)
         for j, p in enumerate(ps):
             p.z = np.asarray(out[off[j]:off[j + 1]], np.float64)
 
@@ -498,7 +517,9 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         # in the order of their keys: grade_points' sums run in plan order, so every caller (the block, a road
         # tile, a far tile) gets the same heights at a point whatever other cells its points reached
         plans = [got[k] for k in sorted(got)]
-        out = (plans, PlanPack(plans))
+        with self.lock:
+            covers = [ring for key in keys for ring in self.covers.get(key, ())]
+        out = (plans, PlanPack(plans, covers))
         with self.lock:
             if all(k in self.cells for k in keys):      # (not while a cell's fetch failed: it is asked again)
                 if len(memo) >= PLAN_SETS_MAX:
@@ -506,7 +527,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                 memo[mk] = out
         return out
 
-    def apply(self, lat, lon, base, lift=0.0, roads_only=False, planned_only=False):
+    def apply(self, lat, lon, base, lift=0.0, roads_only=False, planned_only=False, upper=False):
         """base (the ungraded heights at the points) graded under the roads. Same shape as base.
         lift: m added under the roads (tapering with the grading's weight): the physics block and the
         road mesh use ROAD_LIFT, the visible ground tiles 0, so the road mesh lies exactly on the
@@ -538,17 +559,11 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             return base
         e, n, _ = self.frame.geodetic_to_enu(lat.ravel(), lon.ravel(), 0.0)
         e, n = np.asarray(e), np.asarray(n)
-        out = grade_points(e, n, base.ravel(), pack, lift)
-        out = regrade_past_ends(e, n, base.ravel(), plans, out, lift, pack)
+        out = grade_points(e, n, base.ravel(), pack, lift, upper)
+        out = regrade_past_ends(e, n, base.ravel(), plans, out, lift, pack, upper)
         race = self._on_kept(e, n)
         if race is not None:                # (the terrain is a racetrack's surface)
             out[race] = base.ravel()[race]
-        keep = self._over_tunnels(e, n)
-        if keep is not None:
-            # (a small change stays: a road over the tunnel lies on its own graded profile, the ground over the tunnel
-            # left ungraded under it stood a few cm over the E6's lanes as patches of bare ground)
-            keep &= np.abs(out - base.ravel()) >= OVER_TUNNEL_SMALL_M
-            out[keep] = base.ravel()[keep]
         return out.reshape(shape)
 
     def open_tunnels(self, lat, lon):
@@ -592,16 +607,12 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
         return mask if mask.any() else None
 
     def _over_tunnels(self, e, n):
-        """Which points lie over a covered tunnel (its half width + TUNNEL_KEEP_M), or None."""
-        with self.lock:
-            zones = [z for v in self.covers.values() for z in v]
-        if not zones or not len(e):
-            return None
+        """Which points lie inside a covered vault's plan-view outline. Pure given the loaded cells."""
         import fast
-        fast.require(0, "over_tunnel")      # (Rust: per segment near the points, without the GIL)
-        mask = np.zeros(len(e), bool)
-        ee, nn = np.ascontiguousarray(e, np.float64), np.ascontiguousarray(n, np.float64)
-        for xy, hw in zones:
-            fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw),
-                                 float(TUNNEL_KEEP_IN_M))
+        with self.lock:
+            outlines = [ring for zones in self.covers.values() for ring in zones]
+        points = np.column_stack([e, n])
+        mask = np.zeros(len(points), bool)
+        for ring in outlines:
+            mask |= fast._ef.points_inside(ring, points)
         return mask if mask.any() else None

@@ -5,6 +5,7 @@ import os
 import struct
 import sys
 import unittest
+import unittest.mock
 
 import numpy as np
 
@@ -413,28 +414,23 @@ class GradingOverrideTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE, "earthfast roadz kernels")
 class TunnelOverrideTest(unittest.TestCase):
-    def test_floor_only_deeper_and_inside(self):
-        tp = object.__new__(roads.TunnelProfiles)
-        tp.frame = FRAME
-        xy = np.c_[np.arange(0.0, 201.0, 4.0), np.zeros(51)]
-        s = xy[:, 0].copy()
-        floor = np.full(len(s), 10.0)
-        secs = [(0, 5, 0), (5, 45, 2), (45, 50, 0)]
-        spec = roads.road_specs(overpass())[0]
-        pool = {("t", 0): (spec, xy, 0.0, -1.0, 51, "")}
-        old = roadz.PROVIDER
-        try:
-            roadz.PROVIDER = StubProvider(lambda xy_, s_: np.full(len(xy_), 4.0), level=-1)
-            out = tp._observed_floor(("t", 0), pool, xy, s, floor, secs)
-            self.assertAlmostEqual(out[5], 10.0, msg="the portal keeps the hull's floor")
-            self.assertAlmostEqual(out[0], 10.0, msg="the open section is left")
-            self.assertLess(float(out[25]), 4.2, "deeper in the middle, as measured")
-            roadz.PROVIDER = StubProvider(lambda xy_, s_: np.full(len(xy_), 30.0), level=-1)
-            out = tp._observed_floor(("t", 0), pool, xy, s, floor, secs)
-            np.testing.assert_allclose(out, floor, err_msg="never over the ground's hull")
-        finally:
-            roadz.PROVIDER = old
+    def test_tunnel_uses_underground_survey_at_portals_and_interpolates_gaps(self):
+        from test_roads import features
 
+        mapped = features([[(-100, 0), (100, 0)]], ["residential"], flags=[(0, "is_tunnel")])
+        def survey(xy, s):
+            heights = 10. + 6. * s / s[-1]
+            heights[(s > 70.) & (s < 130.)] = np.nan
+            return heights
+
+        provider = StubProvider(survey, level=-1)
+        with unittest.mock.patch.object(roadz, "PROVIDER", provider):
+            tunnel = roads.TunnelProfiles(FRAME, lambda key: mapped, lambda la, lo: np.full(np.shape(la), 40.))
+            parts = tunnel.parts([mapped], (-128., -128., 128., 128.))
+        self.assertEqual(len(parts), 1)
+        _, _, xy, floor, _ = parts[0]
+        s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy[:, :2], axis=0), axis=1))]
+        np.testing.assert_allclose(floor, 10. + 6. * s / s[-1], atol=.01)
 
 
 @unittest.skipUnless(NATIVE, "earthfast roadz kernels")

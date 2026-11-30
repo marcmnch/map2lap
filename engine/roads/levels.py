@@ -754,9 +754,19 @@ def bridge_levels(feats, i):
     return lv * rings
 
 
-def ground_parts(feats, i):
-    """The on-ground pieces of feature i (lon/lat polylines): its rings minus the bridge / tunnel ranges."""
-    return _parts_by_level(feats, i, "ground")
+def ground_parts(feats, i, urban=None, widths=None):
+    """Surface polylines up to their physical abutments and portals."""
+    _, cuts = _portal_layout(feats, urban, widths)
+    result = []
+    for j, ring in enumerate(_parts_by_level(feats, i, "ground")):
+        bounds = cuts.get((i, j))
+        if bounds is None:
+            result.append(ring)
+            continue
+        (a, start), (b, finish) = bounds
+        if b > a:
+            result.append(np.vstack([start, ring[math.floor(a)+1:math.ceil(b)], finish]))
+    return result
 
 
 def bridge_parts(feats, i):
@@ -775,30 +785,38 @@ def gallery_parts(feats, i):
     return _parts_by_level_new(feats, i, "gallery", rngs) if rngs else []
 
 
-def tunnel_parts(feats, i):
+def tunnel_parts(feats, i, urban=None, widths=None):
     """The tunnel pieces of feature i (lon/lat polylines), each end made longer where its portal would stand on a road
     it passes under (_clear_portals)."""
-    memo = feats.__dict__.setdefault("_parts_by_level", {})
-    got = memo.get((i, "tunnel+"))
-    if got is None:
-        got = memo[(i, "tunnel+")] = _clear_portals(feats, i, _parts_by_level(feats, i, "tunnel"))
-    return list(got)
+    tunnels, _ = _portal_layout(feats, urban, widths)
+    return list(tunnels[i]) if i in tunnels else _parts_by_level(feats, i, "tunnel")
+
+
+def _portal_layout(feats, urban, widths):
+    """Solve the moved mouths and the surface intervals they consume together, once per cell."""
+    cache = feats.__dict__.setdefault("_portal_layouts", {})
+    key = urban, widths
+    if key in cache:
+        return cache[key]
+    tunnels, cuts, nodes = {}, {}, {}
+    for i, spec in enumerate(tunnel_specs(feats)):
+        if spec is not None:
+            tunnels[i] = _clear_portals(feats, i, _parts_by_level(feats, i, "tunnel"), urban, widths, nodes, cuts)
+    return cache.setdefault(key, (tunnels, cuts))
 
 
 PORTAL_CLEAR_M = 1.0        # m a tunnel's portal face keeps from the edge of a carriageway it passes under, its tube
 PORTAL_EXTEND_MAX_M = 25.0  # going on straight up to this far past the mapped end for it (an underpass mapped short: its
                             # portal face stood across the E6's lanes in Norway)
 PORTAL_JOIN_M = 1.5         # a road this near a tunnel's end meets it there (a garage ramp ending in a street), not over it
-UNDERPASS_MAX_M = 80.0      # only tunnel parts this short (an underpass) under roads of PORTAL_CLASSES are carried on
-PORTAL_CLASSES = {"motorway", "trunk", "primary", "secondary"}
+UNDERPASS_MAX_M = 80.0      # only tunnel parts this short (an underpass) under a crossing road are carried on
 
 
-def _clear_portals(feats, i, parts):
+def _clear_portals(feats, i, parts, urban=None, widths=None, nodes=None, cuts=None):
     """parts (lon/lat polylines of feature i's tunnel ranges) with each end near a road the tube passes under (a road
     on the ground the part crosses, not joined at that end) carried on straight until the portal face (roadmesh: the
-    tube's half width and its frame either side) is PORTAL_CLEAR_M clear of its carriageway and the mouth past the
-    ground graded with it (grading.T_MAX beyond its edge: the floor at a mouth is that ground's height, and a mouth on
-    the road's level put the tube's end over the road); an end that does not clear within PORTAL_EXTEND_MAX_M stays.
+    tube's half width and its frame either side) is PORTAL_CLEAR_M clear of its carriageway across the opening; an end
+    that does not clear within PORTAL_EXTEND_MAX_M stays.
     Pure."""
     if not parts:
         return parts
@@ -807,14 +825,14 @@ def _clear_portals(feats, i, parts):
         return parts
     import roadmesh
     half = ts[i].width / 2 + roadmesh.TUNNEL_SHOULDER + roadmesh.PORTAL_FRAME
-    rs = road_specs(feats)
+    rs = road_specs(feats, urban, widths)
     out = []
     for ring in parts:
         ring = np.asarray(ring, np.float64)
         kx = 111320.0 * math.cos(math.radians(float(ring[0, 1])))
         if float(np.hypot(*(np.diff(ring, axis=0) * [kx, 111320.0]).T).sum()) <= UNDERPASS_MAX_M:
             for at_start in (True, False):
-                ring = _clear_end(feats, i, rs, ring, at_start, half)
+                ring = _clear_end(feats, i, rs, ring, at_start, half, nodes, cuts)
         out.append(ring)
     return out
 
@@ -835,8 +853,7 @@ def _crosses(a, b):
     return False
 
 
-def _clear_end(feats, i, rs, ring, at_start, half):
-    import grading
+def _clear_end(feats, i, rs, ring, at_start, half, nodes=None, cuts=None):
     p0 = ring[0] if at_start else ring[-1]
     kx, ky = 111320.0 * math.cos(math.radians(p0[1])), 111320.0      # m per degree there
     m = (ring - p0) * [kx, ky]
@@ -850,40 +867,103 @@ def _clear_end(feats, i, rs, ring, at_start, half):
     reach = (half + PORTAL_EXTEND_MAX_M + 40.0) / ky                   # roads that could matter, in degrees
     roads_m = []
     for j in range(len(feats)):
-        if j == i or rs[j] is None or rs[j].cls not in PORTAL_CLASSES:
+        if j == i or rs[j] is None:
             continue
-        for g in ground_parts(feats, j):
+        for g in _parts_by_level(feats, j, "ground"):
             g = np.asarray(g, np.float64)
             if g[:, 1].min() > p0[1] + reach or g[:, 1].max() < p0[1] - reach or \
                     (g[:, 0].min() - p0[0]) * kx / ky > reach or (p0[0] - g[:, 0].max()) * kx / ky > reach:
                 continue
             gm = (g - p0) * [kx, ky]
-            a_, d_ = gm[:-1], np.diff(gm, axis=0)
-            t_ = np.clip(-(a_ * d_).sum(1) / np.maximum((d_ * d_).sum(1), 1e-9), 0.0, 1.0)
-            if float(np.hypot(*(a_ + t_[:, None] * d_).T).min()) < PORTAL_JOIN_M or not _crosses(m, gm):
-                continue                        # joined here (an end at it or a T junction) / not over the tunnel
-            hw = rs[j].width / 2
-            roads_m.append((gm, ((0, hw + grading.T_MAX), (1, hw + PORTAL_CLEAR_M), (2, hw + PORTAL_CLEAR_M))))
+            if np.linalg.norm(gm[[0, -1]], axis=1).min() < PORTAL_JOIN_M or not _crosses(m, gm):
+                continue
+            roads_m.append((gm, rs[j].width / 2 + PORTAL_CLEAR_M))
 
-    def clear(c):
-        pts = np.array([c, c + nrm * half, c - nrm * half])
-        for gm, needs in roads_m:
-            a, b = gm[:-1], gm[1:]
-            dd = b - a
-            L2 = np.maximum((dd * dd).sum(1), 1e-9)
-            for k, need in needs:
-                t = np.clip(((pts[k] - a) * dd).sum(1) / L2, 0.0, 1.0)
-                if np.hypot(*(a + t[:, None] * dd - pts[k]).T).min() < need:
+    def clear(c, nrm=nrm):
+        edge = np.array([c + nrm*half, c - nrm*half])
+        for gm, clearance in roads_m:
+            if _crosses(edge, gm):
+                return False
+            # The closest pair on two disjoint segments includes at least one endpoint.
+            along = np.clip((gm-c) @ nrm, -half, half)
+            if np.linalg.norm(gm-c-along[:, None]*nrm, axis=1).min() < clearance:
+                return False
+            a, delta = gm[:-1], np.diff(gm, axis=0)
+            length2 = np.maximum((delta*delta).sum(1), 1e-12)
+            for tip in edge:
+                t = np.clip(((tip-a)*delta).sum(1)/length2, 0., 1.)
+                if np.linalg.norm(tip-a-t[:, None]*delta, axis=1).min() < clearance:
                     return False
         return True
     if not roads_m or clear(np.zeros(2)):
         return ring
+    if nodes is not None:
+        if not nodes:
+            for j, spec in enumerate(rs):
+                if spec is None:
+                    continue
+                for k, g in enumerate(_parts_by_level(feats, j, "ground")):
+                    for end, at in enumerate((0, -1)):
+                        nodes.setdefault(tuple(g[at, :2].round(10)), []).append(((j, k), end, g))
+        traced = _extend_on_approach(nodes, cuts, p0, np.array([kx, ky]), d, clear)
+        if traced is not None:
+            if len(traced) == 0:
+                return ring
+            return np.vstack([traced[::-1], ring]) if at_start else np.vstack([ring, traced])
     for ext in np.arange(1.0, PORTAL_EXTEND_MAX_M + 1e-6, 1.0):
         if clear(d * ext):
             k = max(1, int(math.ceil(ext / 4.0)))
             add = np.array([d * ext * (t / k) for t in range(1, k + 1)]) / [kx, ky] + p0
             return np.vstack([add[::-1], ring]) if at_start else np.vstack([ring, add])
     return ring
+
+
+def _extend_on_approach(nodes, cuts, start, scale, outward, clear):
+    """Follow connected ground pieces from a mapped portal until its full row clears the crossing.
+
+    Commit the consumed intervals only after finding the new mouth. At a fork the remaining
+    road is ambiguous. An isolated tube without a mapped approach uses its own tangent.
+    """
+    point = start
+    visited, trims, path = set(), [], []
+    run = 0.
+    while run < PORTAL_EXTEND_MAX_M:
+        ways = [way for way in nodes.get(tuple(point[:2].round(10)), ()) if way[0] not in visited]
+        if not ways and not visited:
+            return None
+        if len(ways) != 1:
+            return []
+        key, end, source = ways[0]
+        visited.add(key)
+        line = source[::-1] if end else source
+        for j, (a, b) in enumerate(zip(line, line[1:])):
+            leg = (b[:2]-a[:2])*scale
+            length = np.linalg.norm(leg)
+            if length == 0.:
+                continue
+            unit = leg/length
+            if unit @ outward <= 0.:
+                return []
+            normal = np.array([-unit[1], unit[0]])
+            limit = min(length, PORTAL_EXTEND_MAX_M-run)
+            for distance in np.r_[np.arange(1., limit, 1.), limit]:
+                fraction = distance/length
+                point = b if distance == length else a + fraction*(b-a)
+                if clear((point[:2]-start[:2])*scale, normal):
+                    trims.append((key, end, source, j+fraction, point))
+                    for part, last, ring, index, tip in trims:
+                        bounds = cuts.setdefault(part, [(0., ring[0]), (len(ring)-1., ring[-1])])
+                        pos = len(ring)-1-index if last else index
+                        if (pos < bounds[1][0] if last else pos > bounds[0][0]):
+                            bounds[last] = pos, tip
+                    return [*path, point]
+            if limit < length:
+                return []
+            run += length
+            path.append(b)
+        point = line[-1]
+        trims.append((key, end, source, len(line)-1, point))
+    return []
 
 
 def bridge_specs(feats):

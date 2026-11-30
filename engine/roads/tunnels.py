@@ -19,7 +19,7 @@ from .tiles import _along, _chunk, split
 from .walks import clip_polyline, densify, extras, simplify
 from .rows import attach_rows, continuations
 from .decks import CONCRETE_WALL_CLASSES, SECTION_MIN_M, TUNNEL_COVER, UNDER_DECK, _EndJoin, cover_roads, portal_cover
-from .bridges import BridgeProfiles, DECK_STEP, OBS_BLEND_DG, OBS_BLEND_MIN_M
+from .bridges import BridgeProfiles, DECK_STEP
 from .sharedtube import strip_samples, tile_rows, twin_tunnels
 from .deckmesh import _deck_look, _deck_tilt
 
@@ -51,9 +51,9 @@ TUNNEL_LOW_H = 3.6      # m: the lowest tube (floor to vault)
 MAJOR_LOW_H = 5.0       # m: ... on a major road (CONCRETE_WALL_CLASSES: road tunnels clear ~4.5 m, a truck ~4 m)
 
 
-def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M):
+def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M, profile=None):
     """A tunnel's road level and its sections from the ground over it (g at arc lengths s): (floor, kinds). floor: the
-    lower convex hull of (s, g), the road's level under the covered parts and the ground where it lies open; kinds per
+    supplied road profile, or the lower convex hull of (s, g) when the profile is unknown; kinds per
     sample: 0 open road, 1 a low arch, 2 a full tunnel (a run with TUNNEL_OPEN_COVER over the floor, full where it
     reaches TUNNEL_COVER; runs and gaps shorter than min_m merged away). One long 'tunnel' in the map can be a sunken
     road with arches and a rock tunnel along it (Central Park's 79th Street Transverse, 683 m: one tube).
@@ -65,8 +65,8 @@ def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M)
     step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
     min_n = max(1, int(math.ceil(min_m / max(step, 1e-6))))
     import fast
-    fast.require(28, "tunnel_sections")
-    f, k = fast._ef.tunnel_sections(s, g, float(oc), float(fc), int(min_n))
+    fast.require(127, "tunnel floor and cover")
+    f, k = fast._ef.tunnel_sections(s, g, float(oc), float(fc), int(min_n), profile)
     return _shallow_full_low(s, g, np.asarray(f), np.asarray(k))
 
 
@@ -138,16 +138,17 @@ def approach_reach(spec):
     return 3.0 * grading.profile_sigma(spec) + grading.PROFILE_STEP
 
 
-def approach_lines(feats, frame):
+def approach_lines(feats, frame, owners=False, urban=None, widths=None):
     """The ground roads' lines [(m, 2)] of feats in the frame (ground_parts of the roads road_specs builds)."""
     out = []
     rs = road_specs(feats)
     for i in range(len(feats)):
         if rs[i] is None:
             continue
-        for ring in ground_parts(feats, i):
+        for ring in ground_parts(feats, i, urban, widths):
             e, n = mapgeom.enu_xy(feats, frame, ring)
-            out.append(np.stack([e, n], axis=1))
+            line = np.stack([e, n], axis=1)
+            out.append((str(feats.ids[i]), line) if owners else line)
     return out
 
 
@@ -165,7 +166,7 @@ def portal_approaches(xy, lines, reach):
 # its road's profile not held at the floor's hull began on the elevation's edge of the road overhead, 20 cm over the
 # road under it, and held that for 40 m (a hump onto the floor at the portal). Such a road is the approach from where its
 # line passes the portal, and it lies on the floor over the stretch inside (portal_lows).
-def portal_roads(xy, lines, reach):
+def portal_roads(xy, lines, reach, selected=None):
     """((before, after), (m before, m after)) of a tunnel part's line xy (k, 2): portal_approaches, and the m of the tube
     each approach's road runs inside it before its portal (0.0 where it ends at the portal). A road with no end at the
     portal but one on the tube's line within PORTAL_EXTEND_MAX_M of it, its line passing the portal, is the approach from
@@ -177,8 +178,8 @@ def portal_roads(xy, lines, reach):
         p = line[0]
         d = p - _along(line, 5.0)               # (out of the tunnel)
         d = d / max(float(np.hypot(*d)), 1e-9)
-        best, bc, m = None, APPROACH_TURN, 0.0
-        for ln in lines:
+        best, bc, m, index = None, APPROACH_TURN, 0.0, None
+        for i, ln in enumerate(lines):
             ln = np.asarray(ln, np.float64)[:, :2]
             if len(ln) < 2:
                 continue
@@ -188,9 +189,11 @@ def portal_roads(xy, lines, reach):
                 v = _along(o, 5.0) - o[0]
                 c = float(v @ d) / max(float(np.hypot(*v)), 1e-9)
                 if c > bc:
-                    best, bc = o, c
+                    best, bc, index = o, c, i
         if best is None:
-            best, m = _road_through_portal(line, d, lines)
+            best, m, index = _road_through_portal(line, d, lines)
+        if selected is not None:
+            selected.append(index)
         if best is None:
             out.append(None)
             inside.append(0.0)
@@ -210,8 +213,8 @@ def _road_through_portal(line, d, lines):
     tube's line from the portal to its end), or (None, 0.0). d: out of the tube. Pure."""
     p = line[0]
     sl = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
-    best, bc, bm = None, APPROACH_TURN, 0.0
-    for ln in lines:
+    best, bc, bm, index = None, APPROACH_TURN, 0.0, None
+    for i, ln in enumerate(lines):
         ln = np.asarray(ln, np.float64)[:, :2]
         if len(ln) < 2:
             continue
@@ -231,8 +234,8 @@ def _road_through_portal(line, d, lines):
             v = _along(rest, 5.0) - rest[0]
             c = float(v @ d) / max(float(np.hypot(*v)), 1e-9)
             if c > bc:
-                best, bc, bm = rest, c, m
-    return best, bm
+                best, bc, bm, index = rest, c, m, i
+    return best, bm, index
 
 
 def shared_solution(directory, key, solve):
@@ -271,6 +274,13 @@ def shared_solution(directory, key, solve):
         xproc.release(lock)
 
 
+def _surveyed_portal(app):
+    """A measured height at the connected approach's portal, or None. Pure."""
+    if app is not None and len(app) > 3 and np.isfinite(app[3][0]):
+        return float(app[3][0])
+    return None
+
+
 def approach_floor(s, g, before=None, after=None):
     """tunnel_sections of a tunnel's samples (s: arc lengths, g: ground) with its approaches' joined on (before /
     after: (arc lengths from the portal outward, > 0; their ground), or None): (floor, kinds) at the tunnel's samples,
@@ -278,38 +288,54 @@ def approach_floor(s, g, before=None, after=None):
     s, g = np.asarray(s, np.float64), np.asarray(g, np.float64)
     # A surveyed road joined to the tunnel supplies its portal height. Terrain on
     # that approach can lie under the pavement (a shelf road or a portal on a deck).
-    surveyed = [app[3] if app is not None and len(app) > 3 else None for app in (before, after)]
-    if any(z is not None for z in surveyed):
-        g = g.copy()
-        for end, z in zip((0, -1), surveyed):
-            if z is not None:
-                g[end] = z[0]
-    S, G, nb, na = [s], [g], 0, 0
-    if before is not None and len(before[0]) and surveyed[0] is None:
-        sb, gb = np.asarray(before[0], np.float64), np.asarray(before[1], np.float64)
-        S.insert(0, s[0] - sb[::-1])
-        G.insert(0, gb[::-1])
-        nb = len(sb)
-    if after is not None and len(after[0]) and surveyed[1] is None:
-        sa, ga = np.asarray(after[0], np.float64), np.asarray(after[1], np.float64)
-        S.append(s[-1] + sa)
-        G.append(ga)
-        na = len(sa)
-    floor, kinds = tunnel_sections(np.concatenate(S), np.concatenate(G))
-    k = len(s)
-    hulls = [floor[:nb][::-1] if nb else None, floor[nb + k:] if na else None]
-    for i, (app, z) in enumerate(zip((before, after), surveyed)):
-        if z is not None:
-            hulls[i] = np.where(np.isfinite(z[1:]), z[1:], app[1])
-    return floor[nb:nb + k], np.asarray(kinds)[nb:nb + k], tuple(hulls)
+    apps = (before, after)
+    g = g.copy()
+    sides = []
+    for at, app in zip((0, -1), apps):
+        if app is None:
+            sides.append((np.empty(0), np.empty(0)))
+            continue
+        distances, ground = np.asarray(app[0]), np.asarray(app[1])
+        if len(app) > 3:
+            survey = np.asarray(app[3])
+            if np.isfinite(survey[0]):
+                g[at] = survey[0]
+            ground = np.where(np.isfinite(survey[1:]), survey[1:], ground)
+        sides.append((distances, ground))
+    (sb, gb), (sa, ga) = sides
+    floor, kinds = tunnel_sections(np.r_[s[0]-sb[::-1], s, s[-1]+sa], np.r_[gb[::-1], g, ga])
+    nb, k = len(sb), len(s)
+    hulls = [floor[:nb][::-1].copy() if nb else None, floor[nb+k:].copy() if len(sa) else None]
+    for end, app in enumerate(apps):
+        if app is None or len(app) <= 3:
+            continue
+        survey = np.asarray(app[3])
+        known = np.isfinite(survey)
+        if known[0]:
+            floor[nb if end == 0 else nb+k-1] = survey[0]
+        # Keep observed rises in the pavement and interpolate gaps along the
+        # approach. Beyond the last observation the terrain hull supplies its end.
+        distances = np.r_[0., app[0]]
+        anchors = np.r_[floor[nb if end == 0 else nb+k-1], hulls[end]]
+        anchors[known] = survey[known]
+        known[[0, -1]] = True
+        hulls[end] = np.interp(distances[1:], distances[known], anchors[known])
+    bore = floor[nb:nb + k]
+    bore_kinds = np.asarray(kinds)[nb:nb + k]
+    pins = [_surveyed_portal(app) for app in apps]
+    if all(height is not None for height in pins):
+        # Outside pavement past a measured mouth must not tilt the last rows inside it.
+        bore = np.interp(s, s[[0, -1]], pins)
+        bore, bore_kinds = tunnel_sections(s, g, profile=bore)
+    return bore, bore_kinds, tuple(hulls)
 
 
-def approach_samples(apps, step, ground_fn, frame=None, half=0., local=False):
+def approach_samples(apps, step, ground_fn, frame=None, half=0., local=False, others=((), ())):
     """portal_approaches' (before, after) resampled every step m, the portal left out, with their ground (ground_fn(xy
     (m, 2)) -> (m,)): each (arc lengths from the portal, ground, points (m, 2)) or None. Pure given ground_fn."""
     import grading
     out = []
-    for a in apps:
+    for a, neighbours in zip(apps, others):
         if a is None:
             out.append(None)
             continue
@@ -324,7 +350,16 @@ def approach_samples(apps, step, ground_fn, frame=None, half=0., local=False):
             if provider is not None and provider.enabled:
                 try:
                     z = provider.ign_approach(frame, q, half)
-                    if z is not None:
+                    if z is None:
+                        z = provider.observed(frame, q, half, 0)
+                        if z is not None:
+                            # A generic surface survey has no shared tunnel node.
+                            # Only take it where this approach is the unique map road in matching reach.
+                            reach = half + roadz.MATCH_REACH_M
+                            nearby = [ln for ln in neighbours if (ln.max(0) >= q.min(0)-reach).all()
+                                      and (ln.min(0) <= q.max(0)+reach).all()]
+                            z = np.where(_near_lines(q, nearby, reach), np.nan, z)
+                    if z is not None and np.isfinite(z).any():
                         if local:
                             la, lo, _ = frame.enu_to_geodetic(q[:, 0], q[:, 1], 0.)
                             z = np.where(np.isfinite(z), frame.geodetic_to_enu(la, lo, np.nan_to_num(z))[2], np.nan)
@@ -390,6 +425,49 @@ def _shallow_full_low(s, g, floor, kinds):
     return floor, kinds
 
 
+def _joint_heights(ends, degrees, stations, observed, inferred, approaches):
+    """Connected underground node heights between known road elevations, weighted by run length. Pure."""
+    count = len(degrees)
+    fixed = [[] for _ in range(count)]
+    baseline = np.zeros(count)
+    matrix, rhs = np.zeros((count, count)), np.zeros(count)
+    for k, nodes in ends.items():
+        s, survey = stations[k], observed[k]
+        known = np.flatnonzero(np.isfinite(survey))
+        for end, node in enumerate(nodes):
+            at = -1 if end else 0
+            guess = inferred[k][at]
+            baseline[node] += guess / degrees[node]
+            app = approaches[k][end]
+            if app is not None and len(app) > 3 and np.isfinite(app[3][0]):
+                fixed[node].append(app[3][0])
+            elif np.isfinite(survey[at]):
+                fixed[node].append(survey[at])
+            elif degrees[node] == 1:
+                fixed[node].append(guess)
+            if len(known):
+                i = known[at]
+                distance = abs(s[i] - s[at])
+                if distance > 0.:
+                    weight = 1. / distance
+                    matrix[node, node] += weight
+                    rhs[node] += weight * survey[i]
+            elif s[-1] > 0.:
+                weight = 1. / s[-1]
+                matrix[node, node] += weight
+                matrix[node, nodes[1-end]] -= weight
+    heights = baseline.copy()
+    for i, values in enumerate(fixed):
+        if values:
+            heights[i] = np.median(values)
+    free = np.array([not values for values in fixed], bool)
+    if free.any():
+        # On a chain this is linear interpolation by arc length. At a branch the
+        # adjoining runs share one node. A closed unsurveyed component keeps its datum.
+        heights[free] += np.linalg.lstsq(matrix[np.ix_(free, free)], (rhs-matrix@heights)[free], rcond=None)[0]
+    return heights
+
+
 class TunnelProfiles(BridgeProfiles):
     """Floor heights per tunnel part for one anchor frame, each chain (joined parts: a tunnel split over several
     segments) resolved once, as BridgeProfiles; each part cut into its sections (tunnel_sections): open roads
@@ -409,8 +487,8 @@ class TunnelProfiles(BridgeProfiles):
     raw = None      # raw(lat, lon) -> the ground without the roads' grading (the cover over a tunnel is read on it)
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.portal_heights = {}  # Absolute heights of connected chain ends, ordered as the mapped part.
-        self.approach_profiles = {}  # part id -> approach points (lat, lon, absolute road height)
+        self.portal_heights = {}  # Per part end: (connected surface feature, absolute height), or None.
+        self.approach_profiles = {}  # part id -> (connected feature, lat/lon/absolute height samples) per approach
         self.open = set()           # sub-part fids that are open roads
         self.roofs = {}             # sub-part fid -> True: an avalanche gallery's covered section (GALLERY_KIND), open
         self._gal = {}              # feature id -> its galleries' lines in the frame (gallery_parts; _load)
@@ -529,7 +607,7 @@ class TunnelProfiles(BridgeProfiles):
         if self.solution_dir is None:
             return self._solve_chain(comp, pool, ground)
         keys = sorted(comp)
-        digest = hashlib.sha256(str(self.region).encode())
+        digest = hashlib.sha256(f"floor-3:{self.region}".encode())
         for key in keys:
             digest.update(str(key).encode())
             digest.update(np.ascontiguousarray(pool[key][1], np.float64).tobytes())
@@ -564,15 +642,36 @@ class TunnelProfiles(BridgeProfiles):
         for a, b in jends.values():
             jdeg[a] = jdeg.get(a, 0) + 1
             jdeg[b] = jdeg.get(b, 0) + 1
+        stations, grounds, inferred, surveys, approaches, facts = {}, {}, {}, {}, {}, {}
+        for k, nodes in jends.items():
+            xy = np.asarray(pool[k][1], np.float64)
+            s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+            g = np.asarray(gfn(xy), np.float64)
+            apps, inside, owners = self._approaches(xy, pool[k][0], gfn)
+            apps = tuple(app if jdeg[node] == 1 else None for app, node in zip(apps, nodes))
+            floor, _, hulls = approach_floor(s, g, *apps)
+            stations[k], grounds[k], inferred[k] = s, g, floor
+            surveys[k] = self._surveyed_floor(k, pool, xy)
+            approaches[k], facts[k] = apps, (inside, owners, hulls)
+        joints = _joint_heights(jends, jdeg, stations, surveys, inferred, approaches)
         for k in comp:
             xy = np.asarray(pool[k][1], np.float64)
-            if len(xy) < 2:
+            if k not in jends:
                 out.append(np.full(len(xy), np.nan))
                 continue
-            s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
-            g = np.asarray(gfn(xy), np.float64)
-            apps, inside = self._approaches(xy, pool[k][0], gfn)
-            floor, kinds, hulls = approach_floor(s, g, *apps)
+            s, g = stations[k], grounds[k]
+            apps, (inside, owners, hulls) = approaches[k], facts[k]
+            pins = joints[list(jends[k])]
+            heights = surveys[k].copy()
+            if np.isfinite(heights).any() or all(_surveyed_portal(app) is not None for app in apps):
+                heights[[0, -1]] = pins
+                ok = np.isfinite(heights)
+                floor = np.interp(s, s[ok], heights[ok])
+            else:
+                surface = g.copy()
+                surface[[0, -1]] = pins
+                floor, _ = tunnel_sections(s, surface)
+            floor, kinds = tunnel_sections(s, g, profile=floor)
             kinds = portal_cover(kinds, g - floor, pool[k][0], s)
             kinds = self._cover_roads(xy, s, kinds, ground)
             kinds = gallery_kinds(xy, kinds, self._gal.get(str(k[0]), ()))
@@ -585,8 +684,6 @@ class TunnelProfiles(BridgeProfiles):
                 i = j + 1
             # neighbouring sections share their end sample (no gap between a portal and the open road)
             secs = [(a if n == 0 else a - 1, b, kd) for n, (a, b, kd) in enumerate(secs)]
-            floor = self._observed_floor(k, pool, xy, s, floor, secs,
-                                         tuple(jdeg.get(e, 0) > 1 for e in jends.get(k, (None, None))))
             cover = g - floor
             log.debug("tunnel %s: sections %s over %.0f m", k, secs, s[-1])
             subs = {}
@@ -620,77 +717,65 @@ class TunnelProfiles(BridgeProfiles):
                     caps, ups = self._road_caps(xy[a:b + 1], floor[a:b + 1], th, ups, mouths, pool[k][0].width, ground)
                 subs[n] = (kd, th, ups, mouths, caps)
             lows = []
-            for points, h in portal_lows(xy, s, floor, apps, hulls, inside, DECK_STEP):
+            # Carry a surveyed tunnel endpoint onto an unsurveyed approach.
+            # The correction ends at its first measured station, or at the end of the approach hull.
+            fitted = []
+            for at, app, hull in zip((0, -1), apps, hulls):
+                if hull is not None:
+                    known = np.flatnonzero(np.isfinite(app[3][1:])) if len(app) > 3 else []
+                    reach = app[0][known[0]] if len(known) else app[0][-1]
+                    if reach > 0.:
+                        hull = hull + (floor[at]-inferred[k][at])*np.maximum(0., 1.-app[0]/reach)
+                fitted.append(hull)
+            profiles = portal_lows(xy, s, floor, apps, fitted, inside, DECK_STEP)
+            active = [fid for fid, app, hull in zip(owners, apps, hulls) if app is not None and hull is not None]
+            for fid, (points, h) in zip(active, profiles):
                 lat, lon, _ = self.frame.enu_to_geodetic(*points.T, 0.)
                 _, _, altitude = self.frame.enu_to_geodetic(*points.T, h)
-                lows.append(np.column_stack([lat, lon, altitude]).tolist())
+                lows.append((fid, np.column_stack([lat, lon, altitude]).tolist()))
             portals = []
             for at, node in zip((0, -1), jends[k]):
                 altitude = float(self.frame.enu_to_geodetic(*xy[at], floor[at])[2])
-                portals.append(altitude if jdeg[node] == 1 else None)
+                owner = owners[int(at == -1)]
+                portals.append((owner, altitude) if owner is not None and jdeg[node] == 1 else None)
             self._tls.staged[k] = (secs, subs, lows, portals)
             out.append(floor)
         return out, None
 
-    def _observed_floor(self, k, pool, xy, s, floor, secs, joints=(False, False)):
-        """floor with each covered section (kind 1 / 2) at the measured height where a source has one (roadz.py,
-        level < 0: BD TOPO, NVDB) and it is deeper: never over the ground's lower hull (the cover stays); at a portal
-        (next to an open section, or the part's end where no other part of the chain goes on: joints (start, end))
-        at the hull's (the portals, the open sections and the grader's mouth plans keep theirs), eased in as the decks
-        are (earthfast.deck_blend); at a joint inside the hill as measured (the next part reads the same source).
-        Pure given the provider's cached data."""
+    def _surveyed_floor(self, key, pool, xy):
+        """Surveyed underground pavement in the chain frame, with NaN at unmeasured stations."""
         import roadz
-        prov = roadz.PROVIDER
-        if prov is None or not prov.enabled or not any(kd in (1, 2) for _a, _b, kd in secs):
-            return floor
+        missing = np.full(len(xy), np.nan)
+        provider = roadz.PROVIDER
+        if provider is None or not provider.enabled:
+            return missing
         try:
-            spec = pool[k][0]
-            nm = pool[k][5] if len(pool[k]) > 5 else ""
-            z = prov.observed(self.frame, xy, spec.width / 2, -1, "" if nm in ("None", "nan") else nm)
+            part = pool[key]
+            name = part[5] if len(part) > 5 else ""
+            z = provider.observed(self.frame, xy, part[0].width / 2, -1, "" if name in ("None", "nan") else name)
             if z is None:
-                return floor
-            import fast
-            la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
-            z = np.asarray(z, np.float64)
-            zf = np.where(np.isfinite(z), z, 0.0)
-            zg = np.where(np.isfinite(z), np.asarray(self.frame.geodetic_to_enu(la, lo, zf)[2], np.float64), np.nan)
-            out = np.array(floor, np.float64)
-            last = len(s) - 1
-            for n, (a, b, kd) in enumerate(secs):
-                seg = zg[a:b + 1]
-                if kd not in (1, 2) or b - a < 2 or np.isfinite(seg).mean() < roadz.MIN_COVER:
-                    continue
-                ok = np.isfinite(seg)
-                ss = s[a:b + 1]
-                filled = np.interp(ss, ss[ok], seg[ok])
-                inside0 = a == 0 and joints[0]
-                inside1 = b == last and joints[1]
-                if n > 0 and secs[n - 1][2] in (1, 2):  # (another covered section before it: no portal between)
-                    inside0 = True
-                if n + 1 < len(secs) and secs[n + 1][2] in (1, 2):
-                    inside1 = True
-                eased = np.asarray(fast._ef.deck_blend(ss - ss[0], np.ascontiguousarray(filled),
-                                                       float("nan") if inside0 else float(out[a]),
-                                                       float("nan") if inside1 else float(out[b]),
-                                                       OBS_BLEND_DG, OBS_BLEND_MIN_M, 0.5), np.float64)
-                out[a:b + 1] = np.minimum(eased, out[a:b + 1])
-            return out
-        except Exception as ex:             # the hull rather than no tunnel
-            log.debug("observed tunnel floor %s: %s: %s", k, type(ex).__name__, ex)
-            return floor
+                return missing
+            lat, lon, _ = self.frame.enu_to_geodetic(*xy.T, 0.)
+            return np.where(np.isfinite(z), self.frame.geodetic_to_enu(lat, lon, np.nan_to_num(z))[2], np.nan)
+        except Exception as ex:
+            log.debug("surveyed tunnel floor %s: %s: %s", key, type(ex).__name__, ex)
+            return missing
 
     def _approaches(self, xy, spec, gfn):
         """approach_samples of tunnel line xy (k, 2) (road spec) among the ground roads of its portals' map cells
         (portal_approaches), every DECK_STEP on the ground gfn: (before, after)."""
         if spec is None or len(xy) < 2:
-            return (None, None), (0., 0.)
+            return (None, None), (0., 0.), (None, None)
         la, lo, _ = self.frame.enu_to_geodetic(xy[[0, -1], 0], xy[[0, -1], 1], 0.0)
         lines = []
         for ck in {str(c): c for c in (mapcells.cell_of(float(a), float(b)) for a, b in zip(la, lo))}.values():
             lines += self._approach_lines(ck)
-        found, inside = portal_roads(xy, lines, approach_reach(spec))
-        return approach_samples(found, DECK_STEP, gfn,
-                                self.frame, spec.width / 2, local=True), inside
+        selected = []
+        found, inside = portal_roads(xy, [line for _, line in lines], approach_reach(spec), selected)
+        owners = [lines[i][0] if i is not None else None for i in selected]
+        neighbours = [[ln for other, ln in lines if other != owner] for owner in owners]
+        return approach_samples(found, DECK_STEP, gfn, self.frame, spec.width / 2,
+                                local=True, others=neighbours), inside, owners
 
     def _approach_lines(self, key):
         """approach_lines of map cell key, made once."""
@@ -699,7 +784,8 @@ class TunnelProfiles(BridgeProfiles):
             got = memo.get(str(key))
         if got is None:
             feats = self.cell_fn(key)
-            got = approach_lines(feats, self.frame) if feats is not None and len(feats) else []
+            got = (approach_lines(feats, self.frame, True, getattr(self, "urban", None), getattr(self, "widths", None))
+                   if feats is not None and len(feats) else [])
             with self.lock:
                 memo[str(key)] = got
         return got
@@ -713,7 +799,7 @@ class TunnelProfiles(BridgeProfiles):
         feats = self.cell_fn(key)
         if feats is None or len(feats) == 0:
             return
-        rs = road_specs(feats)
+        rs = road_specs(feats, getattr(self, "urban", None), getattr(self, "widths", None))
         for i in range(len(feats)):
             if rs[i] is not None:
                 self._hw[(str(feats.ids[i]), "g")] = rs[i].width / 2
@@ -1215,14 +1301,14 @@ def spare_carriageways(mask, parts, cells, frame, cx, cy, square):
     return out
 
 
-def _tunnel_bank(tunnels, xy):
+def _tunnel_bank(tunnels, xy, fid):
     """Cross slope along the tunnel from the two connected approach plans. Pure given tunnels."""
     if not callable(getattr(tunnels, "plans_at", None)):
         return None
     import grading
     plans = tunnels.plans_at(xy[[0, -1]])
-    a = grading.end_bank(plans, xy[0], xy[1] - xy[0])
-    b = grading.end_bank(plans, xy[-1], xy[-1] - xy[-2])
+    a = grading.portal_bank(plans, xy[0], xy[1] - xy[0], f"{fid}:0")
+    b = grading.portal_bank(plans, xy[-1], xy[-1] - xy[-2], f"{fid}:1")
     if a is None and b is None:
         return None
     s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
@@ -1257,6 +1343,7 @@ def _shared_chunks(plan, parts, tunnels, box, median_seams):
         ch.update(fixed=True, tunnel=True, deck=True, no_tube=True, fid=base, surface_id=base+":"+str(fid),
                   shared_floor=under, floor_rows=rows.tolist(), n=rows[:,1].tolist(), tunnel_h=height,
                   end_rows=[rows[at,[0,2]].tolist() if end else None for at,end in zip((0,-1),ends)],
+                  portal_keys=[f"{fid}:{e ^ int(plan.reversed[j])}" for e in (0, 1)],
                   ground_ends=ends, portal=ends, ends=roadmesh.part_ends(np.c_[lanes[j][2],lanes[j][3]]))
         return ch
 
@@ -1315,7 +1402,7 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True, median_seams=None)
                             # outside 97th Street's arch)
                             out.append(_chunk(look, w, c))
     parts = [p for p in tunnels.parts(cells, exact) if np.isfinite(p[3]).all()]
-    banks = [_tunnel_bank(tunnels, xy) for _, _, xy, _, _ in parts]
+    banks = [_tunnel_bank(tunnels, xy, fid) for fid, _, xy, _, _ in parts]
     common = continuations([(np.c_[xy, z + grading.ROAD_LIFT], spec.width/2, bank)
                             for (_, spec, xy, z, _), bank in zip(parts, banks)])
     jobs = []                                   # (fid, its ends, [(look, width, line)])
@@ -1354,6 +1441,7 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True, median_seams=None)
                         if look.get("tunnel"):
                             if look.get("deck"):
                                 ch["ends"] = roadmesh.part_ends(line)
+                                ch["portal_keys"] = [f"{fid}:0", f"{fid}:1"]
                                 attach_rows(ch, c, line, w / 2, look.get("floor_bank"), look["mouths"], look["connected"])
                             ch["tunnel"] = True
                             ch["deck"] = not look.get("tube_only")      # (a twin's tube: no floor, no road surface)

@@ -4,8 +4,8 @@ import numpy as np
 import roads as roadsmod
 
 from .settings import (
-    COARSE_EASE_ON, JUNCTION_END_M, JUNCTION_MAX_M, JUNCTION_PARALLEL_DEG, JUNCTION_RANK, JUNCTION_REACH_M,
-    JUNCTION_TAPER_M, SHOULDER_M, SIDEWALK_MARGIN_M
+    CHAIN_JOIN_M, COARSE_EASE_ON, JUNCTION_END_M, JUNCTION_MAX_M, JUNCTION_PARALLEL_DEG, JUNCTION_RANK, JUNCTION_REACH_M,
+    JUNCTION_TAPER_M, SHOULDER_M, SIDEWALK_MARGIN_M, T_MAX
 )
 
 
@@ -46,6 +46,17 @@ def _nearest_on(p, x, y):
     return float(dist[i]), float(p.z[i] + (p.z[i + 1] - p.z[i]) * t[i]), min(s, float(seg.sum()) - s)
 
 
+def near_portal(plan, xy):
+    """Points near a connected floor row, within the approach grading reach. Pure."""
+    xy = np.asarray(xy)
+    mask = np.zeros(xy.shape[:-1], bool)
+    for edge in plan.portals:
+        if edge is not None:
+            reach = plan.half + T_MAX + np.linalg.norm(edge[1]-edge[0])/2
+            mask |= np.linalg.norm(xy-edge.mean(0), axis=-1) <= reach
+    return mask
+
+
 def snap_junctions(plans, specs):
     """A side road's end at a junction takes the height of the road it joins, eased in over
     JUNCTION_TAPER_M along the side road (each road is smoothed on its own: a side road met the main road up to a metre
@@ -64,7 +75,7 @@ def snap_junctions(plans, specs):
         length = s[-1]
         dz = np.zeros(len(p.z))
         for end in (0, -1):
-            if p.abut[0 if end == 0 else 1]:
+            if p.abut[end] or p.portals[end] is not None:
                 continue            # a bridge abutment's end: the deck's height (dev)
             x, y = float(p.xy[end, 0]), float(p.xy[end, 1])
             best = None
@@ -75,6 +86,10 @@ def snap_junctions(plans, specs):
                     continue
                 q = plans[k]
                 dist, zq, from_end = _nearest_on(q, x, y)
+                # At a portal only an actual adjoining endpoint shares this road's level.
+                if (near_portal(q, [x, y]) or near_portal(p, [x, y])) and (
+                        dist > CHAIN_JOIN_M or from_end > CHAIN_JOIN_M):
+                    continue
                 if dist > q.road_half + JUNCTION_REACH_M:
                     continue
                 if rank[k] == rank[j] and from_end < JUNCTION_END_M:
@@ -111,7 +126,7 @@ def snap_junctions(plans, specs):
             dist = np.hypot(a[None, :, 0] + t * d[None, :, 0] - P[:, None, 0], a[None, :, 1] + t * d[None, :, 1] - P[:, None, 1])
             si = dist.argmin(1)
             dmin = dist[np.arange(len(inner)), si]
-            hit = dmin <= q.road_half
+            hit = (dmin <= q.road_half) & ~near_portal(p, P) & ~near_portal(q, P)
             if not hit.any():
                 continue
             h = int(np.argmin(np.where(hit, dmin, np.inf)))       # the crossing point (nearest the other's line)

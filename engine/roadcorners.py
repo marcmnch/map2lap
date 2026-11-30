@@ -195,7 +195,7 @@ def _entry(cells, urban=None, widths=None, frame=None, left_hand=False, bounds=N
     if not owner:
         return pending.result()
     try:
-        rows, rings = _rows(cells, specs, frame, bounds, anchor)
+        rows, rings = _rows(cells, specs, frame, bounds, anchor, urban, widths)
         entry = [frame, rows, find(rows, bounds, rings)]
         with _LOCK:
             while len(_CACHE) >= CACHE_N:
@@ -211,7 +211,7 @@ def _entry(cells, urban=None, widths=None, frame=None, left_hand=False, bounds=N
         raise
 
 
-def _rows(cells, specs, frame, bounds=None, anchor=True):
+def _rows(cells, specs, frame, bounds=None, anchor=True, urban=None, widths=None):
     """The ground parts of the cells' roads as junctions.find takes them (each feature once, sorted by id), only those
     within ROWS_MARGIN_M of bounds; and the rings' ids. anchor: frame is an anchor's (the features keep their
     coordinates in it: mapgeom.Features.xy_in); else each part is converted (a passing frame must not push the anchors'
@@ -238,7 +238,7 @@ def _rows(cells, specs, frame, bounds=None, anchor=True):
                 if b[2] < bx0 or b[0] > bx1 or b[3] < by0 or b[1] > by1:
                     continue
             seen.add(fid)
-            for p in roads.ground_parts(f, i):
+            for p in roads.ground_parts(f, i, urban, widths):
                 if anchor:
                     e, n = mapgeom.enu_xy(f, frame, p)
                     rows.append((fid, sp, np.c_[e, n, np.zeros(len(p))], float(np.mean(p[:, 0]))))
