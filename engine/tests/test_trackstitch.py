@@ -54,6 +54,63 @@ class StitchTest(unittest.TestCase):
                 self.assertTrue(np.isnan(trackstitch._height_on(old, [[2.3, 3.8]])[0]))
                 self.assertTrue(np.isfinite(trackstitch._height_on(old, [[3, 6]])[0]))
 
+    def slab_cut(self, *, side_owner="next", deck_y=2.3, side_offset=0., parapet=False, collapsed=False, preview=None):
+        """A slightly inclined, double-sided slab edge crossing the stitch boundary at z=4."""
+        edit = stitch("join", 0, 10)
+        frame = trackstitch.Frame(edit["rows"], edit["width"])
+        a, b = [3., deck_y, 2.], [3., deck_y, 6.]
+        bottom = [3.1, deck_y - 0.5, 6.]
+        wall = np.array([a, b, bottom])
+        if parapet:
+            wall[2, 1] = deck_y + 0.18
+        wall[:, 0] += side_offset
+        meshes = []
+        for name, points, triangles in [
+                ("1WALL_deck_con_0", wall, [[0, 1, 2], [2, 1, 0]]),
+                ("1ROAD_deck_asphalt_0", [a, b, [6., deck_y, 2.]], [[0, 0, 0] if collapsed else [0, 1, 2]])]:
+            vertices = np.zeros(3, trackstitch.kn5.VERTEX)
+            vertices["pos"] = points
+            meshes.append({"name": name, "data": (vertices, np.array(triangles)), "center": [4, 2, 4], "radius": 6})
+        owners = {meshes[0]["name"]: [side_owner] * 2, meshes[1]["name"]: ["next"]}
+        with mock.patch.object(trackstitch.roadsurfaces, "_face_owners", side_effect=lambda _, name: owners[name]):
+            return trackstitch._cut(__file__, {"meshes": meshes}, edit, frame, {"main"}, preview=preview)
+
+    def test_both_sides_of_a_cut_foreign_slab_keep_their_outside_shape_and_winding(self):
+        hidden, remains = self.slab_cut(side_offset=0.004)
+        self.assertEqual([[0, 0, 2], [1, 0, 1]], hidden)
+        vertices, faces = remains[0]
+        q = vertices["pos"][faces]
+        self.assertGreaterEqual(q[:, :, 2].min(), 4.)
+        normals = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+        self.assertEqual(2, np.count_nonzero(normals[:, 1] > 0))
+        self.assertEqual(2, np.count_nonzero(normals[:, 1] < 0))
+        # The new boundary interpolates the old wall from 2.05 to 2.30 m; the stitch is at 2 m.
+        np.testing.assert_allclose(np.unique(q[:, :, 1][q[:, :, 2] == 4]), [2.05, 2.3], atol=1e-6)
+
+    def test_only_sides_attached_to_the_cut_deck_of_the_same_foreign_owner_are_removed(self):
+        for options in [dict(parapet=True), dict(side_owner="third"), dict(side_owner="main"),
+                        dict(side_owner=None), dict(side_offset=0.006), dict(deck_y=4.)]:
+            with self.subTest(options=options):
+                hidden, remains = self.slab_cut(**options)
+                self.assertEqual([] if options.get("deck_y") else [[1, 0, 1]], hidden)
+                self.assertNotIn(0, remains)
+
+    def test_foreign_slabs_do_not_appear_in_the_terrain_preview(self):
+        preview = []
+        self.assertEqual(([], {}), self.slab_cut(preview=preview))
+        self.assertEqual([], preview)
+
+    def test_deck_face_already_collapsed_by_auto_stitch_cannot_claim_a_slab_side(self):
+        hidden, _ = self.slab_cut(collapsed=True)
+        self.assertFalse(any(i == 0 for i, _, _ in hidden))
+
+    def test_unowned_concrete_tunnel_floor_still_has_to_be_flush(self):
+        with mock.patch.object(trackstitch.roadsurfaces, "_face_owners", return_value=[None]):
+            for y, expected in [(2.01, [[0, 0, 1]]), (2.2, [])]:
+                with self.subTest(height=y):
+                    hidden, _ = self.terrain_cut("1WALL_deck_con_0", [[2, y, -1], [2, y, 1], [5, y, 0]], "tunnel")
+                    self.assertEqual(expected, hidden)
+
     def test_a_built_auto_stitch_and_its_remainders_are_cut_like_the_road_they_replaced(self):
         # An Auto-Stitch build's kn5 holds these meshes as source: a new Editor stitch over one replaces it.
         for name in ("1ROAD_stitch_7", "1ROAD_stitchcut_8", "nocol_stitch_paint_9", "nocol_stitch_skirt_10",

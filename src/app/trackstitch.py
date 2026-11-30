@@ -5,8 +5,8 @@ The stitch keeps the existing surface exactly at A and B across the whole width,
 least half a row lies on it, and blends the rest with a cubic per lane column, so a skewed deck end or a deck-to-ground
 step becomes one smooth surface over the full width instead of a seam.
 
-Inside the stitched strip the old driving surfaces are cut out by their triangles: the road's own deck collision
-(`1ROAD_deck_*` by face owner), the asphalt skin and markings over it (`nocol_road_asphalt_`, `nocol_road_paint_`,
+Inside the stitched strip the old driving surfaces are cut out by their triangles: nearby deck collision
+(`1ROAD_deck_*`), the asphalt skin and markings over it (`nocol_road_asphalt_`, `nocol_road_paint_`,
 `nocol_road_edge_dirt_`) near the new surface, and obstructing road, gravel or grass terrain. The mapped road level and
 the built vault bound the terrain cut at a tunnel. Triangles crossing the strip edge are split; their outside parts are
 re-emitted with their own material and physics prefix. The new surface is one visible `1ROAD_` mesh in the build's
@@ -53,6 +53,8 @@ CUT = ("1ROAD_deck", "nocol_road_asphalt_", "nocol_road_paint_", "nocol_road_edg
 # A tunnel's own concrete floor top lies flush with the new surface; slab tops under a bridge deck lie decimetres lower
 # and parapets higher, so only own upward concrete faces this close are cut.
 FLOOR_FLUSH_M = 0.05
+# Slab and asphalt meshes store a shared corner separately. Allow 5 mm of mismatch in 3D, below parapet height.
+SLAB_CORNER_M = 0.005
 SKIRT_M = 0.3           # the render-only apron under the new surface's edge: deeper than any slit at its edge
 MAX_STITCHES = 100
 
@@ -545,6 +547,33 @@ def _terrain_parts(record, frame, heights, levels, roofs, planes, preview):
     return pieces
 
 
+def _covers_ground(polygon):
+    """Whether a clipped deck polygon covers any area in XZ. Pure."""
+    # An Auto-Stitch build keeps previously cut faces as collapsed triangles for the face-indexed build facts.
+    if len(polygon) < 3:
+        return False
+    dx = np.array([v[2] - polygon[0][2] for v in polygon[1:]])
+    dz = np.array([v[4] - polygon[0][4] for v in polygon[1:]])
+    return np.any(dx[:-1] * dz[1:] != dx[1:] * dz[:-1])
+
+
+def _attached_sides(triangles, owners, cut_corners):
+    """Mask of slab sides whose highest corner meets a cut asphalt corner of the same owner. Pure."""
+    attached = np.zeros(len(triangles), bool)
+    for owner in set(owners).intersection(cut_corners):
+        points = np.asarray(cut_corners[owner])
+        points = points[points[:, 0].argsort()]
+        for face in np.flatnonzero(owners == owner):
+            q = triangles[face]
+            for corner in q[q[:, 1] == q[:, 1].max()]:
+                lo = points[:, 0].searchsorted(corner[0] - SLAB_CORNER_M)
+                hi = points[:, 0].searchsorted(corner[0] + SLAB_CORNER_M, side="right")
+                if np.any(np.linalg.norm(points[lo:hi] - corner, axis=1) <= SLAB_CORNER_M):
+                    attached[face] = True
+                    break
+    return attached
+
+
 def _cut(path, scan, stitch, frame, road_ids, preview=None):
     """(hidden [mesh, first, count], remainder meshes {mesh number: (vertices, triangles)}) of the source faces inside
     the stitch's strip near its new surface."""
@@ -553,14 +582,18 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
     reach = float(frame.widths.max()) / 2 + 1
     bounds = np.array([frame.xy.min(axis=0) - reach, frame.xy.max(axis=0) + reach])
     hidden, remainders = [], {}
-    # Existing saved tracks/drafts replay their original cut until the user applies a new proposal.
+    # Saved stitches without levels replay the original terrain cut.
     levels = stitch.get("levels")
     terrain = ("1ROAD_ground_", "1GRASS_ground_", "1GRAVEL_ground_") + AUTO_TERRAIN
     roofs = _vaults(path, scan, bounds) if levels else np.empty((0, 3, 3))
     roof_min, roof_max = roofs[:, :, [0, 2]].min(1), roofs[:, :, [0, 2]].max(1)
     planes = _strip_planes(frame, length)
     prefixes = terrain if preview is not None else CUT + (terrain if levels else ())
-    for i, name, vertices, faces in _faces(path, scan, bounds, prefixes):
+    sources = _faces(path, scan, bounds, prefixes)
+    cut_corners = {}
+    # Visit concrete after asphalt even when the KN5 numbers it first: a foreign slab side hangs from the
+    # very deck top this stitch removes. A parapet stands above that top and keeps its collision.
+    for i, name, vertices, faces in sorted(sources, key=lambda source: source[1].startswith("1WALL_deck_con")):
         p = vertices["pos"].astype(np.float64)
         centre = p[faces].mean(axis=1)
         box = (np.all(p[faces][:, :, [0, 2]].max(axis=1) >= bounds[0], axis=1)
@@ -572,17 +605,20 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
         # Another road's deck at the stitch's level inside its strip is a build overlap (A2 1736 m: a skewed joint face of
         # the westbound deck 2 m into the eastbound width) and is cut back to the strip's edge too; its own carriageway
         # lies outside the strip, and the height window keeps roads under and over this one.
+        deck = name.startswith("1ROAD_deck_")
+        owners = roadsurfaces._face_owners(path, name) if concrete or deck else None
+        side = np.zeros(len(faces), bool) if concrete else None
         if concrete:
-            owners = roadsurfaces._face_owners(path, name)
-            if owners is not None:
-                allowed = list(road_ids) + (["None"] if concrete else [])
-                candidates = candidates[np.isin(np.asarray(owners).astype(str)[candidates], allowed)]
-            elif concrete:
+            if owners is None:
                 continue
-        if concrete:
+            owner = np.asarray(owners).astype(str)[candidates]
+            own_floor = np.isin(owner, [*road_ids, "None"])
             q = p[faces[candidates]]
             n = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
-            candidates = candidates[(n[:, 1] > 1e-8) & (np.hypot(n[:, 0], n[:, 2]) <= trackband.MAX_GRADE * n[:, 1])]
+            up = (n[:, 1] > 1e-8) & (np.hypot(n[:, 0], n[:, 2]) <= trackband.MAX_GRADE * n[:, 1])
+            foreign = ~own_floor & ~up
+            side[candidates[foreign]] = _attached_sides(q[foreign], owner[foreign], cut_corners)
+            candidates = candidates[(own_floor & up) | side[candidates]]
         used = np.unique(faces[candidates])
         s_of, t_of = np.full(len(p), np.nan), np.full(len(p), np.nan)
         s_of[used], t_of[used] = frame.coords(p[used][:, [0, 2]])
@@ -604,12 +640,12 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
             chosen = [candidates[k] for k in np.flatnonzero(touching)
                       if highest[k] >= floor[first[k]:last[k] + 1].min() + threshold]
         elif concrete:
-            chosen = candidates[touching & (np.abs(near) <= FLOOR_FLUSH_M)]
+            chosen = candidates[touching & (side[candidates] | (np.abs(near) <= FLOOR_FLUSH_M))]
         else:
             chosen = candidates[touching & (near >= -NEAR_BELOW_M) & (near <= NEAR_ABOVE_M)]
         if not len(chosen):
             continue
-        pieces = []
+        pieces, wall_pieces = [], []
         for face in chosen:
             corners = faces[face]
             record = [np.r_[s_of[v], t_of[v], p[v], vertices["normal"][v], vertices["uv"][v], 0.0] for v in corners]
@@ -619,14 +655,23 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
                 left = _terrain_parts(record, frame, heights, levels, nearby, planes, preview)
                 if left is None:
                     continue
+                pieces.extend(left)
             else:
-                _, outside = _partition(record, planes)
-                left = _snap_edges(outside, frame, heights, length, _edge_lift(name))
-            pieces.extend(left)
+                inside, outside = _partition(record, planes)
+                if concrete and side[face]:
+                    if not inside:
+                        continue
+                    wall_pieces.extend(outside)
+                else:
+                    if deck and owners is not None:
+                        owner = str(owners[face])
+                        if owner != "None" and owner not in road_ids and _covers_ground(inside):
+                            cut_corners.setdefault(owner, []).extend(p[corners])
+                    pieces.extend(_snap_edges(outside, frame, heights, length, _edge_lift(name)))
             hidden.append([int(i), int(face), 1])
-        if pieces:
-            remainders[i] = _polygons_mesh(pieces)
-    return _joined(hidden), remainders
+        if pieces or wall_pieces:
+            remainders[i] = _polygons_mesh(pieces, wall_pieces)
+    return _joined(hidden), dict(sorted(remainders.items()))
 
 
 def _joined(hidden):
@@ -666,10 +711,11 @@ def _snap_edges(polygons, frame, heights, length, lift):
     return out
 
 
-def _polygons_mesh(polygons):
-    """(vertices, triangles) of convex polygons whose records are [s, t, x, y, z, nx, ny, nz, u, v], fanned. Pure."""
+def _polygons_mesh(polygons, walls=()):
+    """Fan clipped polygons into upward surfaces and wall pieces with their original winding. Pure."""
     records, triangles = [], []
-    for poly in polygons:
+    wall_start = sum(map(len, polygons))
+    for poly in (*polygons, *walls):
         base = len(records)
         records.extend(poly)
         for k in range(1, len(poly) - 1):
@@ -679,18 +725,20 @@ def _polygons_mesh(polygons):
     v["pos"], v["uv"] = r[:, 2:5], r[:, 8:10]
     n = r[:, 5:8]
     v["normal"] = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-    tri = _upward(v["pos"].astype(np.float64), np.asarray(triangles, np.int64))
+    tri = _upward(v["pos"].astype(np.float64), np.asarray(triangles, np.int64), wall_start)
     v["tangent"] = obj_to_kn5.tangents(v["pos"].astype(np.float64), np.c_[v["uv"][:, 0], -v["uv"][:, 1]], tri,
                                        v["normal"].astype(np.float64))
     return v, tri
 
 
-def _upward(p, tri):
-    """Triangles wound like the build's upward faces (cross(p1 - p0, p2 - p0) up); degenerate ones left out. Pure."""
+def _upward(p, tri, wall_start=None):
+    """Drop degenerate triangles and wind surfaces upward. Wall vertices from wall_start keep either winding. Pure."""
     n = np.cross(p[tri[:, 1]] - p[tri[:, 0]], p[tri[:, 2]] - p[tri[:, 0]])
     keep = np.linalg.norm(n, axis=1) > 1e-10
     tri = tri[keep]
     flip = n[keep, 1] < 0
+    if wall_start is not None:
+        flip &= tri[:, 0] < wall_start
     tri[flip] = tri[flip][:, [0, 2, 1]]
     return tri
 
@@ -840,8 +888,8 @@ def _paired(at_a, at_b, wa, wb):
 def intrusions(path, scan, frame, heights, road_ids):
     """{"left": m, "right": m}: how far another road's deck reaches into the strip near the new surface's height.
 
-    Those faces stay (another carriageway, A2 1730 m: the westbound deck 0.3 m inside the eastbound mapped width); the
-    page reports it so a narrower width can be chosen. +t is the right of travel."""
+    The page reports the overlap so the user can narrow the strip before cutting the neighbouring deck.
+    +t is the right of travel."""
     length = float(frame.s[-1])
     reach = float(frame.widths.max()) / 2 + 1
     bounds = np.array([frame.xy.min(axis=0) - reach, frame.xy.max(axis=0) + reach])

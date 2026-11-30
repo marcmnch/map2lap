@@ -393,8 +393,9 @@ The new `1ROAD_` surface keeps the original heights across A and B, follows the 
 blends the intervening rows across the full width. On an open approach Stitch clears obstructing road, grass and gravel
 terrain inside the selected width. Orange highlights high terrain that Apply will remove. A face crossing the road edge or
 a portal is split. Bridge spans protect the lower ground, and the built tunnel vault separates intruding terrain from its
-cover. A mapped tunnel without a confirmed vault keeps high terrain. Previously saved stitches replay their original cut
-until a new stitch replaces them. Source asphalt and markings near the new surface are cut to its edge. Markings seen just outside the
+cover. A mapped tunnel without a confirmed vault keeps high terrain. Previously saved stitches replay their original terrain cut
+until a new stitch replaces them. Source asphalt and markings near the new surface are cut to its edge. Where the stitch cuts a neighbouring
+bridge deck, it also cuts the attached slab side at the strip edge and preserves the height of the part outside. Markings seen just outside the
 ends continue across the new surface. The draft stores the stitch rows, heights and markings; preview and Save regenerate
 its meshes from the retained source. This is a prototype: inspect the proposed cut and drive the saved result in AC before
 relying on a difficult crossing.
