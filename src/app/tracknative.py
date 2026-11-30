@@ -34,6 +34,17 @@ PHOTO_CACHE_VERSION = 8
 GEOMETRY_CACHE_VERSION = 3
 SOURCE_FILE = Path("data", "map2lap_regional_source.json")
 OWN_TEXTURE = re.compile(r"map2lap_native_[0-9a-f]{64}\.(?:png|dds)\Z")
+REPAIR = "This track's Editor files no longer fit it: rebuild it in My tracks to repair it"
+
+
+class Stale(ValueError):
+    """A Save's regional paint record that doesn't fit the kn5 beside it (another kn5's, damaged, or missing beside painted
+    ground). Its message is the page's (REPAIR: a build writes the track without the record, generator.prepare_output);
+    detail says what didn't fit, for the console."""
+
+    def __init__(self, detail):
+        super().__init__(REPAIR)
+        self.detail = detail
 
 
 def _owned_material(material):
@@ -80,14 +91,17 @@ def inherited(ac, name, path):
         if not candidate.is_file():
             continue
         stat = candidate.stat()
-        record = _source_record_at(str(candidate), (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
+        try:
+            record = _source_record_at(str(candidate), (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
+        except (ValueError, AttributeError, TypeError) as error:       # (cut, edited by hand, or not a record at all)
+            raise Stale(str(error)) from error
         if record.get("kn5_size", Path(path).stat().st_size) != Path(path).stat().st_size:
             if candidate == Path(path).parent / SOURCE_FILE:
-                raise ValueError("Regional ground provenance belongs to another KN5")
+                raise Stale("Regional ground provenance belongs to another KN5")
             continue
         if record.get("kn5_sha256") != trackdetail._kn5_digest(path):
             if candidate == Path(path).parent / SOURCE_FILE:
-                raise ValueError("Regional ground provenance belongs to another KN5")
+                raise Stale("Regional ground provenance belongs to another KN5")
             continue
         return record
     stat = Path(path).stat()
@@ -96,7 +110,7 @@ def inherited(ac, name, path):
     except (AssertionError, struct.error, ValueError, OSError) as error:
         raise trackview.Unreadable(str(error)) from error
     if regional:
-        raise ValueError("Regional ground provenance is missing or belongs to another KN5; restore the saved material package")
+        raise Stale("Regional ground provenance is missing or belongs to another KN5")
     return {"paints": [], "tiles": []}
 
 

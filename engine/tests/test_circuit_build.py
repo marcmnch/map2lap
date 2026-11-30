@@ -162,6 +162,35 @@ class CircuitBuildTest(unittest.TestCase):
         self.assertEqual(trackcode.decode(info["code"])["kind"], "circuit")
         self.assertEqual(info["route_end"], len(COORDS) - 1)
 
+    def test_a_build_removes_the_paint_record_of_the_kn5_it_replaces(self):
+        """An Editor Save's regional paint record names the kn5 it wrote: beside a new build of the track it no longer fits,
+        and the Editor would refuse the track (tracknative.Stale) until the record is gone."""
+        from app import tracknative
+        anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
+                  "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,
+                  "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}}
+        self.anchor.parent.mkdir(parents=True)
+        self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
+        record = self.installed / tracknative.SOURCE_FILE
+        record.parent.mkdir(parents=True)
+        record.write_text("{}", encoding="utf-8")
+
+        def convert(_obj, kn5, anchor_path, prepare_output=None, **kwargs):
+            kn5 = prepare_output(False, 20)
+            self.assertFalse(record.exists(), "the old kn5's paint record must go with it")
+            Path(kn5).write_bytes(b"kn5")
+            return kn5
+
+        with (mock.patch.object(generator.farview, "build", return_value=None),
+              mock.patch.object(generator, "where", return_value=("", "")),
+              mock.patch.object(generator.settings, "load", return_value={"debug_app": False}),
+              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+              mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert) as converted,
+              mock.patch("track.fastlane.regenerate")):
+            generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
+                              0, lambda msg: None, lambda *progress: None, False, None)
+        converted.assert_called_once()
+
     def test_build_progress_counts_only_phases_for_this_build(self):
         for area, phase, step, steps in [(False, "ai_line", 6, 7), (False, "clean", 7, 7),
                                          (True, "tiles", 1, 5), (True, "clean", 5, 5)]:

@@ -704,6 +704,10 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         route_race.remove_generated_files(model)
         (Path(root) / fastlane.FILE).unlink(missing_ok=True)
         (Path(root) / ailinestate.FILE).unlink(missing_ok=True)
+        # An Editor Save's paint record names the kn5 it wrote: beside the new one it no longer fits, and the Editor would
+        # refuse the track (tracknative.Stale). No build replaces a saved track (_refuse_saved), so it never names a Save that counts.
+        from app import tracknative
+        (Path(root) / tracknative.SOURCE_FILE).unlink(missing_ok=True)
         if not route_race.ac_running():
             aihints.install(Path(root), None)
         for old in glob.glob(os.path.join(root, "*.kn5")):

@@ -116,6 +116,22 @@ test("My tracks combines track type and search", async ({page}) => {
   await expect(page.getByRole("combobox", {name: "Track", exact: true})).toHaveValue("beta");
 });
 
+test("My tracks: a track whose Editor files no longer fit it says a rebuild repairs it", async ({page, backend}) => {
+  await page.route("**/api/tracks", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    Object.assign(data.tracks.find((t: {name: string}) => t.name === "beta"), {repair: true, draft: 0});
+    await route.fulfill({json: data});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-my-tracks").click();
+  await page.locator("#pane-mine").getByRole("button").filter({hasText: "Beta Test"}).click();
+  await expect(card(page)).toContainText("Needs rebuild");
+  await expect(card(page)).toContainText("rebuild it to repair it");
+  await button(page, "Rebuild").click();
+  await expect.poll(backend.calls).toContainEqual(["build", "beta", "Beta Test"]);
+});
+
 test("My tracks: rebuild, copy, Play and delete", async ({page, backend}) => {
   await page.goto("/");
   await page.getByTestId("nav-my-tracks").click();

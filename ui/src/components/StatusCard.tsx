@@ -68,7 +68,9 @@ function TrackTimes({stage, circuit, best}: {stage?: boolean; circuit: boolean; 
 /** A picked track's lines. */
 function PickedTrack({track: t, version}: {track: Track; version: string}) {
   const was = t.version ? `Map2Lap ${t.version}` : "an earlier Map2Lap";
-  const built = t.edited ? `Built with ${was}, then edited.` : t.outdated ? `Built with ${was}, now ${version}.`
+  const built = t.repair ? (t.edited ? "Its Editor files no longer fit it: delete it and build it again to repair it."
+      : "Its Editor files no longer fit it: rebuild it to repair it.")
+    : t.edited ? `Built with ${was}, then edited.` : t.outdated ? `Built with ${was}, now ${version}.`
     : t.current_copy ? `Built with ${was}; “${t.current_copy}” is the current build.` : `Built with ${was}, up to date.`;
   return (
     <>
@@ -121,7 +123,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
             body: big("Build stopped", "Nothing half-built was left in Assetto Corsa.")};
   }
   if (t) {
-    const badge: Shown["badge"] = !t.kn5_bytes ? ["No track file", "bad"] : t.edited ? ["Edited", "ok"]
+    const badge: Shown["badge"] = !t.kn5_bytes ? ["No track file", "bad"] : t.repair ? ["Needs rebuild", "warn"] : t.edited ? ["Edited", "ok"]
       : t.outdated ? ["Old version", "warn"] : [t.area ? "Area" : t.kind === "circuit" ? "Circuit" : "Route", "ok"];
     return {badge, time: fmtDate(t.saved ?? t.built), body: <PickedTrack track={t} version={a.version} />};
   }

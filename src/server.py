@@ -719,20 +719,28 @@ def has_build_files(name):
     return os.path.isdir(os.path.join(ROOT, "out", "tracks", name, "tiles"))
 
 
-_unreadable_told = set()    # (track_draft: each track's fault once in the console, not on every focus of the page)
+_unreadable_told = set()    # (editor_state: each track's fault once in the console, not on every focus of the page)
 
 
-def track_draft(ac, name):
-    """The Editor changes of the track name in the AC folder ac for the track list (trackedits.changes). Its Editor records
-    unreadable (a paint record beside another kn5, painted ground without one, a kn5 being written): one broken change, so
-    its Rebuild asks first, and the console says why; the list goes on with all the other tracks."""
+def editor_state(ac, name):
+    """{"draft": the Editor changes of the track name in the AC folder ac (trackedits.changes), "repair": its paint record
+    no longer fits its kn5 (tracknative.Stale), a Rebuild repairs that} for the track list. Other Editor records it can't read
+    (a kn5 being written): one broken change, so its Rebuild asks first. Either way the console says why, once, and the list
+    goes on with all the other tracks."""
     try:
-        return trackedits.changes(ac, name)
+        return {"draft": trackedits.changes(ac, name), "repair": False}
+    except tracknative.Stale as error:
+        _tell_unreadable(ac, name, error.detail)
+        return {"draft": 0, "repair": True}
     except (ValueError, OSError, trackview.Unreadable) as error:
-        if (ac, name, str(error)) not in _unreadable_told:
-            _unreadable_told.add((ac, name, str(error)))
-            print(f"My tracks: the Editor records of {name} can't be read: {error}", flush=True)
-        return 1
+        _tell_unreadable(ac, name, str(error))
+        return {"draft": 1, "repair": False}
+
+
+def _tell_unreadable(ac, name, why):
+    if (ac, name, why) not in _unreadable_told:
+        _unreadable_told.add((ac, name, why))
+        print(f"My tracks: the Editor records of {name} can't be read: {why}", flush=True)
 
 
 def web_file(path, web=WEB):
@@ -1056,7 +1064,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(200, settings_view())
         elif self.path == "/api/tracks":
             ac = settings.ac_path()
-            tracks = [{**t, "build_files": has_build_files(t["name"]), "draft": track_draft(ac, t["name"])} for t in mytracks.listing(ac)]
+            tracks = [{**t, "build_files": has_build_files(t["name"]), **editor_state(ac, t["name"])} for t in mytracks.listing(ac)]
             if tracks:
                 times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
                 for track in tracks:

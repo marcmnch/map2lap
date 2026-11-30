@@ -123,6 +123,10 @@ Saved recipes record layout/ground profiles; older supported painted saves can b
 `data/map2lap_ground_layers.json` binds compiled slot provenance to the KN5 SHA256, distinguishing snapshots even when
 photos/repeat sizes match but normal maps differ. Transfer retains native source-layer snapshots as well as active edits.
 Missing inputs permit opening with a warning but refuse Save. Hash-stale provenance is ignored; corrupt bindings are reported.
+`data/map2lap_regional_source.json` binds a Save's regional paints to the kn5 it wrote (size and SHA256). Beside another
+kn5, damaged, or missing beside painted ground (`nocol_ground_m2l_`), it raises `tracknative.Stale`: the Editor says in plain
+words that a rebuild repairs the track, My tracks marks it (`repair`) and lists all other tracks as before, and a build
+removes the record with the kn5 it replaces.
 `app/paintimage.py` remains only a compatibility tile/thumbnail compositor.
 
 The material owns its shader/embedded images; no global CSP shader files are installed. The owned track include manages

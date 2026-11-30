@@ -57,8 +57,9 @@ class TrackViewTest(unittest.TestCase):
         file.write_text(json.dumps({**record, "digest": trackpaint._digest(record)}), encoding="utf-8")
         self.assertEqual(record["kn5_sha256"], tracknative.inherited(self.ac, self.name, self.path)["kn5_sha256"])
         file.write_text(json.dumps({**record, "digest": "corrupt"}), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "provenance has changed"):
+        with self.assertRaises(tracknative.Stale) as stale:
             tracknative.inherited(self.ac, self.name, self.path)
+        self.assertIn("provenance has changed", stale.exception.detail)
         file.unlink()
         self.assertEqual([], tracknative.inherited(self.ac, self.name, self.path)["paints"])
 
@@ -67,8 +68,9 @@ class TrackViewTest(unittest.TestCase):
         self.assertEqual([], tracknative.inherited(self.ac, self.name, self.path)["paints"])
         kn5.write(self.path, [], [], kn5.Node(1, "map2lap", 1, matrix=IDENTITY,
                   children=[mesh(tracknative.PREFIX + "0", 3)]))
-        with self.assertRaisesRegex(ValueError, "provenance is missing"):
+        with self.assertRaises(tracknative.Stale) as stale:
             tracknative.inherited(self.ac, self.name, self.path)
+        self.assertIn("provenance is missing", stale.exception.detail)
 
     def test_stale_model_mesh_revision_is_rejected_before_an_index_can_be_reused_or_removed(self):
         from app import trackedits
@@ -333,9 +335,9 @@ class WebFileTest(unittest.TestCase):
 
 
 class TrackListRequestTest(unittest.TestCase):
-    """The track list over HTTP: a track whose Editor records can't be read stays in it beside all the others, as one broken
-    change (its Rebuild asks first), and the console names it once. Before, the request ended without an answer and the page
-    showed no track at all (a report of 2026-11-29: an old track beside a new build)."""
+    """The track list over HTTP: a track whose paint records no longer fit its kn5 stays in it beside all the others, marked
+    for a rebuild, the Editor says the same in plain words, and the console names it once. Before, the request ended without
+    an answer and the page showed no track at all (a report of 2026-11-29: an old track beside a new build)."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -363,7 +365,8 @@ class TrackListRequestTest(unittest.TestCase):
         return path
 
     def listed(self):
-        """The list's drafts by track and what the console said, for two requests (the page asks again on every focus)."""
+        """The list's (draft, repair) by track and what the console said, for two requests (the page asks again on every
+        focus)."""
         import contextlib
         import io
         said = io.StringIO()
@@ -372,13 +375,14 @@ class TrackListRequestTest(unittest.TestCase):
             for _ in range(2):
                 try:
                     with urllib.request.urlopen(self.url, timeout=10) as r:
-                        answers.append({t["name"]: t["draft"] for t in json.loads(r.read())["tracks"]})
+                        answers.append({t["name"]: (t["draft"], t["repair"]) for t in json.loads(r.read())["tracks"]})
                 except (ConnectionError, urllib.error.URLError) as e:
                     self.fail(f"/api/tracks gave no answer: {e!r}")
         self.assertEqual(answers[0], answers[1])
         return answers[0], said.getvalue()
 
-    def test_a_track_whose_paint_record_belongs_to_another_kn5_stays_listed_with_the_others(self):
+    def stale(self):
+        """A fresh track and an old one with a valid paint record of an earlier kn5 (another size and hash)."""
         from pathlib import Path
         from app import tracknative, trackpaint
         self.install("fresh")
@@ -386,18 +390,28 @@ class TrackListRequestTest(unittest.TestCase):
         record = {"schema": 1, "paints": [], "tiles": [], "kn5_sha256": "0" * 64, "kn5_size": os.stat(old).st_size + 1}
         (Path(old).parent / tracknative.SOURCE_FILE).write_text(
             json.dumps({**record, "digest": trackpaint._digest(record)}), encoding="utf-8")
-        drafts, said = self.listed()
-        self.assertEqual({"fresh": 0, "old": 1}, drafts)
+
+    def test_a_track_whose_paint_record_belongs_to_another_kn5_stays_listed_for_a_rebuild(self):
+        self.stale()
+        tracks, said = self.listed()
+        self.assertEqual({"fresh": (0, False), "old": (0, True)}, tracks, "no unsaved change for the Rebuild to ask about")
         self.assertEqual(1, said.count("old"), said)
         self.assertIn("belongs to another KN5", said)
 
-    def test_a_track_with_painted_ground_but_no_paint_record_stays_listed_with_the_others(self):
+    def test_a_track_with_painted_ground_but_no_paint_record_stays_listed_for_a_rebuild(self):
         from app import tracknative
         self.install("fresh")
         self.install("old", tracknative.PREFIX + "0_0")
-        drafts, said = self.listed()
-        self.assertEqual({"fresh": 0, "old": 1}, drafts)
+        tracks, said = self.listed()
+        self.assertEqual({"fresh": (0, False), "old": (0, True)}, tracks)
         self.assertEqual(1, said.count("old"), said)
+
+    def test_the_editor_says_in_plain_words_that_a_rebuild_repairs_such_a_track(self):
+        from app import tracknative
+        self.stale()
+        with self.assertRaises(urllib.error.HTTPError) as answer:
+            urllib.request.urlopen(self.url.replace("/api/tracks", "/api/editor/old/index"), timeout=10)
+        self.assertEqual(tracknative.REPAIR, json.loads(answer.exception.read())["error"])
 
 
 if __name__ == "__main__":

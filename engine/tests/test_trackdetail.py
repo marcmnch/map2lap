@@ -518,15 +518,17 @@ class DetailTest(unittest.TestCase):
         record = json.loads(original)
         record["paints"].reverse()
         provenance.write_text(json.dumps(record), encoding="utf8")
-        with self.assertRaisesRegex(ValueError, "provenance has changed"):
+        with self.assertRaises(tracknative.Stale) as stale:
             tracknative.inherited(self.ac, "ordered_tiles", own)
+        self.assertIn("provenance has changed", stale.exception.detail)
         provenance.write_bytes(original)
         _name, offset, size = kn5.scan(own)["textures"][0]
         with open(own, "r+b") as file:
             file.seek(offset + size - 1); value = file.read(1)[0]
             file.seek(offset + size - 1); file.write(bytes([value ^ 1]))
-        with self.assertRaisesRegex(ValueError, "another KN5"):
+        with self.assertRaises(tracknative.Stale) as stale:
             tracknative.inherited(self.ac, "ordered_tiles", own)
+        self.assertIn("another KN5", stale.exception.detail)
 
     def test_cold_mixed_legacy_and_regional_tiles_replay_only_the_unbaked_regional_paints(self):
         from app import trackdetail, tracknative, trackpaint
