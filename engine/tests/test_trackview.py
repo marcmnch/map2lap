@@ -332,5 +332,73 @@ class WebFileTest(unittest.TestCase):
             self.assertIsNone(server.web_file(path, self.web), path)
 
 
+class TrackListRequestTest(unittest.TestCase):
+    """The track list over HTTP: a track whose Editor records can't be read stays in it beside all the others, as one broken
+    change (its Rebuild asks first), and the console names it once. Before, the request ended without an answer and the page
+    showed no track at all (a report of 2026-11-29: an old track beside a new build)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ac = tmp.name
+        for patch in (mock.patch.object(server.settings, "ac_path", return_value=self.ac),
+                      mock.patch.object(mytracks, "ROOT", self.ac),
+                      mock.patch.object(server.personalbest, "fastest_by_track", return_value={}),
+                      mock.patch.object(server, "play_car", return_value=(None, None))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = f"http://127.0.0.1:{srv.server_address[1]}/api/tracks"
+
+    def install(self, name, *meshes):
+        root = os.path.join(self.ac, "content", "tracks", name)
+        os.makedirs(os.path.join(root, "data"))
+        with open(os.path.join(root, mytracks.FILE), "w", encoding="utf-8") as f:
+            json.dump({"title": name, "track_version": "0.6.5", "points": [[49.29, 19.95], [49.3, 19.96]], "width": 100}, f)
+        path = os.path.join(root, name + ".kn5")
+        kn5.write(path, [], [], kn5.Node(1, "map2lap", 1, matrix=IDENTITY, children=[mesh(m, 3) for m in ("1ROAD_x", *meshes)]))
+        return path
+
+    def listed(self):
+        """The list's drafts by track and what the console said, for two requests (the page asks again on every focus)."""
+        import contextlib
+        import io
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            answers = []
+            for _ in range(2):
+                try:
+                    with urllib.request.urlopen(self.url, timeout=10) as r:
+                        answers.append({t["name"]: t["draft"] for t in json.loads(r.read())["tracks"]})
+                except (ConnectionError, urllib.error.URLError) as e:
+                    self.fail(f"/api/tracks gave no answer: {e!r}")
+        self.assertEqual(answers[0], answers[1])
+        return answers[0], said.getvalue()
+
+    def test_a_track_whose_paint_record_belongs_to_another_kn5_stays_listed_with_the_others(self):
+        from pathlib import Path
+        from app import tracknative, trackpaint
+        self.install("fresh")
+        old = self.install("old")
+        record = {"schema": 1, "paints": [], "tiles": [], "kn5_sha256": "0" * 64, "kn5_size": os.stat(old).st_size + 1}
+        (Path(old).parent / tracknative.SOURCE_FILE).write_text(
+            json.dumps({**record, "digest": trackpaint._digest(record)}), encoding="utf-8")
+        drafts, said = self.listed()
+        self.assertEqual({"fresh": 0, "old": 1}, drafts)
+        self.assertEqual(1, said.count("old"), said)
+        self.assertIn("belongs to another KN5", said)
+
+    def test_a_track_with_painted_ground_but_no_paint_record_stays_listed_with_the_others(self):
+        from app import tracknative
+        self.install("fresh")
+        self.install("old", tracknative.PREFIX + "0_0")
+        drafts, said = self.listed()
+        self.assertEqual({"fresh": 0, "old": 1}, drafts)
+        self.assertEqual(1, said.count("old"), said)
+
+
 if __name__ == "__main__":
     unittest.main()

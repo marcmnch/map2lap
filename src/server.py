@@ -719,6 +719,22 @@ def has_build_files(name):
     return os.path.isdir(os.path.join(ROOT, "out", "tracks", name, "tiles"))
 
 
+_unreadable_told = set()    # (track_draft: each track's fault once in the console, not on every focus of the page)
+
+
+def track_draft(ac, name):
+    """The Editor changes of the track name in the AC folder ac for the track list (trackedits.changes). Its Editor records
+    unreadable (a paint record beside another kn5, painted ground without one, a kn5 being written): one broken change, so
+    its Rebuild asks first, and the console says why; the list goes on with all the other tracks."""
+    try:
+        return trackedits.changes(ac, name)
+    except (ValueError, OSError, trackview.Unreadable) as error:
+        if (ac, name, str(error)) not in _unreadable_told:
+            _unreadable_told.add((ac, name, str(error)))
+            print(f"My tracks: the Editor records of {name} can't be read: {error}", flush=True)
+        return 1
+
+
 def web_file(path, web=WEB):
     """The page's file for the URL path, or None (nothing outside the folder web). Pure."""
     rel = "index.html" if path == "/" else unquote(path.split("?")[0]).lstrip("/")
@@ -1040,7 +1056,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(200, settings_view())
         elif self.path == "/api/tracks":
             ac = settings.ac_path()
-            tracks = [{**t, "build_files": has_build_files(t["name"]), "draft": trackedits.changes(ac, t["name"])} for t in mytracks.listing(ac)]
+            tracks = [{**t, "build_files": has_build_files(t["name"]), "draft": track_draft(ac, t["name"])} for t in mytracks.listing(ac)]
             if tracks:
                 times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
                 for track in tracks:
