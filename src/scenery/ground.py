@@ -401,8 +401,8 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
 
     cell_materials = idx[:-1, :-1].ravel()
     if volumes:
-        floors, headroom, joins = (np.concatenate(values) for values in zip(*volumes))
-        P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders)
+        floors, headroom, joins, depths, lays = (np.concatenate(values) for values in zip(*volumes))
+        P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders, depths, lays)
         owners = owners[source]
         lift = np.pad(lift, (0, len(P) - len(lift)))
     material_ids, inverse = np.unique(cell_materials[owners], return_inverse=True)

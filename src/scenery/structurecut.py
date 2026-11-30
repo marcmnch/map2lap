@@ -7,14 +7,22 @@ import roads
 
 
 def volumes(deck_parts, chunks, junction_materials=()):
-    """Floor triangles and headroom at each corner, in the anchor frame. Pure."""
-    floors, heads = [], []
+    """(floor triangles, headroom and depth below them at each corner, whether the terrain inside is laid on their
+    bottom) in the anchor frame. A bridge's floors lay it under their slab, a tunnel's remove it. Pure."""
+    floors, heads, depths, lays = [], [], [], []
+    deck_parts = list(deck_parts)       # (read twice: undersides, then tops; make_obj.shape_parts is a generator)
+    under = [p[faces] for material, p, _uv, faces, _col in deck_parts if material == roadmesh.DECK_UNDERSIDE]
+    under = np.concatenate(under) if under else np.empty((0, 3, 3))
     for material, p, _uv, faces, _col in deck_parts:
         if material in (roadmesh.DECK_TOP, roadmesh.TUNNEL_FLOOR, roadmesh.DECK_CONCRETE) or material in junction_materials:
-            floors.append(p[faces])
+            tri = p[faces]
+            tunnel = material == roadmesh.TUNNEL_FLOOR
+            floors.append(tri)
             # A bridge can cross a separate road. Preserve terrain with room for another vehicle.
-            head = roads.LIDAR_HEADROOM_M if material != roadmesh.TUNNEL_FLOOR else roadmesh.DECK_DEPTH
+            head = roads.LIDAR_HEADROOM_M if not tunnel else roadmesh.DECK_DEPTH
             heads.append(np.full((len(faces), 3), head))
+            depths.append(np.full((len(faces), 3), roadmesh.DECK_DEPTH) if tunnel else slab_depths(tri, under))
+            lays.append(np.full(len(faces), not tunnel))
     tubes = [c for c in chunks if c.get("tunnel") and not c.get("no_tube")]
     for (left, right, _, _, _, z), chunk in roadmesh.ribbon_pairs(tubes):
         rows, _, _, _, _, _, _, _, _, section, _ = roadmesh.tube_rows(left, right, z, chunk, (0., 0., 0.))
@@ -29,9 +37,33 @@ def volumes(deck_parts, chunks, junction_materials=()):
         triangles = np.concatenate([np.stack([a,b,d], -1), np.stack([a,d,c], -1)]).reshape(-1, 3)
         floors.append(base.reshape(-1, 3)[triangles])
         heads.append(head.ravel()[triangles])
+        depths.append(np.full((len(triangles), 3), roadmesh.DECK_DEPTH))
+        lays.append(np.zeros(len(triangles), bool))
     if floors:
-        return np.concatenate(floors), np.concatenate(heads)
-    return np.empty((0, 3, 3)), np.empty((0, 3))
+        return np.concatenate(floors), np.concatenate(heads), np.concatenate(depths), np.concatenate(lays)
+    return np.empty((0, 3, 3)), np.empty((0, 3)), np.empty((0, 3)), np.empty(0, bool)
+
+
+def slab_depths(tops, undersides):
+    """Per corner of the top triangles (n, 3, 3) the depth of the slab under it: down to the highest exported underside
+    there; roadmesh.DECK_DEPTH where none lies under it. A short span's slab is thinner than a long one's (0.49 m under
+    20 m, bridges.deck_split), and cutting 1.2 m under it opened the ground beside it to the sky (Heiligenblut). Pure."""
+    corners = tops.reshape(-1, 3)
+    bottom = np.full(len(corners), np.nan)
+    if len(undersides):
+        low, high = undersides[:, :, :2].min(axis=1), undersides[:, :, :2].max(axis=1)
+        for k, q in enumerate(corners):
+            for a, b, c in undersides[((low <= q[:2] + 1e-6) & (high >= q[:2] - 1e-6)).all(axis=1)]:
+                det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                if abs(det) < 1e-12:
+                    continue
+                u = ((b[1] - c[1]) * (q[0] - c[0]) + (c[0] - b[0]) * (q[1] - c[1])) / det
+                v = ((c[1] - a[1]) * (q[0] - c[0]) + (a[0] - c[0]) * (q[1] - c[1])) / det
+                z = u * a[2] + v * b[2] + (1 - u - v) * c[2]
+                if min(u, v, 1 - u - v) >= -1e-6 and z < q[2] and not z <= bottom[k]:
+                    bottom[k] = z
+    depth = corners[:, 2] - bottom
+    return np.where(np.isfinite(depth) & (depth > 1e-3), depth, roadmesh.DECK_DEPTH).reshape(-1, 3)
 
 
 def border_faces(p, faces, axis, at):
@@ -71,15 +103,22 @@ def _with_neighbours(p, faces, borders):
     return np.concatenate([p, extra]), np.concatenate([faces, context])
 
 
-def cut(p, t, floors, headroom, joins=(), borders=()):
-    """Terrain after subtracting the structure volumes, with its source triangle indices. Pure."""
-    fast.require(126, "structure_cut shared edges")
+def cut(p, t, floors, headroom, joins=(), borders=(), depths=None, lays=None):
+    """Terrain after subtracting the structure volumes, with its source triangle indices. depths (n, 3): the cut's depth
+    under each floor corner (None: roadmesh.DECK_DEPTH); lays (n,): the floors whose terrain is laid on their bottom
+    with a closed rim instead of removed (None: none). Pure."""
+    fast.require(127 if depths is not None or lays is not None else 126, "structure_cut laid ground")
     owned = len(t)
     p, t = _with_neighbours(p, t, borders)
+    more = {}
+    if depths is not None:
+        more["depths"] = np.ascontiguousarray(depths, np.float64).reshape(-1, 3)
+    if lays is not None:
+        more["lays"] = np.ascontiguousarray(lays, bool)
     extra, faces, source = fast._ef.structure_cut(np.ascontiguousarray(p, np.float64),
         np.ascontiguousarray(t, np.int64), np.ascontiguousarray(floors.reshape(-1, 3), np.float64),
         np.ascontiguousarray(headroom, np.float64), roadmesh.DECK_DEPTH,
-        np.ascontiguousarray(joins, np.float64).reshape(-1, 3), roads.LIDAR_HEADROOM_M)
+        np.ascontiguousarray(joins, np.float64).reshape(-1, 3), roads.LIDAR_HEADROOM_M, **more)
     if owned < len(t):
         keep = source < owned
         faces, source = faces[keep], source[keep]

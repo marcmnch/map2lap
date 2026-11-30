@@ -37,6 +37,12 @@ Mapped layers keep crossing decks separate.
 
 The ground is clipped against the exported floor and vault geometry. The vertical extent of the cut
 preserves other roads with sufficient clearance, including the road over an underpass.
+Under a bridge the clipped ground is laid on the bottom of its actual slab instead of removed: the exported underside,
+0.49 m under a span up to 20 m, 1.2 m from 48 m (`bridges.deck_split`). It keeps its points, so Bend and Smooth road lift
+it, and a vertical strip from the same rim points closes its edge beside the slab (`structurecut.rs`, `Mesh::strip`). A
+removed one left Perth's crossing roads holes under their decks and the sky showing beside hillside slabs (Heiligenblut).
+A laid cut keeps the slab's depth at an end row; the join is the row's side and its snapped points. A tunnel's floor and
+vault still remove the ground inside them.
 At bridge abutments and tunnel portals, the approach's asphalt paint ends on the structure's end row.
 Each approach is clipped before its paint is combined with crossing roads. This keeps asphalt off the
 embankment or rock face while preserving the road colour on a lower crossing.

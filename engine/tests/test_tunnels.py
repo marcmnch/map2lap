@@ -626,7 +626,7 @@ class TwinTunnels(unittest.TestCase):
         pos, faces, *_ = roadmesh.deck(chunks,(0.,0.,0.),ownership=owners)
         self.assertEqual({fid for _,_,fid in owners}, {"a","b"})
         support = pos[faces]
-        volume, head = structurecut.volumes([], chunks)
+        volume, head, _depths, _lays = structurecut.volumes([], chunks)
         self.assertAlmostEqual(volume[:,:,0].min(),3.)
         self.assertAlmostEqual(volume[:,:,0].max(),100.)
         wall, tri, *_ = roadmesh.tunnel(chunks,(0.,0.,0.))

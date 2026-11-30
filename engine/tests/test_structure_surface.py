@@ -300,7 +300,8 @@ class JunctionGeometry(unittest.TestCase):
         self.assertEqual(len(pads), 1)
         with TemporaryDirectory() as tmp:
             Path(tmp, "roads_test_0_0.json").write_text(json.dumps(_editor_value({"junctions": pads})))
-            with patch.object(make_obj, "_deck_floors", return_value=(np.empty((0,3,3)), np.empty((0,3)))):
+            none = (np.empty((0, 3, 3)), np.empty((0, 3)), np.empty((0, 3)), np.empty(0, bool))
+            with patch.object(make_obj, "_deck_floors", return_value=none):
                 _, parts, labels, _ = make_obj._structure_tile(tmp, "test", 0, 0)
             seen = set()
             for mat, _, _, faces, _ in parts:
@@ -337,3 +338,61 @@ class SharedProfile(unittest.TestCase):
             second = tunnels.shared_solution(directory, "shared", solve)
             self.assertEqual(first, second)
             self.assertEqual(len(calls), 1)
+
+
+def surface_at(pos, tris, x, y):
+    """The highest terrain face over plan point (x, y), NaN where none. Pure."""
+    best = np.nan
+    for a, b, c in pos[tris]:
+        det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(det) < 1e-12:
+            continue
+        u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / det
+        v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / det
+        if min(u, v, 1 - u - v) >= -1e-9:
+            z = u * a[2] + v * b[2] + (1 - u - v) * c[2]
+            best = z if np.isnan(best) else max(best, z)
+    return best
+
+
+class LaidGroundTest(unittest.TestCase):
+    def ground(self):
+        """A 20 x 20 m terrain at 10 m in two faces and a 10 x 6 m bridge top over it at 10.3 m in two triangles.
+        Pure."""
+        p = np.array([[0., -10., 10.], [20., -10., 10.], [20., 10., 10.], [0., 10., 10.]])
+        a, b, c, d = ([x, y, 10.3] for x, y in ((5., -3.), (15., -3.), (15., 3.), (5., 3.)))
+        return p, np.array([[0, 1, 2], [0, 2, 3]]), np.array([[a, b, c], [a, c, d]])
+
+    def test_ground_under_a_bridge_lies_under_its_slab_with_a_closed_rim(self):
+        # Removed ground left holes under bridges (Perth: the crossing road; Heiligenblut: sky beside a slab on a hill)
+        # and gave Bend road nothing to lift. Laid under the slab it stays out of the concrete and keeps its points.
+        from scenery import structurecut
+        p, faces, floor = self.ground()
+        heads = np.full((2, 3), 4.)
+        pos, tris, _ = structurecut.cut(p, faces, floor, heads)                  # a tunnel's: the ground goes
+        self.assertTrue(np.isnan(surface_at(pos, tris, 10., 0.)))
+        pos, tris, _ = structurecut.cut(p, faces, floor, heads, depths=np.full((2, 3), .5), lays=np.ones(2, bool))
+        for x, y in ((10., 0.), (6., -2.5), (14.9, 2.9)):
+            self.assertAlmostEqual(9.8, surface_at(pos, tris, x, y))             # under the 0.5 m slab
+        for x, y in ((2., 0.), (10., 5.), (18., -8.)):
+            self.assertAlmostEqual(10., surface_at(pos, tris, x, y))             # outside: as it was
+        tri = pos[tris]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        wall = tri[np.abs(n[:, 2]) <= 1e-9 * np.linalg.norm(n, axis=1)]
+        on_rim = lambda t: (np.abs(t[:, 0] - 5.) < 1e-6).all()                   # the slab's west edge
+        self.assertTrue(any(on_rim(t) and t[:, 2].min() < 9.81 and t[:, 2].max() > 9.99 for t in wall))
+        across = lambda t: (np.abs(t[:, 1] - (.6 * t[:, 0] - 6.)) < 1e-6).all()  # the deck's own diagonal
+        self.assertFalse(any(across(t) for t in wall))
+        self.assertTrue(np.isfinite([surface_at(pos, tris, x, y) for x in np.arange(.5, 20., 1.3)
+                                     for y in np.arange(-9.5, 10., 1.3)]).all())
+
+    def test_a_bridge_cut_reaches_its_exported_slab_and_a_tunnel_floor_still_goes(self):
+        from scenery import structurecut
+        import roadmesh
+        top = np.array([[0., 0., 10.3], [10., 0., 10.3], [0., 6., 10.3]])
+        parts = [(roadmesh.DECK_TOP, top, None, np.array([[0, 1, 2]]), None),
+                 (roadmesh.DECK_UNDERSIDE, top - [0., 0., .5], None, np.array([[0, 1, 2]]), None),
+                 (roadmesh.TUNNEL_FLOOR, top + [20., 0., 0.], None, np.array([[0, 1, 2]]), None)]
+        floors, heads, depths, lays = structurecut.volumes(iter(parts), ())     # (make_obj.shape_parts: a generator)
+        np.testing.assert_allclose(depths, [[.5, .5, .5], [roadmesh.DECK_DEPTH] * 3])
+        self.assertEqual([True, False], lays.tolist())

@@ -832,7 +832,7 @@ def _structure_tile(tiles_dir, aid, tx, ty):
     """Clearance, junction mesh and owners, and ground-paint end rows in anchor coordinates."""
     import roadmesh
     from scenery import roadpaint, structurecut
-    floors, heads = _deck_floors(tiles_dir, aid, tx, ty)
+    floors, heads, depths, lays = _deck_floors(tiles_dir, aid, tx, ty)
     metadata = os.path.join(tiles_dir, f"roads_{aid}_{tx}_{ty}.json")
     data = {}
     if os.path.isfile(metadata):
@@ -840,7 +840,7 @@ def _structure_tile(tiles_dir, aid, tx, ty):
             data = json.load(f)
     joins = list(data.get("deck", {}).get("joins", ()))
     chunks = data.get("editor", {}).get("chunks", ())
-    tubes, tube_heads = structurecut.volumes((), chunks if "tunnel" in data else ())
+    tubes, tube_heads, tube_depths, tube_lays = structurecut.volumes((), chunks if "tunnel" in data else ())
     parts = []
     pad_owners = {}
     junctions = data.get("junctions")
@@ -856,10 +856,12 @@ def _structure_tile(tiles_dir, aid, tx, ty):
             p, t, uv, mats, indices = mesh
             p = p.astype(np.float32).astype(np.float64) + (x, y, 0.)
             parts = [(mat, p, uv, t[indices == i], None) for i, mat in enumerate(mats) if (indices == i).any()]
-            pad, pad_heads = structurecut.volumes(parts, (), pad_owners)
+            pad, pad_heads, pad_depths, pad_lays = structurecut.volumes(parts, (), pad_owners)
             floors, heads = np.concatenate([floors, pad]), np.concatenate([heads, pad_heads])
+            depths, lays = np.concatenate([depths, pad_depths]), np.concatenate([lays, pad_lays])
     return (np.concatenate([floors, tubes]), np.concatenate([heads, tube_heads]),
-            np.asarray(joins, np.float64).reshape(-1, 2, 3)), parts, pad_owners, roadpaint.end_rows(chunks)
+            np.asarray(joins, np.float64).reshape(-1, 2, 3), np.concatenate([depths, tube_depths]),
+            np.concatenate([lays, tube_lays])), parts, pad_owners, roadpaint.end_rows(chunks)
 
 
 @functools.lru_cache(maxsize=8)
@@ -882,7 +884,7 @@ def _adjacent_ground(tx, ty, tiles, volumes):
         if (tx+dx, ty+dy) not in tiles:
             continue
         axis, at = i%2, box[i]
-        if any(_touches_cut_buckets(floors, joins, axis, at) for floors, _, joins in volumes):
+        if any(_touches_cut_buckets(floors, joins, axis, at) for floors, _, joins, *_ in volumes):
             yield axis, at, _terrain_borders(tx+dx, ty+dy)[axis, at]
 
 

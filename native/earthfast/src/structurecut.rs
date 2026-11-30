@@ -1,6 +1,6 @@
 //! Subtract the clearance above actual structure triangles from terrain triangles.
 //! Work in the original terrain plane until all cuts are complete, then weld the common edge.
-use numpy::{ndarray::Array2, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
+use numpy::{ndarray::Array2, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 
@@ -16,8 +16,24 @@ struct Prism {
     heights: Point,
     depths: Point,
     area: f64,
+    // A bridge's: the terrain inside is laid on the prism's bottom instead of removed, so it keeps its points under
+    // the slab (Bend road lifts them) and leaves no hole beside the slab.
+    lays: bool,
 }
 impl Prism {
+    fn covers(&self, p: Point) -> bool {
+        self.weights(p).iter().all(|w| *w >= -EPS)
+    }
+    fn bottom(&self, p: Point) -> f64 {
+        let w = self.weights(p);
+        (0..3).map(|i| w[i] * (self.floor[i][2] - self.depths[i])).sum::<f64>()
+    }
+    /// The side (0..3) both plan points lie on, if any.
+    fn side_of(&self, a: Point, b: Point) -> Option<usize> {
+        const ON: f64 = 1e-7;
+        let (wa, wb) = (self.weights(a), self.weights(b));
+        (0..3).find(|&k| wa[k].abs() <= ON && wb[k].abs() <= ON)
+    }
     fn weights(&self, p: Point) -> Point {
         let [a, b, c] = self.floor;
         [
@@ -33,7 +49,7 @@ impl Prism {
         let depth = (0..3).map(|i| w[i] * self.depths[i]).sum::<f64>();
         [w[0], w[1], w[2], p[2] - floor + depth, floor + head - p[2]]
     }
-    fn subtract(&self, poly: Vec<Point>, kept: &mut Vec<Vec<Point>>) {
+    fn subtract(&self, poly: Vec<Point>, kept: &mut Vec<Vec<Point>>, laid: &mut Vec<Vec<Point>>) {
         let ds: Vec<_> = poly.iter().map(|p| self.distances(*p)).collect();
         // Touching only at an edge must retain the complete terrain face.
         if (0..5).any(|k| ds.iter().all(|d| d[k] <= EPS) && ds.iter().any(|d| d[k] < -EPS)) {
@@ -72,6 +88,9 @@ impl Prism {
                 kept.push(outside);
             }
             inside = next;
+        }
+        if self.lays && inside.len() >= 3 {
+            laid.push(inside);
         }
     }
 }
@@ -231,7 +250,81 @@ fn buckets(p: &[Point]) -> impl Iterator<Item = (i64, i64)> {
     x.flat_map(move |i| y.clone().map(move |j| (i, j)))
 }
 
+/// The exported terrain: points added after the input's, faces and the source face of each.
+struct Mesh<'a> {
+    first: usize,
+    added: &'a mut Vec<Point>,
+    faces: &'a mut Vec<[i64; 3]>,
+    source: &'a mut Vec<i64>,
+}
+
+impl Mesh<'_> {
+    fn polygon(&mut self, poly: Vec<Point>, i: usize) {
+        let base = (self.first + self.added.len()) as i64;
+        // A fan from a boundary vertex drops collinear subdivisions on that edge.
+        // An interior fan preserves every shared segment, including its banked z.
+        let n = poly.len();
+        if n > 3 && (0..n).any(|k| cross(poly[k], poly[(k + 1) % n], poly[(k + 2) % n]).abs() <= EPS) {
+            let centre: Point =
+                std::array::from_fn(|axis| poly.iter().map(|p| p[axis]).sum::<f64>() / n as f64);
+            for j in 0..n {
+                if cross(centre, poly[j], poly[(j + 1) % n]).abs() > EPS {
+                    self.faces.push([base + n as i64, base + j as i64, base + ((j + 1) % n) as i64]);
+                    self.source.push(i as i64);
+                }
+            }
+            self.added.extend(poly);
+            self.added.push(centre);
+            return;
+        }
+        for j in 1..n - 1 {
+            if cross(poly[0], poly[j], poly[j + 1]).abs() > EPS {
+                self.faces.push([base, base + j as i64, base + j as i64 + 1]);
+                self.source.push(i as i64);
+            }
+        }
+        self.added.extend(poly);
+    }
+
+    /// The vertical strip from the terrain's rim a-b down to the laid piece's edge lb-la, facing outward (plan).
+    fn strip(&mut self, a: Point, b: Point, lb: Point, la: Point, outward: [f64; 2], i: usize) {
+        let base = (self.first + self.added.len()) as i64;
+        let quad = [a, b, lb, la];
+        // (a, b, then down: its normal in plan is (-u.y, u.x) of u = b - a)
+        let flip = (a[1] - b[1]) * outward[0] + (b[0] - a[0]) * outward[1] < 0.;
+        for tri in [[0, 1, 2], [0, 2, 3]] {
+            if area3(quad[tri[0]], quad[tri[1]], quad[tri[2]]) <= EPS {
+                continue;
+            }
+            let idx = tri.map(|k| base + k as i64);
+            self.faces.push(if flip { [idx[0], idx[2], idx[1]] } else { idx });
+            self.source.push(i as i64);
+        }
+        self.added.extend(quad);
+    }
+}
+
+fn area3(p: Point, q: Point, r: Point) -> f64 {
+    let (u, w) = ([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]);
+    let c = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()
+}
+
+/// A 1 mm plan step across the edge a-b away from the prism's footprint; None for an edge without length.
+fn beyond(prism: &Prism, a: Point, b: Point) -> Option<[f64; 2]> {
+    const STEP: f64 = 1e-3;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < EPS {
+        return None;
+    }
+    let n = [-dy / len * STEP, dx / len * STEP];
+    let ahead = [(a[0] + b[0]) / 2. + n[0], (a[1] + b[1]) / 2. + n[1], 0.];
+    Some(if prism.covers(ahead) { [-n[0], -n[1]] } else { n })
+}
+
 #[pyfunction]
+#[pyo3(signature = (vertices, indices, floors, heights, depth, rows, clearance, depths=None, lays=None))]
 pub fn structure_cut<'py>(
     py: Python<'py>,
     vertices: PyReadonlyArray2<'py, f64>,
@@ -241,6 +334,8 @@ pub fn structure_cut<'py>(
     depth: f64,
     rows: PyReadonlyArray2<'py, f64>,
     clearance: f64,
+    depths: Option<PyReadonlyArray2<'py, f64>>,
+    lays: Option<PyReadonlyArray1<'py, bool>>,
 ) -> PyResult<(
     Bound<'py, PyArray2<f64>>,
     Bound<'py, PyArray2<i64>>,
@@ -253,6 +348,15 @@ pub fn structure_cut<'py>(
         heights.as_array(),
     );
     let rows = rows.as_array();
+    let given = depths.as_ref().map(|d| d.as_array());
+    let lays = lays.as_ref().map(|l| l.as_array());
+    if given.is_some_and(|d| d.shape() != [h.nrows(), 3] || d.iter().any(|v| !v.is_finite() || *v <= 0.0))
+        || lays.is_some_and(|l| l.len() != h.nrows())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Invalid structure cut depths or lays",
+        ));
+    }
     if rows.ncols() != 3
         || rows.nrows() % 2 != 0
         || !depth.is_finite()
@@ -304,11 +408,14 @@ pub fn structure_cut<'py>(
             for key in buckets(&floor) {
                 grid.entry(key).or_default().push(prisms.len());
             }
-            let depths = floor.map(|p| {
-                if ends.contains(&key(p)) {
+            let lay = lays.is_some_and(|l| l[i]);
+            // A laid prism keeps its slab's depth at an end row too: reaching down to the approach there would lay
+            // the ground in a pit under the abutment. The join is the row's side and its snapped points either way.
+            let depths: Point = std::array::from_fn(|k| {
+                if !lay && ends.contains(&key(floor[k])) {
                     clearance
                 } else {
-                    depth
+                    given.map_or(depth, |d| d[[i, k]])
                 }
             });
             prisms.push(Prism {
@@ -316,6 +423,7 @@ pub fn structure_cut<'py>(
                 area,
                 depths,
                 heights: std::array::from_fn(|k| h[[i, k]]),
+                lays: lay,
             });
         }
         let mut added: Vec<Point> = Vec::new();
@@ -341,11 +449,15 @@ pub fn structure_cut<'py>(
                 continue;
             }
             let mut pieces = vec![pts.to_vec()];
+            // Laid pieces are not cut again: each lies on its own prism's footprint and is lowered after all of them.
+            let mut laid: Vec<(usize, Vec<Point>)> = Vec::new();
             for j in &ids {
                 let mut kept = Vec::new();
+                let mut inside = Vec::new();
                 for poly in pieces {
-                    prisms[*j].subtract(poly, &mut kept);
+                    prisms[*j].subtract(poly, &mut kept, &mut inside);
                 }
+                laid.extend(inside.into_iter().map(|poly| (*j, poly)));
                 pieces = kept;
                 if pieces.is_empty() {
                     break;
@@ -354,6 +466,8 @@ pub fn structure_cut<'py>(
             let edges = source_edges(face, pts);
             for poly in &mut pieces {
                 split_rim_points(poly, &rims, &segments, clearance);
+            }
+            for poly in pieces.iter().chain(laid.iter().map(|(_, poly)| poly)) {
                 for &p in poly.iter() {
                     for edge in &edges {
                         if let Some(t) = edge.parameter(p) {
@@ -364,8 +478,8 @@ pub fn structure_cut<'py>(
                     }
                 }
             }
-            if pieces.len() != 1 || pieces[0] != pts || !rims.is_empty() {
-                remnants.insert(i, (pieces, rims));
+            if pieces.len() != 1 || pieces[0] != pts || !rims.is_empty() || !laid.is_empty() {
+                remnants.insert(i, (pieces, rims, laid));
             }
         }
         for ts in knots.values_mut() {
@@ -378,68 +492,74 @@ pub fn structure_cut<'py>(
             let edges = source_edges(face, pts);
             let split = edges.iter().any(|e| knots.contains_key(&e.id))
                 && cross(pts[0], pts[1], pts[2]).abs() >= EPS;
-            let (pieces, rims) = match remnants.remove(&i) {
+            let (pieces, rims, laid) = match remnants.remove(&i) {
                 Some(work) => work,
-                None if split => (vec![pts.to_vec()], BTreeSet::new()),
+                None if split => (vec![pts.to_vec()], BTreeSet::new(), Vec::new()),
                 None => {
                     faces.push(face);
                     source.push(i as i64);
                     continue;
                 }
             };
+            let snap = |p: Point| {
+                rims.iter()
+                    .filter_map(|j| row_point(p, segments[*j], clearance))
+                    .min_by(|(da, a), (db, b)| {
+                        da.total_cmp(db)
+                            .then_with(|| (a[2] - p[2]).abs().total_cmp(&(b[2] - p[2]).abs()))
+                    })
+                    .map_or(p, |(_, q)| q)
+            };
+            let mut out = Mesh { first: v.nrows(), added: &mut added, faces: &mut faces, source: &mut source };
             for mut poly in pieces {
                 if split {
                     poly = subdivide(&poly, &edges, &knots);
                 }
                 for p in &mut poly {
-                    if let Some((_, q)) = rims
-                        .iter()
-                        .filter_map(|j| row_point(*p, segments[*j], clearance))
-                        .min_by(|(da, a), (db, b)| {
-                            da.total_cmp(db)
-                                .then_with(|| (a[2] - p[2]).abs().total_cmp(&(b[2] - p[2]).abs()))
-                        })
-                    {
-                        *p = q;
-                    }
+                    *p = snap(*p);
                 }
                 if poly == pts {
-                    faces.push(face);
-                    source.push(i as i64);
+                    out.faces.push(face);
+                    out.source.push(i as i64);
                     continue;
                 }
-                let base = (v.nrows() + added.len()) as i64;
-                // A fan from a boundary vertex drops collinear subdivisions on that edge.
-                // An interior fan preserves every shared segment, including its banked z.
-                let n = poly.len();
-                if n > 3
-                    && (0..n)
-                        .any(|i| cross(poly[i], poly[(i + 1) % n], poly[(i + 2) % n]).abs() <= EPS)
-                {
-                    let centre: Point = std::array::from_fn(|axis| {
-                        poly.iter().map(|p| p[axis]).sum::<f64>() / n as f64
-                    });
-                    for j in 0..n {
-                        if cross(centre, poly[j], poly[(j + 1) % n]).abs() > EPS {
-                            faces.push([
-                                base + n as i64,
-                                base + j as i64,
-                                base + ((j + 1) % n) as i64,
-                            ]);
-                            source.push(i as i64);
+                out.polygon(poly, i);
+            }
+            for (j, mut poly) in laid {
+                if split {
+                    poly = subdivide(&poly, &edges, &knots);
+                }
+                let top = poly.clone();
+                for p in &mut poly {
+                    // The deepest bottom of every laid prism over it: under two deck triangles, under both.
+                    let mut z = p[2].min(prisms[j].bottom(*p));
+                    for o in buckets(&[*p]).filter_map(|key| grid.get(&key)).flatten() {
+                        if prisms[*o].lays && prisms[*o].covers(*p) {
+                            z = z.min(prisms[*o].bottom(*p));
                         }
                     }
-                    added.extend(poly);
-                    added.push(centre);
-                    continue;
+                    p[2] = z;
                 }
-                for j in 1..poly.len() - 1 {
-                    if cross(poly[0], poly[j], poly[j + 1]).abs() > EPS {
-                        faces.push([base, base + j as i64, base + j as i64 + 1]);
-                        source.push(i as i64);
+                let n = top.len();
+                for e in 0..n {
+                    let (a, b) = (top[e], top[(e + 1) % n]);
+                    let (la, lb) = (poly[e], poly[(e + 1) % n]);
+                    if prisms[j].side_of(a, b).is_none() || (a[2] - la[2] <= EPS && b[2] - lb[2] <= EPS) {
+                        continue;
                     }
+                    let Some(outward) = beyond(&prisms[j], a, b) else {
+                        continue;
+                    };
+                    // Another bridge triangle beside it lays the ground there too: the two meet under the slab.
+                    let probe = [(a[0] + b[0]) / 2. + outward[0], (a[1] + b[1]) / 2. + outward[1], 0.];
+                    if buckets(&[probe]).filter_map(|key| grid.get(&key)).flatten()
+                        .any(|o| *o != j && prisms[*o].lays && prisms[*o].covers(probe))
+                    {
+                        continue;
+                    }
+                    out.strip(snap(a), snap(b), lb, la, outward, i);
                 }
-                added.extend(poly);
+                out.polygon(poly, i);
             }
         }
         (added, faces, source)
