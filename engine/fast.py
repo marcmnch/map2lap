@@ -16,7 +16,7 @@ except ImportError:         # no binary for this platform / Python: require() sa
     _ef = None
 
 AVAILABLE = _ef is not None
-MIN_VERSION = 117 # deck paint follows collision triangles; inferred end joins respect map layers
+MIN_VERSION = 128  # retain the source road when a tunnel approach continues across a map node
 
 
 class NativeMissing(RuntimeError):

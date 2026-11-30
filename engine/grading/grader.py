@@ -134,7 +134,7 @@ class Grader:
                 got.setdefault((fid_part, float(p.xy[0, 0]), float(p.xy[0, 1])), p)
         return [got[k] for k in sorted(got)]
 
-    def apply(self, lat, lon, base, lift=0.0, roads_only=False, planned_only=False):
+    def apply(self, lat, lon, base, lift=0.0, roads_only=False, planned_only=False, upper=False):
         """_Planner.apply by the points' regions (the anchor plays no part). Same shape as base."""
         lat = np.asarray(lat, np.float64)
         lon = np.asarray(lon, np.float64)
@@ -143,11 +143,11 @@ class Grader:
             return base
         parts = self.store.planners_of(lat, lon)
         if len(parts) == 1:
-            return parts[0][0].apply(lat, lon, base, lift, roads_only, planned_only)
+            return parts[0][0].apply(lat, lon, base, lift, roads_only, planned_only, upper)
         la, lo, b = lat.ravel(), lon.ravel(), base.ravel()
         out = np.array(b, np.float64, copy=True)
         for pl, idx in parts:
-            out[idx] = pl.apply(la[idx], lo[idx], b[idx], lift, roads_only, planned_only)
+            out[idx] = pl.apply(la[idx], lo[idx], b[idx], lift, roads_only, planned_only, upper)
         return out.reshape(base.shape)
 
     def open_tunnels(self, lat, lon):

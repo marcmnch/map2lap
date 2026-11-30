@@ -17,6 +17,16 @@ from test_roads import features, rules, LAT, LON, FRAME  # noqa: E402
 
 
 class ProfileTest(unittest.TestCase):
+    def test_floor_bank_uses_the_bound_carriageway_of_two_nearby_portals(self):
+        plans = []
+        for name, slope in [("tube-a:0", .06), ("tube-b:0", -.03)]:
+            p = grading.Plan(np.array([[0.,0.],[5.,0.]]), np.zeros(2), 3.)
+            p.bank = np.full(2, slope)
+            p.portals[0] = np.array([[0.,-3.],[0.,3.]])
+            p.portal_keys[0] = name
+            plans.append(p)
+        self.assertAlmostEqual(grading.portal_bank(plans, [0.,0.], [1.,0.], "tube-b:0"), -.03)
+
     def test_profile_extension_towards_a_tunnel_uses_its_approach_floor(self):
         # The short adjoining part at Daluis lies under the cliff in the DEM.
         # Both map directions must use its floor when smoothing the longer road.
@@ -1359,14 +1369,77 @@ class StrongerZThreadsTest(unittest.TestCase):
 class ChainTest(unittest.TestCase):
     """A road split at a junction (BR-381): its parts are smoothed as one road."""
 
+    def test_portal_height_follows_the_selected_parts_in_both_directions(self):
+        # The rock is 30 m over the measured approach. The crossing has its own elevation.
+        for sections in (1, 4):
+            for reverse in (False, True):
+                with self.subTest(sections=sections, reverse=reverse):
+                    bounds = np.linspace(0., 24., sections + 1)
+                    lines = [[(-100., 0.), (0., 0.)]]
+                    lines.extend([[(a, 0.), (b, 0.)] for a, b in zip(bounds, bounds[1:])])
+                    lines.append([(12., -50.), (12., 50.)])
+                    f = features([ln[::-1] if reverse else ln for ln in lines], ["secondary"] * len(lines))
+
+                    def terrain(lat, lon):
+                        east, north, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+                        return np.where((east > .01) | (np.abs(north) > 1.), 130., 100.)
+
+                    def floors(planner, parts, key, portals, neighbours=None):
+                        xy = planner._enu_lines([ring for ring, _spec in parts])
+                        return {str(f.ids[i]): [(xy[i], np.full(len(xy[i]), 100.))]
+                                for i in range(1, sections + 1)}
+
+                    with unittest.mock.patch.object(grading._Planner, "_portal_lows", floors):
+                        grader = grading.Grader(FRAME, FakeMD(f), terrain)
+                        plans = dict(grader._cell_plans(mapcells.cell_of(LAT, LON)))
+                    for fid in f.ids[:-1]:
+                        np.testing.assert_allclose(plans[fid].z, 100., atol=.02)
+                    np.testing.assert_allclose(plans[f.ids[-1]].z, 130., atol=.02)
+
+    def test_gaps_between_the_outside_survey_and_portal_follow_the_connected_road(self):
+        bounds = [-95., 0., 6., 13., 19., 24.]
+        lines = [[(a, 0.), (b, 0.)] for a, b in zip(bounds, bounds[1:])]
+        f = features(lines, ["secondary"] * len(lines))
+        ground = lambda la, lo: np.full(np.shape(la), 130.)
+
+        def floors(planner, parts, key, portals, neighbours=None):
+            line = planner._enu_lines([parts[-1][0]])[0]
+            return {str(f.ids[-1]): [(line, np.full(len(line), 100.))]}
+
+        def observations(planner, key, lonlat=None):
+            def survey(xy, spec):
+                lat, lon, _ = planner.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.)
+                east = FRAME.geodetic_to_enu(lat, lon, 0.)[0]
+                return np.where(east < .01, 100., np.nan)
+            return survey
+
+        with unittest.mock.patch.object(grading._Planner, "_portal_lows", floors), \
+                unittest.mock.patch.object(grading._Planner, "_obs", observations):
+            grader = grading.Grader(FRAME, FakeMD(f), ground)
+            plans = dict(grader._cell_plans(mapcells.cell_of(LAT, LON)))
+        for plan in plans.values():
+            np.testing.assert_allclose(plan.z, 100., atol=.02)
+
+    def test_ambiguous_continuation_does_not_borrow_a_branch_height(self):
+        lines = [[(-100., 0.), (0., 0.)], [(0., 0.), (25., 4.)], [(0., 0.), (25., -4.)]]
+        f = features(lines, ["secondary"] * 3)
+        def floors(planner, parts, key, portals, neighbours=None):
+            xy = planner._enu_lines([ring for ring, _ in parts])
+            return {str(f.ids[i]): [(xy[i], np.full(len(xy[i]), h))] for i, h in enumerate((100., 90., 110.))}
+        with unittest.mock.patch.object(grading._Planner, "_portal_lows", floors):
+            grader = grading.Grader(FRAME, FakeMD(f), lambda la, lo: np.full(np.shape(la), 130.))
+            plans = dict(grader._cell_plans(mapcells.cell_of(LAT, LON)))
+        # The junction snap may weld the terminal row. Its smoothing window ends at the fork.
+        np.testing.assert_allclose(plans["id000"].z[:-1], 100., atol=.02)
+
     def test_branch_pin_uses_the_through_roads_tunnel_approach(self):
         # The rock above the approach is 15 m above the road. The branch joins at
         # its mapped end; the precomputed pin must use the through road's profile.
         f = features([[(-100, 0), (0, 0)], [(0, 0), (100, 0)], [(0, 0), (0, 80)]], ["secondary"] * 3)
         ground = lambda la, lo: np.full(np.shape(la), 115.)
-        def lows(planner, parts, key, portals):
+        def lows(planner, parts, key, portals, neighbours=None):
             lines = planner._enu_lines([ring for ring, _spec in parts[:2]])
-            return [(line, np.full(len(line), 100.)) for line in lines]
+            return {str(f.ids[i]): [(line, np.full(len(line), 100.))] for i, line in enumerate(lines)}
 
         with unittest.mock.patch.object(grading._Planner, "_portal_lows", lows):
             grader = grading.Grader(FRAME, FakeMD(f), ground)
@@ -1469,19 +1542,17 @@ class MajorRoadTest(unittest.TestCase):
 
 
 class OverTunnels(unittest.TestCase):
-    """Grader._over_tunnels (earthfast.over_tunnel): over the tube within its half width, from TUNNEL_KEEP_IN_M inside
-    its portals."""
+    """The plan-view mask follows the actual vault outline up to both ends."""
 
     def test_mask(self):
         import threading
         import types
-        xy = np.array([[0.0, 0.0], [100.0, 0.0], [200.0, 0.0]])
-        g = types.SimpleNamespace(lock=threading.Lock(), covers={"a": [(xy, 6.0)]})
-        k = grading.TUNNEL_KEEP_IN_M
-        e = np.array([50.0, 150.0, 50.0, k / 2, 200.0 - k / 2, k + 1.0, -5.0])
+        outline = np.array([[0., -6.], [200., -6.], [200., 6.], [0., 6.]])
+        g = types.SimpleNamespace(lock=threading.Lock(), covers={"a": [outline]})
+        e = np.array([50., 150., 50., 1., 199., 201., -5.])
         n = np.array([2.0, -5.5, 7.0, 0.0, 0.0, 0.0, 0.0])
         got = grading.Grader._over_tunnels(g, e, n)
-        np.testing.assert_array_equal(got, [True, True, False, False, False, True, False])
+        np.testing.assert_array_equal(got, [True, True, False, True, True, False, False])
         self.assertIsNone(grading.Grader._over_tunnels(g, np.array([50.0]), np.array([30.0])))
 
 

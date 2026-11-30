@@ -1,5 +1,5 @@
 //! Subtract the clearance above actual structure triangles from terrain triangles.
-//! Work in the original terrain plane until all cuts are complete, then weld the common edge.
+//! Fit the approach and split the portal rim into independent surfaces before clipping the vault.
 use numpy::{ndarray::Array2, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2};
 use pyo3::prelude::*;
 use std::collections::{BTreeSet, HashMap};
@@ -17,19 +17,25 @@ struct Prism {
     depths: Point,
     area: f64,
 }
+fn weights([a, b, c]: [Point; 3], area: f64, p: Point) -> Point {
+    [
+        cross(b, c, p) / area,
+        cross(c, a, p) / area,
+        cross(a, b, p) / area,
+    ]
+}
+
 impl Prism {
-    fn weights(&self, p: Point) -> Point {
-        let [a, b, c] = self.floor;
-        [
-            cross(b, c, p) / self.area,
-            cross(c, a, p) / self.area,
-            cross(a, b, p) / self.area,
-        ]
-    }
     fn distances(&self, p: Point) -> [f64; 5] {
-        let w = self.weights(p);
+        let w = weights(self.floor, self.area, p);
         let floor = (0..3).map(|i| w[i] * self.floor[i][2]).sum::<f64>();
-        let head = (0..3).map(|i| w[i] * self.heights[i]).sum::<f64>();
+        // Open floor tails have no upper clipping plane. Infinity must not enter
+        // the barycentric sum (a weight on an edge can be zero or negative).
+        let head = if self.heights[0] == f64::INFINITY {
+            f64::INFINITY
+        } else {
+            (0..3).map(|i| w[i] * self.heights[i]).sum::<f64>()
+        };
         let depth = (0..3).map(|i| w[i] * self.depths[i]).sum::<f64>();
         [w[0], w[1], w[2], p[2] - floor + depth, floor + head - p[2]]
     }
@@ -199,13 +205,16 @@ fn subdivide(poly: &[Point], edges: &[SourceEdge; 3], knots: &Knots) -> Vec<Poin
                 continue;
             };
             if let Some(&t) = ts.iter().find(|t| (**t - start).abs() <= EPS) {
-                vertex = edge.point(t);
+                let q = edge.point(t);
+                vertex[..2].copy_from_slice(&q[..2]);
             }
             if let Some(end) = edge.parameter(next) {
                 // Split only the part of this edge that survived subtraction.
                 for &t in ts {
                     if t > start.min(end) + EPS && t < start.max(end) - EPS {
-                        inside.push(edge.point(t));
+                        let mut q = edge.point(t);
+                        q[2] = p[2] + (next[2] - p[2]) * ((t - start) / (end - start));
+                        inside.push(q);
                     }
                 }
                 if end < start {
@@ -231,7 +240,134 @@ fn buckets(p: &[Point]) -> impl Iterator<Item = (i64, i64)> {
     x.flat_map(move |i| y.clone().map(move |j| (i, j)))
 }
 
+// A portal is a finite break in the terrain. Its outside edge belongs to the
+// approach and its inside edge samples the independent surface over the bore.
+struct Portal {
+    edge: [Point; 2],
+    upper: [f64; 2],
+}
+
+fn split_portal(poly: Vec<Point>, edge: [Point; 2]) -> Vec<Vec<Point>> {
+    let [a, b] = edge;
+    let d: Vec<_> = poly.iter().map(|p| cross(a, b, *p)).collect();
+    if !d.iter().any(|v| *v < -EPS) || !d.iter().any(|v| *v > EPS) {
+        return vec![poly];
+    }
+    let mut sides = [Vec::new(), Vec::new()];
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length2 = dx * dx + dy * dy;
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut crossing = |p: Point| {
+        let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
+        lo = lo.min(t);
+        hi = hi.max(t);
+    };
+    for i in 0..poly.len() {
+        let j = (i + 1) % poly.len();
+        let p = poly[i];
+        if d[i] >= -EPS {
+            sides[0].push(p);
+        }
+        if d[i] <= EPS {
+            sides[1].push(p);
+        }
+        if d[i].abs() <= EPS {
+            crossing(p);
+        }
+        if (d[i] > EPS && d[j] < -EPS) || (d[i] < -EPS && d[j] > EPS) {
+            let t = d[i] / (d[i] - d[j]);
+            let q = std::array::from_fn(|k| p[k] + t * (poly[j][k] - p[k]));
+            crossing(q);
+            sides[0].push(q);
+            sides[1].push(q);
+        }
+    }
+    if hi < -EPS || lo > 1. + EPS {
+        return vec![poly];
+    }
+    sides.into_iter().collect()
+}
+
+fn portal_pieces(
+    pts: [Point; 3],
+    ids: &BTreeSet<usize>,
+    portals: &[Portal],
+    edges: &[[Point; 2]],
+    approach_ids: &BTreeSet<usize>,
+    approaches: &[([Point; 3], f64)],
+    approach_edges: &[[Point; 2]],
+) -> Vec<Vec<Point>> {
+    let mut pieces = vec![pts.to_vec()];
+    for &j in ids {
+        pieces = pieces
+            .into_iter()
+            .flat_map(|p| split_portal(p, edges[j]))
+            .collect();
+    }
+    let mut seams = BTreeSet::new();
+    for &i in approach_ids {
+        for j in 3 * i..3 * i + 3 {
+            pieces = pieces
+                .into_iter()
+                .flat_map(|p| split_portal(p, approach_edges[j]))
+                .collect();
+            seams.insert(j);
+        }
+    }
+    let mut triangles = Vec::new();
+    for mut poly in pieces {
+        split_rim_points(&mut poly, ids, edges, f64::INFINITY);
+        split_rim_points(&mut poly, &seams, approach_edges, f64::INFINITY);
+        let centre =
+            std::array::from_fn(|k| poly.iter().map(|p| p[k]).sum::<f64>() / poly.len() as f64);
+        for p in &mut poly {
+            // All incident terrain faces use the same edge height, even where
+            // the approach changes width or the tunnel row crosses the grid obliquely.
+            for &i in approach_ids {
+                let (face, area) = approaches[i];
+                let w = weights(face, area, *p);
+                if w.iter().all(|v| *v >= -EPS) {
+                    p[2] = (0..3).map(|k| w[k] * face[k][2]).sum();
+                    break;
+                }
+            }
+            for &j in ids {
+                let portal = &portals[j];
+                let [a, b] = portal.edge;
+                let Some((_, floor)) = row_point(*p, portal.edge, f64::INFINITY) else {
+                    continue;
+                };
+                if cross(a, b, centre) > 0. {
+                    let axis = usize::from((b[1] - a[1]).abs() > (b[0] - a[0]).abs());
+                    let t = (floor[axis] - a[axis]) / (b[axis] - a[axis]);
+                    p[2] = portal.upper[0] + t * (portal.upper[1] - portal.upper[0]);
+                } else {
+                    p[2] = floor[2];
+                }
+                break;
+            }
+        }
+        if poly.len() == 3 {
+            triangles.push(poly);
+        } else {
+            // The banked rim can lift different vertices by different amounts.
+            // Subtract the vault from planar triangles, preserving every rim knot.
+            let mid =
+                std::array::from_fn(|k| poly.iter().map(|p| p[k]).sum::<f64>() / poly.len() as f64);
+            for i in 0..poly.len() {
+                let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                if cross(mid, a, b).abs() > EPS {
+                    triangles.push(vec![mid, a, b]);
+                }
+            }
+        }
+    }
+    triangles
+}
+
 #[pyfunction]
+#[pyo3(signature = (vertices, indices, floors, heights, depth, rows, clearance, openings=None, approaches=None))]
 pub fn structure_cut<'py>(
     py: Python<'py>,
     vertices: PyReadonlyArray2<'py, f64>,
@@ -241,6 +377,8 @@ pub fn structure_cut<'py>(
     depth: f64,
     rows: PyReadonlyArray2<'py, f64>,
     clearance: f64,
+    openings: Option<PyReadonlyArray2<'py, f64>>,
+    approaches: Option<PyReadonlyArray2<'py, f64>>,
 ) -> PyResult<(
     Bound<'py, PyArray2<f64>>,
     Bound<'py, PyArray2<i64>>,
@@ -253,6 +391,24 @@ pub fn structure_cut<'py>(
         heights.as_array(),
     );
     let rows = rows.as_array();
+    let openings = openings.as_ref().map(|p| p.as_array());
+    if openings
+        .as_ref()
+        .is_some_and(|p| p.ncols() != 4 || p.nrows() % 2 != 0)
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Invalid portal edges",
+        ));
+    }
+    let approaches = approaches.as_ref().map(|p| p.as_array());
+    if approaches
+        .as_ref()
+        .is_some_and(|p| p.ncols() != 3 || p.nrows() % 3 != 0)
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "Invalid approach triangles",
+        ));
+    }
     if rows.ncols() != 3
         || rows.nrows() % 2 != 0
         || !depth.is_finite()
@@ -291,6 +447,49 @@ pub fn structure_cut<'py>(
                 row_grid.entry(bucket).or_default().push(segments.len());
             }
             segments.push(edge);
+        }
+        let mut portals = Vec::new();
+        let mut portal_edges = Vec::new();
+        let mut portal_grid: HashMap<_, Vec<usize>> = HashMap::new();
+        if let Some(data) = openings {
+            for i in 0..data.nrows() / 2 {
+                let edge: [Point; 2] =
+                    std::array::from_fn(|j| std::array::from_fn(|k| data[[2 * i + j, k]]));
+                if (edge[0][0] - edge[1][0]).hypot(edge[0][1] - edge[1][1]) <= EPS {
+                    continue;
+                }
+                for bucket in buckets(&edge) {
+                    portal_grid.entry(bucket).or_default().push(portals.len());
+                }
+                portal_edges.push(edge);
+                portals.push(Portal {
+                    edge,
+                    upper: [data[[2 * i, 3]], data[[2 * i + 1, 3]]],
+                });
+            }
+        }
+        let mut approach_faces = Vec::new();
+        let mut approach_edges = Vec::new();
+        let mut approach_grid: HashMap<_, Vec<usize>> = HashMap::new();
+        if let Some(data) = approaches {
+            for i in 0..data.nrows() / 3 {
+                let floor: [Point; 3] =
+                    std::array::from_fn(|j| std::array::from_fn(|k| data[[3 * i + j, k]]));
+                let area = cross(floor[0], floor[1], floor[2]);
+                if area.abs() <= EPS {
+                    continue;
+                }
+                for key in buckets(&floor) {
+                    approach_grid
+                        .entry(key)
+                        .or_default()
+                        .push(approach_faces.len());
+                }
+                for j in 0..3 {
+                    approach_edges.push([floor[j], floor[(j + 1) % 3]]);
+                }
+                approach_faces.push((floor, area));
+            }
         }
         let mut prisms = Vec::new();
         let mut grid: HashMap<_, Vec<usize>> = HashMap::new();
@@ -337,10 +536,34 @@ pub fn structure_cut<'py>(
                 .flatten()
                 .copied()
                 .collect();
-            if (ids.is_empty() && rims.is_empty()) || cross(pts[0], pts[1], pts[2]).abs() < EPS {
+            let mouths: BTreeSet<_> = buckets(&pts)
+                .filter_map(|k| portal_grid.get(&k))
+                .flatten()
+                .copied()
+                .collect();
+            let approaches: BTreeSet<_> = buckets(&pts)
+                .filter_map(|k| approach_grid.get(&k))
+                .flatten()
+                .copied()
+                .collect();
+            if (ids.is_empty() && rims.is_empty() && mouths.is_empty() && approaches.is_empty())
+                || cross(pts[0], pts[1], pts[2]).abs() < EPS
+            {
                 continue;
             }
-            let mut pieces = vec![pts.to_vec()];
+            let mut pieces = if mouths.is_empty() && approaches.is_empty() {
+                vec![pts.to_vec()]
+            } else {
+                portal_pieces(
+                    pts,
+                    &mouths,
+                    &portals,
+                    &portal_edges,
+                    &approaches,
+                    &approach_faces,
+                    &approach_edges,
+                )
+            };
             for j in &ids {
                 let mut kept = Vec::new();
                 for poly in pieces {
@@ -365,7 +588,7 @@ pub fn structure_cut<'py>(
                 }
             }
             if pieces.len() != 1 || pieces[0] != pts || !rims.is_empty() {
-                remnants.insert(i, (pieces, rims));
+                remnants.insert(i, (pieces, rims, mouths));
             }
         }
         for ts in knots.values_mut() {
@@ -378,9 +601,9 @@ pub fn structure_cut<'py>(
             let edges = source_edges(face, pts);
             let split = edges.iter().any(|e| knots.contains_key(&e.id))
                 && cross(pts[0], pts[1], pts[2]).abs() >= EPS;
-            let (pieces, rims) = match remnants.remove(&i) {
+            let (pieces, rims, mouths) = match remnants.remove(&i) {
                 Some(work) => work,
-                None if split => (vec![pts.to_vec()], BTreeSet::new()),
+                None if split => (vec![pts.to_vec()], BTreeSet::new(), BTreeSet::new()),
                 None => {
                     faces.push(face);
                     source.push(i as i64);
@@ -392,6 +615,14 @@ pub fn structure_cut<'py>(
                     poly = subdivide(&poly, &edges, &knots);
                 }
                 for p in &mut poly {
+                    // This point already belongs to one side of the opening.
+                    // A bridge-style proximity weld here would pull the cover down.
+                    if mouths
+                        .iter()
+                        .any(|j| row_point(*p, portal_edges[*j], f64::INFINITY).is_some())
+                    {
+                        continue;
+                    }
                     if let Some((_, q)) = rims
                         .iter()
                         .filter_map(|j| row_point(*p, segments[*j], clearance))

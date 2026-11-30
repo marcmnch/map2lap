@@ -69,8 +69,15 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   markings, without changing source elevations or the legacy BeamNG heightmap; see [build options](architecture.md#terrain-and-scenery-build-options).
 - One mesh for looks **and** physics per tile. Object name per cell by BeamNG.Earth's surface: asphalt/cobbles →
   `1ROAD_ground_…`, gravel/dust/rock → `1GRAVEL_ground_…`, else `1GRASS_ground_…` (the sample in the SW corner).
+- A portal extended under a crossing follows the ground pieces connected to its mapped endpoint.
+  The pieces inside the new bore belong to its floor. Grading, asphalt and markings use the remaining
+  approach from the same endpoint. A fork ends the search. Floor and approach meshes identify the
+  portal by tunnel section and end, including separate carriageways in a shared bore.
 - The shared tunnel profile supplies the floor and its approach heights. The exported end row carries
   the road width, height and bank into the terrain cut at the portal.
+  Near a portal, longitudinal smoothing follows uniquely connected ground sections across map feature and cell boundaries.
+  Each sample uses the survey or solved approach of its source section. A fork ends the smoothing window. Missing
+  pavement samples between known road heights are interpolated by road distance within the portal smoothing window.
   At junctions near a portal, the profile that supplies a branch's end height uses the same tunnel approach heights
   as the through road. A pin from uncorrected terrain can hold a branch up on the cliff after the roads rejoin.
   In IGN coverage, matched road heights also take precedence on fine terrain. A surveyed surface road or bridge

@@ -76,7 +76,8 @@ class ChainView:
         self.lock = threading.Lock()
         self._mapped = {}           # (store region, pid, id(xy)) -> (xy ref, mapped part)
         self._piers = {}            # store region -> (version, mapped piers, mapped beams)
-        self.specs_of, self.parts_of = cs.cls.specs_of, cs.cls.parts_of
+        self.specs_of = cs.cls.specs_of
+        self.parts_of = getattr(cs, "parts_of", cs.cls.parts_of)
 
     deck_bank = BridgeProfiles.deck_bank        # (in this frame, its plans_at)
     road_bank = BridgeProfiles.road_bank

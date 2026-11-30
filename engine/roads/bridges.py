@@ -550,7 +550,7 @@ class BridgeProfiles:
                     parts.extend(best.items())
                 if rs[i] is not None:
                     lines = []
-                    for ring in ground_parts(feats, i):
+                    for ring in ground_parts(feats, i, getattr(self, "urban", None), getattr(self, "widths", None)):
                         e, n = mapgeom.enu_xy(feats, self.frame, ring)
                         lines.append(np.stack([e, n], axis=1))
                     roads_.append(((fid, "g"), lines))
@@ -1158,7 +1158,7 @@ class BridgeProfiles:
             rs = road_specs(feats)
             for i in range(len(feats)):
                 if rs[i] is not None:
-                    for ring in ground_parts(feats, i):
+                    for ring in ground_parts(feats, i, getattr(self, "urban", None), getattr(self, "widths", None)):
                         e, n = mapgeom.enu_xy(feats, self.frame, ring)
                         out.append(np.stack([e, n], axis=1))
         return out
