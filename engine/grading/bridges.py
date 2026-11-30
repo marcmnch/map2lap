@@ -20,7 +20,9 @@ def raisable_ends(plans):
     road's, and the lidar shows its embankment, which the ramps stand in for on coarse elevation: raised, the A2's
     approaches to a 30 m bridge over a road east of Völkermarkt rose 1-2.5 m over the lidar, a 7 cm step at both deck
     ends, 1.4-1.6 G at 100 km/h. Pure."""
-    return ~np.array([getattr(p, "under", (False, False)) for p in plans], bool).reshape(-1, 2)
+    return np.array([[not under and edge is None for under, edge in zip(getattr(p, "under", (False, False)),
+                                                                       getattr(p, "portals", (None, None)))]
+                     for p in plans], bool).reshape(-1, 2)
 
 
 END_BANK_JOIN_M = 0.75      # m: a road's end and a bridge's are one point of the map (as bridge_chain's joints)
@@ -37,6 +39,33 @@ def end_bank(plans, p, along):
     u, _z, g, b, along = got
     left = np.array([-along[1], along[0]])
     return g * float(u @ left) + b * float(u @ along)
+
+
+def portal_bank(plans, point, along, portal_key=None):
+    """Slope along the floor row from the connected approach, including extended portals. Pure."""
+    along = np.asarray(along) / max(np.linalg.norm(along), 1e-12)
+    left = np.array([-along[1], along[0]])
+    best, bank = None, None
+    for plan in plans:
+        for end, edge in enumerate(plan.portals):
+            if edge is None or (portal_key is not None and plan.portal_keys[end] != portal_key):
+                continue
+            gap = roadsmod._line_gap(np.asarray(point)[None], edge)[0][0]
+            if gap > END_BANK_JOIN_M:
+                continue
+            distance, index, fraction = roadsmod._line_gap(np.asarray(point)[None], plan.xy)
+            i, t = index[0], fraction[0]
+            leg = plan.xy[i+1] - plan.xy[i]
+            length = np.linalg.norm(leg)
+            if length <= 1e-9:
+                continue
+            u = leg / length
+            score = (distance[0], -abs(u @ along))
+            if best is None or score < best:
+                cross = 0. if plan.bank is None else (1.-t)*plan.bank[i] + t*plan.bank[i+1]
+                grade = (plan.z[i+1] - plan.z[i])/length
+                best, bank = score, grade*(u @ left) + cross*(u @ along)
+    return bank
 
 
 def _end_at(plans, p, along):
@@ -79,7 +108,7 @@ def road_end_reader(g):
     return read
 
 
-def regrade_past_ends(px, py, base, plans, out, lift=0.0, pack=None):
+def regrade_past_ends(px, py, base, plans, out, lift=0.0, pack=None, upper=False):
     """out (grade_points of base at the points (px, py) under plans) with the points past an end whose grading stops
     (Plan.beyond: more than that many m ahead of the end, along its last segment, and nearest that end of all the
     plan's line, so a road bending back beside its own end keeps its ground) graded again without that plan, within
@@ -123,7 +152,7 @@ def regrade_past_ends(px, py, base, plans, out, lift=0.0, pack=None):
     for ks, js in groups.items():
         js = np.asarray(sorted(js))
         rest = _others(plans, ks, pack)
-        out[js] = grade_points(px[js], py[js], np.asarray(base, np.float64)[js], rest, lift) if rest is not None else \
+        out[js] = grade_points(px[js], py[js], np.asarray(base, np.float64)[js], rest, lift, upper) if rest is not None else \
             np.asarray(base, np.float64)[js]
     return out
 
@@ -133,7 +162,7 @@ def _others(plans, ks, pack):
     if pack is not None and ks in pack.without:
         return pack.without[ks]
     rest = [p for k, p in enumerate(plans) if k not in ks]
-    got = PlanPack(rest) if rest else None
+    got = PlanPack(rest, pack.covers if pack is not None else ()) if rest else None
     if pack is not None:
         pack.without[ks] = got
     return got

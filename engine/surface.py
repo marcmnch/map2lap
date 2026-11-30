@@ -318,7 +318,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                 roadsmod._rule_value(feats.rules.get("subclass"), i) == "parking_aisle"
             mw = roadsmod.median_width(specs[i])
             ms = roadsmod.median_side(specs[i])
-            for ring in roadsmod.ground_parts(feats, i):      # not bridges / tunnels
+            for ring in roadsmod.ground_parts(feats, i, urban_fn, widths):      # not bridges / tunnels
                 line(ring[:, 0], ring[:, 1], specs[i], aisle)
                 if ms is not None and mw > roadsmod.MEDIAN_SLAB_M and len(ring) >= 2:
                     # the median's ground: lawn (report #48, Boston Street)
@@ -443,7 +443,7 @@ def _road_segments(frame, x0, y0, size, w, h, feats_list, urban_fn=None, widths=
             if box[i, 1] < x0 - m or box[i, 0] > x0 + size + m or box[i, 3] < y0 - m or box[i, 2] > y0 + size + m:
                 continue
             hw = (sp.width / 2 + PHOTO_ROAD_EDGE_M) * px_m
-            for ring in roadsmod.ground_parts(feats, i):
+            for ring in roadsmod.ground_parts(feats, i, urban_fn, widths):
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 c = (np.asarray(e) - x0) * px_m
                 r = (y0 + size - np.asarray(n)) * px_m
@@ -508,7 +508,7 @@ def _gore_fills(frame, feats_list, box, urban_fn=None, widths=None):
                     (sp.cls not in markings.GORE_MAJOR and not sp.link):
                 continue
             seen.add(fid)
-            for k, ring in enumerate(roadsmod.ground_parts(feats, i)):
+            for k, ring in enumerate(roadsmod.ground_parts(feats, i, urban_fn, widths)):
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 if e.max() < box[0] or e.min() > box[2] or n.max() < box[1] or n.min() > box[3]:
                     continue
@@ -621,7 +621,7 @@ def _roads_list_enu(frame, feats_list, urban_fn=None, widths=None, bounds=None):
             sp = specs[i]
             if sp is None or (fb is not None and not fb[i]):
                 continue
-            for ring in roadsmod.ground_parts(feats, i):
+            for ring in roadsmod.ground_parts(feats, i, urban_fn, widths):
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 if len(e) < 2:
                     continue
@@ -642,7 +642,7 @@ def _island_lonlat_rings(feats_list, urban_fn=None, widths=None, lat0=None, lon0
             for i in range(len(feats)):
                 if specs[i] is None:
                     continue
-                for ring in roadsmod.ground_parts(feats, i):
+                for ring in roadsmod.ground_parts(feats, i, urban_fn, widths):
                     if len(ring) >= 2:
                         lon0, lat0 = float(ring[0, 0]), float(ring[0, 1])
                         break

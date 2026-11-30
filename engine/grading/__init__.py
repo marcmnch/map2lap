@@ -37,7 +37,7 @@ from .profiles import (
 )
 from .points import PlanPack, grade_points
 from .bridges import (
-    GradedDem, _never_raised, approach_add, bridge_lifts, end_bank, junction_ends, raisable_ends, regrade_past_ends,
+    GradedDem, _never_raised, approach_add, bridge_lifts, end_bank, portal_bank, junction_ends, raisable_ends, regrade_past_ends,
     road_end, road_end_reader, underpass_offsets
 )
 from .planner import _Planner

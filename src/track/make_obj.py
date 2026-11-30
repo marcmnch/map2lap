@@ -840,7 +840,11 @@ def _structure_tile(tiles_dir, aid, tx, ty):
             data = json.load(f)
     joins = list(data.get("deck", {}).get("joins", ()))
     chunks = data.get("editor", {}).get("chunks", ())
-    tubes, tube_heads, tube_depths, tube_lays = structurecut.volumes((), chunks if "tunnel" in data else ())
+    tunnel_chunks = [c for c in chunks if c.get("tunnel")]
+    tubes, tube_heads, tube_depths, tube_lays = structurecut.volumes((), tunnel_chunks)
+    x, y, _, _ = roadsmod.tile_bbox(tx, ty)
+    terminals = []
+    portals = structurecut.portal_edges(tunnel_chunks, (x, y, 0.), terminals)
     parts = []
     pad_owners = {}
     junctions = data.get("junctions")
@@ -861,7 +865,7 @@ def _structure_tile(tiles_dir, aid, tx, ty):
             depths, lays = np.concatenate([depths, pad_depths]), np.concatenate([lays, pad_lays])
     return (np.concatenate([floors, tubes]), np.concatenate([heads, tube_heads]),
             np.asarray(joins, np.float64).reshape(-1, 2, 3), np.concatenate([depths, tube_depths]),
-            np.concatenate([lays, tube_lays])), parts, pad_owners, roadpaint.end_rows(chunks)
+            np.concatenate([lays, tube_lays]), portals, terminals), parts, pad_owners, roadpaint.end_rows(chunks)
 
 
 @functools.lru_cache(maxsize=8)
@@ -884,7 +888,9 @@ def _adjacent_ground(tx, ty, tiles, volumes):
         if (tx+dx, ty+dy) not in tiles:
             continue
         axis, at = i%2, box[i]
-        if any(_touches_cut_buckets(floors, joins, axis, at) for floors, _, joins, *_ in volumes):
+        # The full-width approach can extend across this border even if its floor ends in the tile.
+        if any(len(terminals) or _touches_cut_buckets(floors, joins, axis, at)
+               for floors, _, joins, _, _, _, terminals in volumes):
             yield axis, at, _terrain_borders(tx+dx, ty+dy)[axis, at]
 
 

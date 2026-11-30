@@ -72,7 +72,7 @@ def one_run(cache_dir):
         shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
-FRAMES = "r10"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
+FRAMES = "r11"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
 
 
 def for_grader(cache_dir, grader, widths, wet):
@@ -84,7 +84,9 @@ def for_grader(cache_dir, grader, widths, wet):
     if not run:
         return None
     md = getattr(grader, "md", None)
-    pc = PlanCache(os.path.join(cache_dir, "plans", run), f"w{int(widths is not None)}s{int(wet is not None)}")
+    urban = getattr(getattr(grader, "store", None), "urban", None)
+    signature = f"w{int(widths is not None)}s{int(wet is not None)}u{int(urban is not None)}"
+    pc = PlanCache(os.path.join(cache_dir, "plans", run), signature)
     pc.persist = (cache_dir, (FRAMES, pc.signature,
                               md.versions() if md is not None and hasattr(md, "versions") else None))
     return pc
@@ -120,6 +122,8 @@ class PlanCache:
         plans, cuts, banks = [], iter(lists["c"]), iter(lists["b"])
         for m, xy, z in zip(meta["plans"], lists["p"], lists["z"]):
             pl = Plan(xy, z, m["half"], tuple(m["abut"]), next(cuts) if m["cut"] else None, m["road_half"])
+            pl.portal_keys = list(m.get("portal_keys", (None, None)))
+            pl.portals = [None if e is None else np.asarray(e, np.float64) for e in m.get("portals", (None, None))]
             pl.rid, pl.max_wall = m["rid"], m["max_wall"]
             pl.bank = next(banks) if m.get("bank") else None
             pl.free = tuple(bool(v) for v in m.get("free", (False, False)))
@@ -128,7 +132,7 @@ class PlanCache:
             pl.tunnel = TUNNEL_TAG in m["fid"]
             plans.append((m["fid"], pl))
         keeps = list(zip(lists["k"], meta["keeps"]))
-        covers = list(zip(lists["v"], meta["covers"]))
+        covers = lists["v"]
         opens = [(xy, Spec(**{**sp, "sides": tuple(sp["sides"]) if sp.get("sides") is not None else None}))
                  for xy, sp in zip(lists["o"], meta["opens"])]   # (JSON gave sides back as a list)
         if meta.get("fault"):
@@ -174,11 +178,13 @@ class PlanCache:
                 "plans": [{"fid": fid, "half": p.half, "abut": list(p.abut), "road_half": p.road_half,
                            "rid": int(p.rid), "max_wall": float(p.max_wall), "cut": p.cut is not None,
                            "bank": getattr(p, "bank", None) is not None,
+                           "portal_keys": p.portal_keys,
+                           "portals": [None if e is None else e.tolist() for e in p.portals],
                            "free": [bool(v) for v in getattr(p, "free", (False, False))],
                            "under": [bool(v) for v in getattr(p, "under", (False, False))],
                            "beyond": [None if v is None else float(v) for v in getattr(p, "beyond", (None, None))]}
                           for fid, p in plans],
-                "keeps": [float(hw) for _xy, hw in keeps], "covers": [float(w) for _xy, w in covers],
+                "keeps": [float(hw) for _xy, hw in keeps],
                 "opens": [{k: (v.item() if hasattr(v, "item") else v) for k, v in sp._asdict().items()}
                           for _xy, sp in opens]}
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), np.uint8)}
@@ -188,7 +194,7 @@ class PlanCache:
             _pack(arrays, "c", [p.cut for _f, p in plans if p.cut is not None])
             _pack(arrays, "b", [p.bank for _f, p in plans if getattr(p, "bank", None) is not None])
             _pack(arrays, "k", [xy for xy, _hw in keeps])
-            _pack(arrays, "v", [xy for xy, _w in covers])
+            _pack(arrays, "v", covers)
             _pack(arrays, "o", [xy for xy, _sp in opens])
             p = self._path(key)
             os.makedirs(self.dir, exist_ok=True)

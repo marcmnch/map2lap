@@ -1258,7 +1258,7 @@ fn bank_profile<'py>(py: Python<'py>, xy: PyReadonlyArray2<'py, f64>, e_max: f64
 #[pyo3(signature = (px, pyy, base, a, b, za, zb, h, rh, rid, abut, cut, ba, bb, lift, slope_run, t_min, t_max, blend_r,
                     bucket, wall_cut, wall_t, wall_flat, wall_ahead, sep, sep_from, sep_full, core_fade, side_fade,
                     sharp_step, yl=None, yield_fade=8.0, bw=None, beside_wider=0.5, beside_from=0.5,
-                    beside_to=1.0, tun=None, past=None))]
+                    beside_to=1.0, tun=None, past=None, portals=None, upper=false, covered=None))]
 #[allow(clippy::too_many_arguments)]
 fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyReadonlyArray1<'py, f64>,
                      base: PyReadonlyArray1<'py, f64>, a: PyReadonlyArray2<'py, f64>, b: PyReadonlyArray2<'py, f64>,
@@ -1270,12 +1270,19 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                      sep: bool, sep_from: f64, sep_full: f64, core_fade: f64, side_fade: f64, sharp_step: f64,
                      yl: Option<PyReadonlyArray1<'py, u8>>, yield_fade: f64,
                      bw: Option<PyReadonlyArray1<'py, u8>>, beside_wider: f64, beside_from: f64, beside_to: f64,
-                     tun: Option<PyReadonlyArray1<'py, u8>>, past: Option<PyReadonlyArray1<'py, f64>>)
-                     -> Bound<'py, PyArray1<f64>> {
+                     tun: Option<PyReadonlyArray1<'py, u8>>, past: Option<PyReadonlyArray1<'py, f64>>,
+                     portals: Option<PyReadonlyArray2<'py, f64>>, upper: bool, covered: Option<PyReadonlyArray1<'py, bool>>)
+                     -> PyResult<Bound<'py, PyArray1<f64>>> {
     let past: Vec<f64> = match past { Some(v) => v.as_array().to_vec(), None => vec![f64::NAN; h.as_array().len()] };
     let yl: Vec<u8> = match yl { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
     let bw: Vec<u8> = match bw { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
     let tun: Vec<u8> = match tun { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
+    let covered = covered.as_ref().map(|p| p.as_array());
+    let portals = portals.as_ref().map(|p| p.as_array());
+    if portals.as_ref().is_some_and(|p| p.dim() != (h.as_array().len(), 8))
+        || covered.as_ref().is_some_and(|p| p.len() != px.as_array().len()) {
+        return Err(pyo3::exceptions::PyValueError::new_err("grade_points: invalid portal geometry"));
+    }
     let gives_way = yl.iter().chain(bw.iter()).any(|&v| v != 0);
     let (px, pyy, base) = (px.as_array(), pyy.as_array(), base.as_array());
     let (a, b, za, zb, h) = (a.as_array(), b.as_array(), za.as_array(), zb.as_array(), h.as_array());
@@ -1294,7 +1301,7 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     let n = px.len();
     let mut out: Vec<f64> = base.iter().copied().collect();
     if n == 0 {
-        return out.into_pyarray(py);
+        return Ok(out.into_pyarray(py));
     }
     let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for i in 0..n {
@@ -1345,7 +1352,12 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     // pass 1: a pair with d - h past this has u >= 1 (its core hs <= h, its ramp tt <= t_max, a wall's flat and ramp
     // wall_flat + wall_t), so w = 0: skipped (a margin for the rounding)
     let far1 = t_max.max(wall_flat + wall_t) + 1e-6;
-    for pass in 0..2 {
+    // Where a portal approach reaches another road, decide surface ownership before
+    // accumulating any cores, walls or blend weights. Both sides then grade independently.
+    let mut lower_owner = vec![-1i64; if portals.is_some() { n } else { 0 }];
+    let mut lower_dist = vec![f64::INFINITY; lower_owner.len()];
+    let mut on_surface = vec![false; lower_owner.len()];
+    for pass in (if portals.is_some() { -1 } else { 0 })..2 {
         if pass == 1 && sharp {
             for i in 0..n {
                 beff[i] = bs[i].max(raised[i]);
@@ -1353,7 +1365,7 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
         }
         for s in 0..h.len() {
             let only_blends = past[s].is_finite();
-            if pass == 0 && only_blends {
+            if pass <= 0 && only_blends {
                 continue;
             }
             // (pass 0 within the blend's reach too: the Python loop pairs the points with a segment once, at h + t_max)
@@ -1363,6 +1375,12 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                 reach = reach.max(rh[s] + yield_fade);      // (the carriageways' fade)
             }
             let (ax, ay, bx, by) = (a[[s, 0]], a[[s, 1]], b[[s, 0]], b[[s, 1]]);
+            if pass < 0 {
+                reach = rh[s];
+            }
+            let planes = portals.as_ref().map(|p| [0, 4].map(|k|
+                [p[[s,k]], p[[s,k+1]], p[[s,k+2]], p[[s,k+3]]]));
+            let approach = planes.is_some_and(|ends| ends.iter().any(|p| p[0].is_finite()));
             let (lo_x, hi_x) = (ax.min(bx) - reach, ax.max(bx) + reach);
             let (lo_y, hi_y) = (ay.min(by) - reach, ay.max(by) + reach);
             if hi_x < x0 || lo_x > x1 || hi_y < y0 || lo_y > y1 {
@@ -1387,6 +1405,30 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                     let t = if l2 > 1e-12 { ((qx * abx + qy * aby) / l2).clamp(0.0, 1.0) } else { 0.0 };
                     let (ddx, ddy) = (qx - t * abx, qy - t * aby);
                     let d = (ddx * ddx + ddy * ddy).sqrt();       // (not hypot: libm's is ~5x dearer, the pairs loop's main cost)
+                    if approach && (upper || covered.as_ref().is_some_and(|mask| mask[order[idx]]) || planes.unwrap().iter().any(|p|
+                        (xs[idx] - p[0]) * p[2] + (ys[idx] - p[1]) * p[3] > 0.0)) {
+                        continue;
+                    }
+                    if pass < 0 {
+                        if d <= rh[s] {
+                            if approach {
+                                if d < lower_dist[idx] {
+                                    lower_dist[idx] = d;
+                                    lower_owner[idx] = rid[s];
+                                }
+                            } else {
+                                on_surface[idx] = true;
+                            }
+                        }
+                        continue;
+                    }
+                    if portals.is_some() {
+                        if lower_owner[idx] >= 0 {
+                            if rid[s] != lower_owner[idx] { continue; }
+                        } else if approach && on_surface[idx] {
+                            continue;
+                        }
+                    }
                     let mut target = za[s] + (zb[s] - za[s]) * t;
                     if banked[s] && l2 > 1e-12 {    // (a banked curve: tilted across the carriageway, its edge height past)
                         let off = ((qy * abx - qx * aby) / l2.sqrt()).clamp(-rh[s], rh[s]);
@@ -1558,7 +1600,7 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
             out[i] = beff[j] + wmax[j] * (num[j] / den[j] - beff[j] + lift);
         }
     }
-    out.into_pyarray(py)
+    Ok(out.into_pyarray(py))
 }
 
 /// roads.tunnel_sections: a tunnel's road level and its sections from the ground over it, sampled at arc lengths s.
@@ -1567,31 +1609,39 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
 /// when its cover reaches full_cover, else 1 (a low arch); the rest 0 (open road). Covered runs of fewer than min_n
 /// samples are open, open gaps of fewer than min_n between covered runs covered (the deeper kind). (floor, kinds)
 #[pyfunction]
+#[pyo3(signature = (s, g, open_cover, full_cover, min_n, profile=None))]
 fn tunnel_sections<'py>(py: Python<'py>, s: PyReadonlyArray1<'py, f64>, g: PyReadonlyArray1<'py, f64>,
-                        open_cover: f64, full_cover: f64, min_n: usize)
-                        -> (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<i64>>) {
+                        open_cover: f64, full_cover: f64, min_n: usize, profile: Option<PyReadonlyArray1<'py, f64>>)
+                        -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<i64>>)> {
     let (s, g) = (s.as_array(), g.as_array());
     let n = s.len();
+    if g.len() != n || profile.as_ref().is_some_and(|p| p.as_array().len() != n) {
+        return Err(pyo3::exceptions::PyValueError::new_err("tunnel_sections: inconsistent station counts"));
+    }
     let mut floor = vec![0.0f64; n];
     let mut kinds = vec![0i64; n];
     if n == 0 {
-        return (floor.into_pyarray(py), kinds.into_pyarray(py));
+        return Ok((floor.into_pyarray(py), kinds.into_pyarray(py)));
     }
-    // the lower hull (monotone chain over s ascending)
-    let mut hull: Vec<usize> = Vec::new();
-    for i in 0..n {
-        while hull.len() >= 2 {
-            let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
-            let cross = (s[b] - s[a]) * (g[i] - g[a]) - (g[b] - g[a]) * (s[i] - s[a]);
-            if cross <= 0.0 { hull.pop(); } else { break; }
+    if let Some(profile) = profile {
+        floor.copy_from_slice(&profile.as_array().to_vec());
+    } else {
+        // the lower hull (monotone chain over s ascending)
+        let mut hull: Vec<usize> = Vec::new();
+        for i in 0..n {
+            while hull.len() >= 2 {
+                let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+                let cross = (s[b] - s[a]) * (g[i] - g[a]) - (g[b] - g[a]) * (s[i] - s[a]);
+                if cross <= 0.0 { hull.pop(); } else { break; }
+            }
+            hull.push(i);
         }
-        hull.push(i);
-    }
-    let mut k = 0usize;
-    for i in 0..n {
-        while k + 1 < hull.len() - 1 && s[hull[k + 1]] <= s[i] { k += 1; }
-        let (a, b) = (hull[k], hull[(k + 1).min(hull.len() - 1)]);
-        floor[i] = if b == a || s[b] <= s[a] { g[a] } else { g[a] + (g[b] - g[a]) * (s[i] - s[a]) / (s[b] - s[a]) };
+        let mut k = 0usize;
+        for i in 0..n {
+            while k + 1 < hull.len() - 1 && s[hull[k + 1]] <= s[i] { k += 1; }
+            let (a, b) = (hull[k], hull[(k + 1).min(hull.len() - 1)]);
+            floor[i] = if b == a || s[b] <= s[a] { g[a] } else { g[a] + (g[b] - g[a]) * (s[i] - s[a]) / (s[b] - s[a]) };
+        }
     }
     // covered runs and their kinds
     let covered: Vec<bool> = (0..n).map(|i| g[i] - floor[i] >= open_cover).collect();
@@ -1619,7 +1669,7 @@ fn tunnel_sections<'py>(py: Python<'py>, s: PyReadonlyArray1<'py, f64>, g: PyRea
     for (a, b, kind) in merged {
         for q in a..=b { kinds[q] = kind; }
     }
-    (floor.into_pyarray(py), kinds.into_pyarray(py))
+    Ok((floor.into_pyarray(py), kinds.into_pyarray(py)))
 }
 
 /// grading.resample: points every step m along xy (k, 2), the last point kept, and their arc lengths.
@@ -1718,12 +1768,14 @@ impl EndsGrid {
 /// cut reach m along (each query its own), as points (n, 2) and per-query offsets (q + 1): an empty run for none.
 /// Ties: the lower candidate index (the caller's order).
 #[pyfunction]
+#[pyo3(signature = (cand_xy, cand_off, cand_class, cand_road, q_node, q_dir, q_class, q_road, q_reach, join, turn_deg, look, sources=None))]
 #[allow(clippy::too_many_arguments)]
 fn chain_extensions<'py>(py: Python<'py>, cand_xy: PyReadonlyArray2<'py, f64>, cand_off: PyReadonlyArray1<'py, i64>,
                          cand_class: PyReadonlyArray1<'py, i64>, cand_road: PyReadonlyArray1<'py, i64>,
                          q_node: PyReadonlyArray2<'py, f64>, q_dir: PyReadonlyArray2<'py, f64>,
                          q_class: PyReadonlyArray1<'py, i64>, q_road: PyReadonlyArray1<'py, i64>,
-                         q_reach: PyReadonlyArray1<'py, f64>, join: f64, turn_deg: f64, look: f64)
+                         q_reach: PyReadonlyArray1<'py, f64>, join: f64, turn_deg: f64, look: f64,
+                         mut sources: Option<numpy::PyReadwriteArray1<'py, i64>>)
                          -> (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray1<i64>>) {
     let (cxy, coff, ccl, crd) = (cand_xy.as_array(), cand_off.as_array(), cand_class.as_array(), cand_road.as_array());
     let (qn, qd, qcl, qrd, qr) = (q_node.as_array(), q_dir.as_array(), q_class.as_array(), q_road.as_array(),
@@ -1737,6 +1789,7 @@ fn chain_extensions<'py>(py: Python<'py>, cand_xy: PyReadonlyArray2<'py, f64>, c
         let (dx, dy) = (qd[[q, 0]], qd[[q, 1]]);
         let dl = dx.hypot(dy);
         let mut best: Option<(f64, Vec<f64>, Vec<f64>)> = None;
+        let mut selected: i64 = -1;
         if dl > 0.0 {
             for c in grid.near(nx, ny) {
                 if ccl[c] != qcl[q] || crd[c] == qrd[q] {
@@ -1764,9 +1817,20 @@ fn chain_extensions<'py>(py: Python<'py>, cand_xy: PyReadonlyArray2<'py, f64>, c
                     continue;
                 }
                 let cos = (dx * ex + dy * ey) / (dl * el);
-                if cos >= cos_max && best.as_ref().map_or(true, |b| cos > b.0) {
+                if cos < cos_max {
+                    continue;
+                }
+                // A height borrowed across a fork could belong to another level. Report only
+                // a unique continuation, retaining the legacy straightest line for curvature.
+                selected = if selected == -1 { (2 * c + usize::from(!at_start)) as i64 } else { -2 };
+                if best.as_ref().map_or(true, |b| cos > b.0) {
                     best = Some((cos, xs, ys));
                 }
+            }
+        }
+        if let Some(ref mut result) = sources {
+            if let Some(slot) = result.as_array_mut().get_mut(q) {
+                *slot = selected;
             }
         }
         if let Some((_, xs, ys)) = best {
@@ -5088,7 +5152,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 127)?;            // Laid bridge ground and per-prism depths in structure_cut.
+    m.add("VERSION", 129)?;            // Bridge slab depths and tunnel portals share the terrain cut.
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;

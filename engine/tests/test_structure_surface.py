@@ -386,6 +386,22 @@ class LaidGroundTest(unittest.TestCase):
         self.assertTrue(np.isfinite([surface_at(pos, tris, x, y) for x in np.arange(.5, 20., 1.3)
                                      for y in np.arange(-9.5, 10., 1.3)]).all())
 
+    def test_tunnel_void_and_bridge_slab_in_one_tile(self):
+        from scenery import structurecut
+        p, faces, bridge = self.ground()
+        # The west half of the bridge covers a passage. Only the east half has
+        # soil to lay beneath its slab. Both volumes can arrive in either order.
+        tunnel = bridge.copy()
+        tunnel[:, :, 0] = 5. + (tunnel[:, :, 0] - 5.) / 2.
+        tunnel[:, :, 2] -= 1.
+        for order in ([0, 1, 2, 3], [2, 3, 0, 1]):
+            floors = np.concatenate((bridge, tunnel))[order]
+            lays = np.array([True, True, False, False])[order]
+            pos, tris, _ = structurecut.cut(p, faces, floors, np.full((4, 3), 4.),
+                                            depths=np.full((4, 3), .5), lays=lays)
+            self.assertTrue(np.isnan(surface_at(pos, tris, 7., 0.)))
+            self.assertAlmostEqual(surface_at(pos, tris, 12., 0.), 9.8)
+
     def test_a_bridge_cut_reaches_its_exported_slab_and_a_tunnel_floor_still_goes(self):
         from scenery import structurecut
         import roadmesh

@@ -7,9 +7,20 @@ use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 
 /// Nearest point of polyline xy[a..b] to (x, y): (distance, height there from z).
-fn nearest(xy: &[[f64; 2]], z: &[f64], a: usize, b: usize, x: f64, y: f64) -> (f64, f64) {
+fn nearest(
+    xy: &[[f64; 2]],
+    z: &[f64],
+    a: usize,
+    b: usize,
+    x: f64,
+    y: f64,
+    isolated: Option<&[bool]>,
+) -> (f64, f64) {
     let (mut bd, mut bz) = (f64::INFINITY, 0.0);
     for i in a..b.saturating_sub(1) {
+        if isolated.is_some_and(|mask| mask[i] || mask[i + 1]) {
+            continue;
+        }
         let (p, q) = (xy[i], xy[i + 1]);
         let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
         let ll = (dx * dx + dy * dy).max(1e-12);
@@ -31,6 +42,7 @@ fn nearest(xy: &[[f64; 2]], z: &[f64], a: usize, b: usize, x: f64, y: f64) -> (f
 /// alone; max_slope: the cross slope between the two carriageways' edges kept; sigma (m): the change smoothed along
 /// the road. Higher ranks first: a lower road follows its neighbour's already eased height. Pure.
 #[pyfunction]
+#[pyo3(signature = (xy, z, off, rank, half, take, reach, max_step, max_slope, sigma, isolated=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn ease_coarse<'py>(
     py: Python<'py>,
@@ -44,6 +56,7 @@ pub fn ease_coarse<'py>(
     max_step: f64,
     max_slope: f64,
     sigma: f64,
+    isolated: Option<PyReadonlyArray1<'py, bool>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let xa = xy.as_array();
     let n = xa.nrows();
@@ -53,12 +66,29 @@ pub fn ease_coarse<'py>(
     let rank: Vec<i64> = rank.as_array().to_vec();
     let half: Vec<f64> = half.as_array().to_vec();
     let take: Vec<u8> = take.as_array().to_vec();
+    let isolated = isolated.map(|p| p.as_array().to_vec());
+    let mask = isolated.as_deref();
+    if mask.is_some_and(|v| v.len() != n) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "ease_coarse: invalid portal mask",
+        ));
+    }
     let np = rank.len();
     if off.len() != np + 1 || zz.len() != n || half.len() != np || take.len() != np {
-        return Err(pyo3::exceptions::PyValueError::new_err("ease_coarse: array sizes differ"));
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "ease_coarse: array sizes differ",
+        ));
     }
     // each plan's box, grown by the reach and its half width
-    let mut boxes = vec![[f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]; np];
+    let mut boxes = vec![
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY
+        ];
+        np
+    ];
     for j in 0..np {
         for p in &pts[off[j]..off[j + 1]] {
             let b = &mut boxes[j];
@@ -68,7 +98,12 @@ pub fn ease_coarse<'py>(
             b[3] = b[3].max(p[1]);
         }
         let g = reach + half[j];
-        boxes[j] = [boxes[j][0] - g, boxes[j][1] - g, boxes[j][2] + g, boxes[j][3] + g];
+        boxes[j] = [
+            boxes[j][0] - g,
+            boxes[j][1] - g,
+            boxes[j][2] + g,
+            boxes[j][3] + g,
+        ];
     }
     let mut order: Vec<usize> = (0..np).collect();
     order.sort_by(|&a, &b| rank[b].cmp(&rank[a]).then(a.cmp(&b)));
@@ -80,6 +115,9 @@ pub fn ease_coarse<'py>(
         let mut dz = vec![0.0f64; b - a];
         let mut any = false;
         for v in a..b {
+            if mask.is_some_and(|m| m[v]) {
+                continue;
+            }
             let [x, y] = pts[v];
             let (mut bw, mut bdelta) = (0.0f64, 0.0f64);
             for k in 0..np {
@@ -90,7 +128,7 @@ pub fn ease_coarse<'py>(
                 if x < bx[0] || x > bx[2] || y < bx[1] || y > bx[3] {
                     continue;
                 }
-                let (d, zq) = nearest(&pts, &zz, off[k], off[k + 1], x, y);
+                let (d, zq) = nearest(&pts, &zz, off[k], off[k + 1], x, y, mask);
                 let past = (d - half[k]).max(0.0);
                 if past > reach {
                     continue;
@@ -124,6 +162,9 @@ pub fn ease_coarse<'py>(
         }
         let sg = sigma.max(1e-6);
         for i in 0..(b - a) {
+            if mask.is_some_and(|m| m[a + i]) {
+                continue;
+            }
             let (mut num, mut den) = (0.0, 0.0);
             for k in 0..(b - a) {
                 let u = (s[k] - s[i]) / sg;

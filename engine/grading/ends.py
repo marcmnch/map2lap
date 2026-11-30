@@ -10,7 +10,7 @@ from .settings import (
     CHAIN_JOIN_M, CHAIN_LOOK_M, CHAIN_TURN_DEG, CLIP_MARGIN_M, COARSE_EASE_ON, LONG_PART_M, PROFILE_STEP, UNGRADED, fell_back
 )
 from .profiles import (
-    BANK_DESIGN, BANK_ON, BANK_RUNOFF_M, BANK_SIGMA_M, BANK_STENCIL_M, _point_along, clip_polyline, plan_roads,
+    BANK_DESIGN, BANK_ON, BANK_RUNOFF_M, BANK_SIGMA_M, BANK_STENCIL_M, ProfileExtension, _point_along, clip_polyline, plan_roads,
     profile_sigma, road_id
 )
 from .bridges import junction_ends
@@ -34,12 +34,12 @@ class _Ends:
             feats = self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
         if feats is not None and len(feats):
             if specs is None:
-                specs = roadsmod.road_specs(feats, None, self.widths)
+                specs = roadsmod.road_specs(feats, self.urban, self.widths)
             rows = []
             for i in range(len(feats)):
                 if specs[i] is None or specs[i].cls in UNGRADED:
                     continue
-                for ring in roadsmod.ground_parts(feats, i):
+                for ring in roadsmod.ground_parts(feats, i, self.urban, self.widths):
                     rows.append((i, np.asarray(ring, np.float64)))
             if rows:            # (the frame's conversion once for all: it is per call)
                 allr = np.concatenate([r for _, r in rows])
@@ -112,11 +112,80 @@ class _Ends:
                     out[i // 2][i % 2] = np.asarray(pts[off[j]:off[j + 1]])
         return [tuple(o) for o in out]
 
+    def _height_extensions(self, parts, ids, lows):
+        """Follow connected ground parts within the smoothing window near a portal, retaining each source."""
+        ext = self._extensions(parts, ids)
+        if not isinstance(lows, dict) or not lows or ext is None:
+            return ext
+        import fast
+        fast.require(128, "source roads of tunnel approach profiles")
+        lines = [line for profiles in lows.values() for line, _ in profiles if len(line)]
+        if not lines:
+            return ext
+        boxes_lo = np.array([line.min(axis=0) for line in lines])
+        boxes_hi = np.array([line.max(axis=0) for line in lines])
+        ext = [list(pair) for pair in ext]
+        pending = []
+        for j, ((ll, spec), xy) in enumerate(zip(parts, self._enu_lines([ring for ring, _ in parts]))):
+            sigma = profile_sigma(spec)
+            reach = 3 * sigma + PROFILE_STEP
+            for end, original in enumerate(ext[j]):
+                if original is None:
+                    continue
+                line = xy[::-1] if end else xy
+                node = line[0]
+                if not np.any(((boxes_lo - reach <= node) & (node <= boxes_hi + reach)).all(axis=1)):
+                    continue
+                path = ProfileExtension(original)
+                ext[j][end] = path
+                key = mapcells.cell_of(*ll[-1 if end else 0][:2][::-1])
+                pending.append((key, node, node - _point_along(line, CHAIN_LOOK_M), int(round(sigma*1000)),
+                                road_id(ids[j]), reach, path, {ids[j]}))
+        while pending:
+            groups = {}
+            for query in pending:
+                groups.setdefault(query[0], []).append(query)
+            pending = []
+            for key, group in groups.items():
+                cands = self._chain_cands(key)
+                if not cands:
+                    continue
+                nodes, dirs, classes, roads, reaches = zip(*(q[1:6] for q in group))
+                selected = np.full(len(group), -1, np.int64)
+                pts, offsets = fast._ef.chain_extensions(
+                    *self._cand_arrays(key, cands), np.asarray(nodes), np.asarray(dirs),
+                    np.asarray(classes, np.int64), np.asarray(roads, np.int64), np.asarray(reaches),
+                    float(CHAIN_JOIN_M), float(CHAIN_TURN_DEG), float(CHAIN_LOOK_M), selected)
+                for i, source in enumerate(selected):
+                    if source < 0:
+                        continue
+                    _, node, _, cls, _, reach, path, seen = group[i]
+                    xy, _, rid, ring, spec, fid = cands[source // 2]
+                    end = -1 if source % 2 else 0
+                    # Near-coincident ends can belong to separate carriageways. Borrow heights
+                    # only at a shared map node (allow numerical roundoff in the ENU conversion).
+                    if fid in seen or not np.allclose(node, xy[end], rtol=0, atol=1e-6):
+                        continue
+                    leg = pts[offsets[i]:offsets[i+1]]
+                    if len(leg) < 2:
+                        continue
+                    used = path.append(leg, fid, spec)
+                    far = 0 if end else -1
+                    if used <= 0 or reach - used < 1e-6 or not np.allclose(leg[-1], xy[far], rtol=0, atol=1e-6):
+                        continue
+                    seen.add(fid)
+                    inward = xy if far == 0 else xy[::-1]
+                    direction = inward[0] - _point_along(inward, CHAIN_LOOK_M)
+                    pending.append((mapcells.cell_of(*ring[far][:2][::-1]), leg[-1], direction, cls, rid,
+                                    reach - used, path, seen))
+        return ext
+
     def _onto_bridge(self, ext):
         """plan_roads' onto of _extensions' ext: per part (before, after), does that extension end on a bridge's end, its road
         not going on past there (junction_ends, as an own end: APPROACH_TOUCH_M)? Told at the extension's own far end from its
         own cell's bridges and roads, so every cell that plans the part gets the same answer."""
         out = [[False, False] for _ in ext]
+        ext = [[side.original if isinstance(side, ProfileExtension) else side for side in pair] for pair in ext]
         who = [(j, end) for j, pair in enumerate(ext) for end in (0, 1) if pair[end] is not None and len(pair[end]) >= 2]
         if not who:
             return [tuple(o) for o in out]
@@ -275,10 +344,10 @@ class _Ends:
                 preps = [self._strong_part(*asks[n]) for n in jobs]
                 parts = [(part, asks[n][0][4]) for n, (part, _last, _whole) in zip(jobs, preps)]
                 fids = [asks[n][0][5] for n in jobs]
-                ext = self._extensions(parts, fids)
+                ext = self._height_extensions(parts, fids, portal_lows)
                 plans = plan_roads(self.frame, parts, self.elev, self._own_bridge_ends(parts, fids), ext, cuts=False,
                                    coarse=COARSE_EASE_ON and self._coarse_ll(parts[0][0]), fine=self._fine_ll(parts[0][0]),
-                                   obs=self._obs(None, parts[0][0]), onto=self._onto_bridge(ext), portal_lows=portal_lows)
+                                   obs=self._obs(None, parts[0][0]), onto=self._onto_bridge(ext), portal_lows=portal_lows, ids=fids)
                 for n, (part, last, whole), p in zip(jobs, preps, plans):
                     self._strong_keep(asks[n][0], keys[n], p, last, whole, memo)
             except Exception as e:      # one at a time, each its own failure (_stronger_z)
@@ -339,10 +408,10 @@ class _Ends:
         try:
             part, last, whole = self._strong_part(cand, at_last)
             # (the profile alone: its cutting's walls cost most of a plan and no height)
-            ext = self._extensions([(part, cand[4])], [cand[5]])
+            ext = self._height_extensions([(part, cand[4])], [cand[5]], portal_lows)
             p = plan_roads(self.frame, [(part, cand[4])], self.elev, self._own_bridge_ends([(part, cand[4])], [cand[5]]), ext, cuts=False,
                            coarse=COARSE_EASE_ON and self._coarse_ll(part), fine=self._fine_ll(part),
-                           obs=self._obs(None, part), onto=self._onto_bridge(ext), portal_lows=portal_lows)[0]
+                           obs=self._obs(None, part), onto=self._onto_bridge(ext), portal_lows=portal_lows, ids=[cand[5]])[0]
             return self._strong_keep(cand, k, p, last, whole, memo)
         except Exception as e:      # not held rather than no grading
             fell_back("grading: pin height of %s: %s: %s", cand[5], type(e).__name__, e)

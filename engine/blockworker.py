@@ -72,6 +72,7 @@ class _State:
                     self.plan_store = gradingmod.PlanStore(
                         self.md, lambda la, lo: self.dem.sample(la, lo, gradingmod.PROFILE_ZOOM), self.widths)
                     # (its tunnels' drowned question asked of the road tiles' chain store: resolved once for both)
+                    self.plan_store.urban = self.surface.urban if self.surface is not None else None
                     self.plan_store.tunnel_store = lambda: tunnel_profiles(None, frame, self.plan_store.elev).cs
                 self.graders[aid] = (gradingmod.Grader(frame, self.md, self.plan_store.elev, self.widths,
                                                        store=self.plan_store)
@@ -308,9 +309,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     ctx = []
     cell_fn = lambda key: _s.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")   # noqa: E731
 
-    def drawn(la, lo):          # the block's ground: raised over the low arches as the terrain is (_make_heightmap)
-        return roadsmod.block_arch_raise(tunnels, cell_fn, frame, la, lo, elev(la, lo),
-                                         (box[0] - 8, box[1] - 8, box[2] + 8, box[3] + 8))
+    drawn = elev
     P.drawn = drawn
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
@@ -592,14 +591,27 @@ def tunnel_profiles(aid, frame, elev, g=None):
     if getattr(_s, "tunnels", None) is None:        # (a state made without it: tests)
         _s.tunnels = {}
 
+    urban = _s.surface.urban if getattr(_s, "surface", None) is not None else None
+    widths = getattr(_s, "widths", None)
+
+    def parts_of(feats, i):
+        return roadsmod.tunnel_parts(feats, i, urban, widths)
+
+    def raw(lat, lon):
+        return ground(None, lat, lon, _s.dem.sample(lat, lon, gradingmod.PROFILE_ZOOM))
+
     def setup(t):
         sea = getattr(_s, "sea", None)
         t.wet = sea.depth if sea is not None else None
-        t.raw = lambda la, lo: ground(None, la, lo, _s.dem.sample(la, lo, gradingmod.PROFILE_ZOOM))  # noqa: E731
+        t.urban, t.widths, t.parts_of = urban, widths, parts_of
+        t.raw = raw
         run = os.environ.get(plancache.RUN_ENV)
         if run:
             t.solution_dir = os.path.join(_s.cache_dir, "plans", run, "tunnels")
-    return roadsmod.ChainView(_chain_store("tunnels", roadsmod.TunnelProfiles, lambda la, lo: ground(None, la, lo, _s.dem.sample(la, lo, gradingmod.PROFILE_ZOOM)), setup), frame)
+
+    store = _chain_store("tunnels", roadsmod.TunnelProfiles, raw, setup)
+    store.parts_of = parts_of
+    return roadsmod.ChainView(store, frame)
 
 
 # --- CPU accounting ---------------------------------------------------------------------------------------------------

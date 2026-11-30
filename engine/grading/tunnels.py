@@ -4,11 +4,112 @@ the floor into a covered section's mouth, tunnels under water."""
 import numpy as np
 
 import mapcells
+import roadmesh
 import roads as roadsmod
 
-from .settings import TUNNEL_KEEP_M
-from .snap import _twin_trimmed, shoulder
+from .snap import shoulder
 from .profiles import Plan
+
+
+def tunnel_boundaries(sections):
+    """Floor end edges and plan-view vault outlines, including shared bores and their open tails. Pure."""
+    parts = [part for part in sections if part[4] and len(part[2]) >= 2 and np.isfinite(part[3]).all()]
+    edges, outlines, paired = {}, [], set()
+    for twin in roadsmod.twin_tunnels(parts):
+        paired.update(twin.indices)
+        left, right = twin.outer[:, 0, :2], twin.outer[:, 1, :2]
+        across = left-right
+        margin = roadmesh.TUNNEL_SHOULDER * across / np.maximum(np.linalg.norm(across, axis=1)[:, None], 1e-12)
+        outlines.append(np.vstack([left+margin, (right-margin)[::-1]]))
+        for lane, index in enumerate(twin.indices):
+            for end, tail in enumerate(twin.tails[lane]):
+                at = -1 if end else 0
+                rows = twin.rows[:, lane] if tail is None else tail
+                edges[index, end ^ twin.reversed[lane]] = rows[at, [0, 2], :2]
+    result = []
+    for i, (fid, spec, xy, z, _) in enumerate(parts):
+        if i not in paired:
+            offset = roadmesh._normals(xy) * (spec.width/2 + roadmesh.TUNNEL_SHOULDER)
+            outlines.append(np.vstack([xy+offset, (xy-offset)[::-1]]))
+        for end, at in enumerate((0, -1)):
+            direction = roadsmod.end_leg(xy, at)
+            if direction is None:
+                continue
+            inward = -direction if end else direction
+            side = np.array([-inward[1], inward[0]]) * spec.width / 2
+            edge = edges.get((i, end), np.array([xy[at] + side, xy[at] - side]))
+            delta = edge[1] - edge[0]
+            if delta[0] * inward[1] - delta[1] * inward[0] < 0:
+                edge = edge[::-1]
+            result.append((fid.split("#")[0].rsplit(".", 1)[0], xy[at], inward, edge, z[at], f"{fid}:{end}"))
+    return result, outlines
+
+
+def connect_floor(plan, fid, ends, lows):
+    """Bind each approach end to the facing floor row, before clipping the plan to a map cell."""
+    for end in (0, 1):
+        line = plan.xy[::-1] if end else plan.xy
+        best = None
+        for owner, centre, inward, edge, height, portal_key in ends:
+            delta = line[0] - centre
+            distance = np.linalg.norm(delta)
+            if distance > roadsmod.PORTAL_EXTEND_MAX_M + roadsmod.APPROACH_JOIN_M:
+                continue
+            # A lengthened bore can end inside the connected map way. Require the
+            # way to cross this row on its way out. A road running above it has no joint.
+            if owner != fid and not any(
+                    roadsmod._line_gap(centre[None], points)[0][0] <= roadsmod.APPROACH_JOIN_M
+                    for points, _ in (lows or ())):
+                continue
+            tangent = edge[1] - edge[0]
+            normal = np.array([-tangent[1], tangent[0]]) / max(np.linalg.norm(tangent), 1e-12)
+            depth = (line - edge[0]) @ normal
+            if depth[0] < -roadsmod.APPROACH_JOIN_M:
+                continue
+            outside = np.flatnonzero(depth < min(0., depth[0]))
+            if not len(outside):
+                continue
+            j = outside[0]
+            if j == 0 or (line[j-1] - line[j]) @ inward <= 0:
+                continue
+            f = np.clip(depth[j-1] / (depth[j-1] - depth[j]), 0., 1.)
+            crossing = line[j-1] + f * (line[j] - line[j-1])
+            if np.linalg.norm(crossing - centre) > roadsmod.APPROACH_JOIN_M:
+                continue
+            # A part ending across the hill can approach another portal later in
+            # its course. Only its terminal stretch can be the mapped connection.
+            run = np.linalg.norm(np.diff(line[:j], axis=0), axis=1).sum()
+            if run > roadsmod.PORTAL_EXTEND_MAX_M + roadsmod.APPROACH_JOIN_M:
+                continue
+            score = (distance, np.linalg.norm(crossing - centre))
+            if best is None or score < best[0]:
+                best = score, edge, centre, height, j, f, portal_key
+        if best is None:
+            continue
+        _, edge, centre, height, j, fraction, portal_key = best
+        step = -1 if end else 1
+        z = plan.z[::step]
+        # End the actual plan on the floor even when a portal was extended into
+        # its approach. Its old end, under the roof, owns no terrain.
+        if np.linalg.norm(line[j]-centre) <= 1e-8 and j+1 < len(line):
+            j += 1
+            fraction = 0.
+        if np.linalg.norm(line[j]-centre) <= 1e-8:
+            continue
+        plan.xy = np.vstack([centre, line[j:]])[::step].copy()
+        plan.z = np.r_[height, z[j:]][::step].copy()
+        if plan.bank is not None:
+            bank = plan.bank[::step]
+            terminal = (1.-fraction)*bank[j-1] + fraction*bank[j]
+            plan.bank = np.r_[terminal, bank[j:]][::step].copy()
+        if plan.cut is not None:
+            plan.cut = plan.cut[::step][j-1:][::step].copy()
+        plan.portals[end] = edge
+        plan.portal_keys[end] = portal_key
+        plan.free = tuple(False if i == end else v for i, v in enumerate(plan.free))
+        plan.abut = tuple(False if i == end else v for i, v in enumerate(plan.abut))
+        plan.under = tuple(False if i == end else v for i, v in enumerate(plan.under))
+        plan.beyond = tuple(None if i == end else v for i, v in enumerate(plan.beyond))
 
 
 class _Tunnels:
@@ -25,7 +126,7 @@ class _Tunnels:
         for i in range(len(feats)):
             if ts[i] is None:
                 continue
-            for j, ring in enumerate(roadsmod.tunnel_parts(feats, i)):
+            for j, ring in enumerate(roadsmod.tunnel_parts(feats, i, self.urban, self.widths)):
                 ll = np.asarray(ring, np.float64)
                 if len(ll) >= 2:
                     e, n, _ = self.frame.geodetic_to_enu(ll[[0, -1], 1], ll[[0, -1], 0], 0.0)
@@ -52,7 +153,8 @@ class _Tunnels:
             md = self.md
             t = roadsmod.TunnelProfiles(self.frame, lambda key: md.cell(key, layers=("roads",), kind="demand")
                                         .layers.get("roads"), self.elev)
-            t.wet = self.wet
+            t.urban, t.widths, t.wet = self.urban, self.widths, self.wet
+            t.parts_of = lambda feats, i: roadsmod.tunnel_parts(feats, i, self.urban, self.widths)
             self._chains = t
         return self._chains
 
@@ -88,7 +190,7 @@ class _Tunnels:
                     out.append((fid, spec, xy, h, kind))
         return out
 
-    def _portal_lows(self, parts, key, portals):
+    def _portal_lows(self, parts, key, portals, neighbours=None):
         """[(line (m, 2), heights (m,))] in the frame: the hulls (roads.approach_floor) over the approaches of the
         tunnels that cell key's ground parts ([(lonlat, spec)]) lead out of (a tunnel part in the map cell of a part's
         end with a portal there; another cell's only where the approach could reach into this one), on the ungraded
@@ -104,24 +206,27 @@ class _Tunnels:
                                 np.maximum(box[1] - exy[:, 1], exy[:, 1] - box[3]))
             near = out_by <= reach
             ends, exy = ends[near], exy[near]
-        out = []
+        out = {}
         if not len(ends):
             return out
         for ck in {str(c): c for c in mapcells.cells_of(ends[:, 1], ends[:, 0])}.values():
             for fid, j, ring, spec, pxy in self._tunnels_of(ck):
-                if np.hypot(*(exy[:, None, :] - pxy[None]).transpose(2, 0, 1)).min() <= roadsmod.APPROACH_JOIN_M:
+                if np.hypot(*(exy[:, None, :] - pxy[None]).transpose(2, 0, 1)).min() <= roadsmod.PORTAL_EXTEND_MAX_M + roadsmod.APPROACH_JOIN_M:
+                    if neighbours is not None and ck != key:
+                        neighbours.add(ck)
                     view = self._tunnel_view()
                     cs = getattr(view, "cs", None)
                     store = cs.store_at(ring[0][1], ring[0][0]) if cs is not None else view
                     part = (fid, j)
                     profiles, heights = store.approach_facts(part, ring)
-                    for ll, height in zip((ring[0], ring[-1]), heights):
-                        if height is not None:
-                            portals[tuple(ll[:2])] = height
-                    for points in profiles:
+                    for ll, terminal in zip((ring[0], ring[-1]), heights):
+                        if terminal is not None:
+                            owner, height = terminal
+                            portals[owner, tuple(ll[:2])] = height
+                    for owner, points in profiles:
                         lat, lon, h = np.asarray(points).T
                         e, n, _ = self.frame.geodetic_to_enu(lat, lon, 0.)
-                        out.append((np.c_[e, n], h))
+                        out.setdefault(owner, []).append((np.c_[e, n], h))
         return out
 
     def _decks_over_tunnels(self, feats, ts):
@@ -142,11 +247,8 @@ class _Tunnels:
         return lines, halves
 
     def _covered_tunnels(self, feats):
-        """[(xy, half width)] of the tunnels' covered sections (not open roads): the grading leaves the ground over
-        them as it is (apply): the approaches' grading reached up to T_MAX past a portal and cut a park bridge's soil
-        down under its arch's vault, the terrain then cut away over it."""
-        return [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, kind in _twin_trimmed(self._tunnel_sections(feats))
-                if kind]
+        """Plan-view outlines of the actual covered vaults in this cell."""
+        return tunnel_boundaries(self._tunnel_sections(feats))[1]
 
     def _open_tunnels(self, feats):
         """(fid, Plan) of the tunnels' open sections (roads.TUNNEL_OPEN_COVER): the ground graded to the road's floor

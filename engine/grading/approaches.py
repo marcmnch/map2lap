@@ -62,7 +62,8 @@ class _Approaches:
                     add = a if add is None else np.maximum(add, a)
             if add is not None:
                 np_ = Plan(p.xy, p.z + add, p.half, p.abut, p.cut, p.road_half)
-                np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
+                np_.rid, np_.max_wall, np_.bank, np_.portals = p.rid, p.max_wall, p.bank, list(p.portals)
+                np_.portal_keys = list(p.portal_keys)
                 np_.free = getattr(p, "free", (False, False))
                 np_.under = getattr(p, "under", (False, False))
                 np_.beyond = getattr(p, "beyond", (None, None))
@@ -232,7 +233,8 @@ class _Approaches:
             offset = np.zeros(len(near))        # (past the box: the plan's piece there is another cell's)
             offset[near] = got
             np_ = Plan(p.xy, np.asarray(p.z) + offset, p.half, p.abut, p.cut, p.road_half)
-            np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
+            np_.rid, np_.max_wall, np_.bank, np_.portals = p.rid, p.max_wall, p.bank, list(p.portals)
+            np_.portal_keys = list(p.portal_keys)
             np_.free = getattr(p, "free", (False, False))
             np_.under = getattr(p, "under", (False, False))
             np_.beyond = getattr(p, "beyond", (None, None))
