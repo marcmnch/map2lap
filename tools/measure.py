@@ -9,8 +9,9 @@ on the line and across at -2..+2 m (per lane the surface closest to the previous
   (second difference: a slope doesn't count, a step does), -2..+2 m.
 - Across the carriageway: its whole width (the visible asphalt or deck around the line, up to WIDTH_MAX_M each side),
   where the driving surface under it lies more than EDGE_M off a straight line across (one side sunk or raised).
-- Ground over a deck: terrain points standing more than OVER_DECK_M above a deck over them, anywhere along the route: the
-  car rides the terrain there, a bump the deck's own shape doesn't show.
+- Ground over a deck: terrain points standing more than OVER_DECK_M above a deck over them, on the carriageway along the
+  route: the car rides the terrain there, a bump the deck's own shape doesn't show. The deck's outer rim behind its
+  parapet, where a hillside meets it, is beside the road.
 - Not road under the line: metres where the surface under the line is not a 1ROAD_ object (grip and sound come from
   its prefix: the asphalt seen on the ground is only its texture). A dirt road's 1GRAVEL is right; a paved road's
   1GRASS is a fault (Auckland's motorway once drove as grass under its painted asphalt).
@@ -189,9 +190,10 @@ def _in_box(t, box):
 
 
 def _across(T3, D, P3, px, pz, nx, nz, h):
-    """Per metre the carriageway's surface off a straight line across it (m, the largest) and its width (m): the
-    visible carriageway's points around the line (a gap of one point bridged), the driving surface under each (the
-    one closest to the visible one), a least-squares line through them."""
+    """Per metre the carriageway's surface off a straight line across it (m, the largest), its width (m) and its outermost
+    points (m across the line, + along the normal nx, nz; 0 where none): the visible carriageway's points around the line
+    (a gap of one point bridged), the driving surface under each (the one closest to the visible one), a least-squares
+    line through them."""
     offs = np.arange(-WIDTH_MAX_M, WIDTH_MAX_M + 1e-9, WIDTH_STEP_M)
     c = int(np.flatnonzero(np.abs(offs) < 1e-9)[0])
     qx = (px[:, None] + nx[:, None] * offs[None]).ravel()
@@ -199,7 +201,7 @@ def _across(T3, D, P3, px, pz, nx, nz, h):
     vis = _heights(P3, np.zeros(len(P3), bool), qx, qz) if len(P3) else [(np.zeros(0), None)] * len(qx)
     drv = _heights(T3, D, qx, qz)
     n, m = len(px), len(offs)
-    warp, width = np.zeros(n), np.zeros(n)
+    warp, width, lo, hi = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
     for i in range(n):
         if np.isnan(h[i]):
             continue
@@ -224,7 +226,8 @@ def _across(T3, D, P3, px, pz, nx, nz, h):
         fit = np.polyval(np.polyfit(offs[k], z[k], 1), offs[k])
         warp[i] = float(np.abs(z[k] - fit).max())
         width[i] = float(offs[b] - offs[a])
-    return warp, width
+        lo[i], hi[i] = offs[a], offs[b]
+    return warp, width, lo, hi
 
 
 def _heights(T3, D, qx, qz):
@@ -318,16 +321,26 @@ def over_deck(points, T3):
     return np.array(out, np.float64).reshape(-1, 4)
 
 
-def over_deck_spots(rows, rx, rz, ss, s0=None, s1=None, gap=OVER_DECK_GAP_M):
+def over_deck_spots(rows, rx, rz, ss, s0=None, s1=None, gap=OVER_DECK_GAP_M, across=None):
     """over_deck's rows by place on the route (points (rx, rz) at metres ss): [{"from", "to", "n", "over", "at", "off"}], a
     spot per run of points with less than gap m between them, within s0..s1. "over": its highest (m), at "at" m, "off" m
-    off the line. Pure."""
+    off the line. across (nx, nz, lo, hi per route point: _across' normal and carriageway): only the rows strictly
+    between its outermost points count. Pure."""
     if not len(rows):
         return []
     d = np.hypot(rows[:, 0, None] - rx[None], rows[:, 1, None] - rz[None])
     k = d.argmin(1)
     s, off = ss[k], d[np.arange(len(rows)), k]
     keep = (s >= (-np.inf if s0 is None else s0)) & (s <= (np.inf if s1 is None else s1)) & (off <= WIDTH_MAX_M)
+    if across is not None:
+        # A hillside meets a deck's side at its outer rim, behind the parapet, often higher than the deck: there it
+        # stands beside the road, not over it (Heiligenblut: 346 of 353 points, all 3.6-3.7 m off the line). The rim
+        # lies beyond the carriageway's outermost points (WIDTH_STEP_M apart), so a point on it is outside them.
+        nx, nz, lo, hi = across
+        ex, ez = rows[:, 0] - rx[k], rows[:, 1] - rz[k]
+        side, along = ex * nx[k] + ez * nz[k], ex * nz[k] - ez * nx[k]
+        step = float(np.diff(ss).max()) if len(ss) > 1 else 1.0      # (past the route's ends: not this route point's)
+        keep &= (np.abs(along) <= step) & (side > lo[k] + 1e-3) & (side < hi[k] - 1e-3)
     s, off, over = s[keep], off[keep], rows[keep, 2]
     order = np.argsort(s)
     s, off, over = s[order], off[order], over[order]
@@ -405,14 +418,13 @@ def report_walls(track):
               f"{float(np.hypot(route[k, 0] - x, route[k, 1] - z)):.1f} m off the line")
 
 
-def _ground_over_deck(points, T3, D, route, S, s0, s1):
+def _ground_over_deck(points, T3, D, ss, px, pz, across):
     """over_deck_spots of the terrain's vertices points (n, 3: its `*_ground_*` objects' alone: a bridge's parapets count among the
-    driving surfaces too, 80 cm over its deck) over the decks among the surfaces T3 (deck flags D) along route (metres S)."""
+    driving surfaces too, 80 cm over its deck) over the decks among the surfaces T3 (deck flags D), on the carriageway
+    along the route's metres ss (points px, pz; across: over_deck_spots')."""
     if not D.any():
         return []
-    ss = np.arange(0.0, S[-1], 0.5)
-    return over_deck_spots(over_deck(points, T3[D]), np.interp(ss, S, route[:, 0]), np.interp(ss, S, route[:, 1]), ss,
-                           s0, s1)
+    return over_deck_spots(over_deck(points, T3[D]), px, pz, ss, across=across)
 
 
 def names_at(T3, N, qx, qz, near):
@@ -591,9 +603,9 @@ def measure(track, start=None, end=None):
     gs = np.zeros(n)                                    # per metre the strongest G of the lanes
     gs[2:-2] = np.nan_to_num(np.abs(H[:, 4:] - 2 * H[:, 2:-2] + H[:, :-4])).max(0) / 4.0 * V ** 2 / 9.81
     edge = np.nan_to_num(np.abs(np.diff(H, 2, axis=0))).max(0) > EDGE_M
-    warp, width = _across(T3, D, paint, px, pz, nx, nz, h)
+    warp, width, lo, hi = _across(T3, D, paint, px, pz, nx, nz, h)
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
-    spots = _ground_over_deck(terrain, T3, D, route, S, start, end)
+    spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]
     return {"off_road_m": sum(1 for k in kind if k and k != ROAD),
             "_off_road": [(a, b, v) for a, b, v in runs(ss, kind) if v and v != ROAD],"over_deck_spots": len(spots), "max_over_deck": round(max((u["over"] for u in spots), default=0.0), 3),

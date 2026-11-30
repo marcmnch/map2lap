@@ -538,6 +538,16 @@ class OverDeckTest(unittest.TestCase):
         ss = np.arange(0.0, 400.0, 0.5)
         self.assertEqual([u["from"] for u in measure.over_deck_spots(rows, ss, np.zeros(len(ss)), ss, 250.0, 350.0)], [300.0])
 
+    def test_only_ground_on_the_carriageway_counts_not_on_the_decks_rim_behind_its_parapet(self):
+        # A hillside meets a deck's side at its outer rim, higher than the deck (Heiligenblut: 346 of 353 points, 3.6 m
+        # off the line). Ground over the carriageway itself counts, on either side of the line.
+        ss = np.arange(0.0, 40.0, 1.0)
+        n = len(ss)
+        across = (np.zeros(n), np.ones(n), np.full(n, -3.5), np.full(n, 3.5))     # (route along x: normal +z)
+        rows = np.array([[10.0, 3.7, 0.9, 0.0], [12.0, -3.5, 0.5, 0.0], [20.0, 1.0, 0.12, 0.0], [30.0, -2.0, 0.3, 0.0]])
+        got = measure.over_deck_spots(rows, ss, np.zeros(n), ss, gap=5.0, across=across)
+        self.assertEqual([(u["from"], u["over"]) for u in got], [(20.0, 0.12), (30.0, 0.3)])
+
 
 class MeasureBuildOptionsTest(unittest.TestCase):
     def test_test_track_build_uses_the_new_track_tree_default(self):
