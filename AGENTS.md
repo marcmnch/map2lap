@@ -37,6 +37,9 @@ Read only the references needed for the task; the topic guides link to their imp
 - Failures there before are in `KNOWN` of `tools/check.py`, each with its reason; any other failure fails the check.
 - Once per clone: `git config core.hooksPath .githooks`; a commit with Python changes then runs `check.py --fast`.
 - Regression checks use only the tracks in `tools/test_tracks.json`. A new spot gets a new short track there.
+- Show a fix soonest: first `measure.py <the track it is about> --install` (one run builds, installs and measures it);
+  then the other tracks with `--all --install` and `--long --install` in the background, compared with the last
+  `tools\compare_parts.py` snapshot. Rebuild a "before" only where an unexpected place differs.
 - `measure.py` numbers point at places. Whether a road drives better or worse is decided by driving it in AC.
 
 ## Build safety
