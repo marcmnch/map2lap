@@ -201,6 +201,13 @@ TRIM_GAP_M = 0.05                   # ... each slab ends this short of halfway b
 # centre distance says nothing about their sides, and 0.3 m stays.
 TRIM_ALONG_COS = 0.7
 TRIM_MERGED_COS = 0.85
+# Another road's ground carriageway beside a deck (trim_overlaps ground=) never merges with it: the deck's slab stands
+# in its lanes as soon as the deck is not under its surface (Guillaumes-Daluis: the side bridge starting in the junction
+# past the main bridge's end, 4 cm over the main road, its corner 0.7 m from its line). The ground's height is its
+# centre line's; its own cross slope puts its edge some cm off that (2.5 % over 2 m: 5 cm), so a deck within that
+# under it still stands in its lanes.
+TRIM_GROUND_UNDER_M = 0.05
+ROAD_JOIN_M = 0.05      # m: a deck's mapped end and a ground road's end this close are one map node (both from it in the frame)
 
 
 def part_ends(points):
@@ -228,22 +235,38 @@ def _continuation(a, b, mid, near, width):
     return mask
 
 
-def trim_overlaps(rb, context=()):
+def trim_overlaps(rb, context=(), ground=()):
     """The deck ribbons rb ([(ribbon, chunk)]: ribbons()' (left, right, v, m, layer, z) of "fixed" decks) with each
     edge pulled in where another deck (rb's or the context's, the decks around the tile: the same trim in every tile)
     overlaps it in plan at a height TRIM_DZ apart: both end halfway between their centre lines (a gore; a parapet on the
     higher one from PARAPET_COVER_DZ apart), each road on its own surface, instead of the higher one's side standing in
     the lower one's lanes, and a car on the lower one's line riding the higher one's slab until it ends: a
     US-101 exit ramp diverging downhill under its mainline's 18.8 m deck put that deck's edge 0.9 m from the ramp's
-    centre, and an AI car drove into it at 29 mph (Los Angeles). Pure."""
+    centre, and an AI car drove into it at 29 mph (Los Angeles). ground: [(ribbon, chunk)] of other roads' ground
+    carriageways (_ground_carriageways, their chunks' "fid" the road's id): only the deck ends halfway, where it lies
+    beside one and not under it (TRIM_GROUND_UNDER_M), never against its own road or one going on from its end. Pure."""
     if not rb:
         return rb
-    others = []                         # (owner, centre (k, 2), half width (k,), z (k,))
+    others = []                         # (owner, centre (k, 2), half width (k,), z (k,), chunk, on the ground)
     for n, ((left, right, v, m, layer, z), c) in enumerate(list(rb) + list(context)):
         if z is None:
             continue
         others.append((c.get("fid", ("n", n)), (left + right) / 2, np.hypot(*(left - right).T) / 2,
-                       np.asarray(z, np.float64), c))
+                       np.asarray(z, np.float64), c, False))
+    piece_ends = {}                     # a ground road's piece ends: one another piece of it goes on from is no end
+    for n, ((left, right, v, m, layer, z), c) in enumerate(ground):
+        if z is None or len(left) < 2:
+            continue
+        mid = (left + right) / 2
+        owner = c.get("fid", ("g", n))
+        others.append((owner, mid, np.hypot(*(left - right).T) / 2, np.asarray(z, np.float64), c, True))
+        piece_ends.setdefault(owner, []).extend((mid[0], mid[-1]))
+
+    def goes_on(owner, p):
+        return sum(np.linalg.norm(e - p) <= 0.01 for e in piece_ends.get(owner, ())) > 1
+    # A ground road going on from a deck's end is its approach, whatever its id: a bridge mapped as a way of its own,
+    # its approach curving back beside it in a hairpin (Heiligenblut), stays whole.
+    road_ends = {o: [e for e in ends if not goes_on(o, e)] for o, ends in piece_ends.items()}
     out = []
     for n, ((left, right, v, m, layer, z), c) in enumerate(rb):
         if z is None or c.get("floor_rows"):
@@ -255,8 +278,10 @@ def trim_overlaps(rb, context=()):
         u = (left - right) / np.maximum(2 * hw, 1e-9)[:, None]       # unit left
         tl, tr = np.zeros(len(mid)), np.zeros(len(mid))
         lo, hi = mid.min(0) - hw.max() - 30.0, mid.max(0) + hw.max() + 30.0
-        for owner, om, ohw, oz, other in others:
-            if owner == own or len(om) < 2:
+        approaches = {o for o, ends in road_ends.items()
+                      if any(np.linalg.norm(e - np.asarray(p[:2])) <= ROAD_JOIN_M for e in ends for p in c.get("ends", ()))}
+        for owner, om, ohw, oz, other, on_ground in others:
+            if owner == own or len(om) < 2 or (on_ground and owner in approaches):
                 continue
             if (om.max(0) < lo).any() or (om.min(0) > hi).any():
                 continue
@@ -277,10 +302,19 @@ def trim_overlaps(rb, context=()):
             opposite = cos < TRIM_OPPOSITE_COS
             # (beside it, not past its end: a row nearest to the other deck's end is a part going on at a bend, 40 degrees
             # on a 5 % ramp 0.2-0.35 m apart 3.5-7 m before the joint, or a deck starting by another's end)
-            past = ((j == 0) & (tj <= 0.0)) | ((j == len(om) - 2) & (tj >= 1.0))
-            beside = (np.abs(cos) >= TRIM_ALONG_COS) & (cos <= TRIM_MERGED_COS) & (dc >= np.maximum(hw, wo)) & ~past
+            first, last = (j == 0) & (tj <= 0.0), (j == len(om) - 2) & (tj >= 1.0)
+            if on_ground:               # (a piece's end where another piece of the road goes on is no end)
+                first &= not goes_on(owner, om[0])
+                last &= not goes_on(owner, om[-1])
+            past = first | last
+            along = (np.abs(cos) >= TRIM_ALONG_COS) & (dc >= np.maximum(hw, wo)) & ~past
             overlap = (dc < hw + wo) & (dz < TRIM_DZ[1]) & (dc > 1e-3)
-            hit = overlap & (dz >= np.where(opposite | beside, TRIM_DZ[0], TRIM_DZ_SAME))
+            if on_ground:
+                overlap &= z - zo > -TRIM_GROUND_UNDER_M
+                hit = overlap & along
+            else:
+                beside = along & (cos <= TRIM_MERGED_COS)
+                hit = overlap & (dz >= np.where(opposite | beside, TRIM_DZ[0], TRIM_DZ_SAME))
             # A row closer in height between two trimmed ones goes with them: left whole, its slab side ran out between
             # theirs (Guillaumes-Daluis: 2.9 cm between rows 5.5-20 cm apart, the side 1.9 m from the main road's line,
             # where the AI line found no room for a car).
@@ -855,7 +889,8 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     test, drawn or not (with the roads painted into the ground the chunks have none). Pure."""
     dch = [c for c in chunks if c.get("deck")]
     cr_all = [(r, c) for r, c in ribbon_pairs(list(context)) if r[5] is not None]
-    rb = trim_overlaps([(r, c) for r, c in ribbon_pairs(dch) if r[5] is not None], cr_all)
+    rb = trim_overlaps([(r, c) for r, c in ribbon_pairs(dch) if r[5] is not None], cr_all,
+                       _ground_carriageways(list(ground)))
     if not rb and not piers and not beams and not pads:
         return None
     low_parapet_decks = set(low_parapet_decks or ())
@@ -1364,7 +1399,8 @@ def parapet_runs(chunks, context=(), _rb=None, ground=(), pads=()):
     if _rb is None:
         dch = [c for c in chunks if c.get("deck")]
         cr_all = [(r, c) for r, c in ribbon_pairs(list(context)) if r[5] is not None]
-        rb = trim_overlaps([(r, c) for r, c in ribbon_pairs(dch) if r[5] is not None], cr_all)
+        rb = trim_overlaps([(r, c) for r, c in ribbon_pairs(dch) if r[5] is not None], cr_all,
+                           _ground_carriageways(list(ground)))
     else:
         rb = _rb
     if not rb:
