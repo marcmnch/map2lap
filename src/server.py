@@ -36,6 +36,7 @@ if __name__ == "__main__":      # (before the engine loads: the python.exe left 
 
 import generator  # noqa: E402
 import numpy as np  # noqa: E402
+import plancache  # noqa: E402  (the engine's: generator put it on the path)
 
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
@@ -106,7 +107,7 @@ def run_build(args, name, clean, started, terrain_cell_m=2, parked_cars=True, tr
 
 
 def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch):
-    code, result, keep = None, None, None
+    code, result, keep, pid = None, None, None, None
     try:
         keep = build_log(name, clean)
         options = {"terrain_cell_m": terrain_cell_m, "parked_cars": parked_cars, "tree_spacing_m": tree_spacing_m, "ground_quality": ground_quality,
@@ -115,7 +116,7 @@ def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spa
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                              errors="replace", env={**named.child_env(), "PYTHONIOENCODING": "utf-8",
                                                     **buildoptions.environment(options)}, **system.GROUP)
-        running["proc"] = p
+        running["proc"], pid = p, p.pid
         os.makedirs(os.path.dirname(MARK), exist_ok=True)
         with open(MARK, "w", encoding="utf-8") as f:
             json.dump({"name": name, "clean": clean, "started": started, "pid": p.pid}, f)
@@ -137,7 +138,7 @@ def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spa
         log(traceback.format_exc())
         if keep:
             keep.write(traceback.format_exc())
-        _tidy_failed(name, clean, started)
+        _tidy_failed(name, clean, started, pid)
         with lock:
             job.update(state="error", error=str(e), ended=time.time())
         _unmark()
@@ -150,7 +151,7 @@ def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spa
         stopped = job["state"] == "stopping"
     if stopped:
         log("Stopped.")
-        tidy(name, clean, started)
+        tidy(name, True, started, pid=pid)      # (its build files too: Stop leaves nothing, kept or not)
         with lock:
             job["state"] = "stopped"
     elif code == 0 and result:
@@ -159,7 +160,7 @@ def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spa
         with lock:
             job.update(state="done", result=result)
     else:
-        _tidy_failed(name, clean, started)
+        _tidy_failed(name, clean, started, pid)
         with lock:
             job.update(state="error", error=f"the generator ended with exit code {code} (see the log)")
     _unmark()
@@ -172,14 +173,17 @@ def _unmark():
         pass
 
 
-def tidy(name, clean, started, say=log):
-    """What an aborted build (Stop, or the server ended halfway) left behind: its temporary data (if set) and a
+def tidy(name, clean, started, say=log, pid=None):
+    """What an aborted build (Stop, or the server ended halfway) left behind: its temporary data (if clean), the plans
+    its processes shared (of build process pid: killed, it never removed them itself, plancache.drop_runs) and a
     half-built track in AC. Half-built: its kn5 is missing or from this build, and its settings (data/map2lap.json,
     written last by the build) are not (AC won't load such a track). An old track the build hadn't touched yet
     (Rebuild before "Writing track folder") stays."""
     work = os.path.join(ROOT, "out", "tracks", name)
     if clean and os.path.isdir(work):
         generator.clean_up(work, say)
+    if pid:
+        plancache.drop_runs(os.path.join(ROOT, "cache"), pid)
     root = os.path.join(settings.ac_path(), "content", "tracks", name)
     info, kn5 = os.path.join(root, mytracks.FILE), os.path.join(root, name + ".kn5")
     done = os.path.exists(info) and os.path.getmtime(info) >= started
@@ -189,11 +193,11 @@ def tidy(name, clean, started, say=log):
         say("Incomplete track removed from AC")
 
 
-def _tidy_failed(name, clean, started):
+def _tidy_failed(name, clean, started, pid=None):
     """A failed build leaves as little as a stopped one (a full disk: the half track and, unless kept, the work folder take the room);
     its own failing changes nothing about what the page says."""
     try:
-        tidy(name, clean, started)
+        tidy(name, clean, started, pid=pid)
     except OSError as e:
         log(f"Could not tidy up: {e}")
 
@@ -211,7 +215,7 @@ def tidy_interrupted():
     if pid and system.is_python(pid):          # (still there: without a server nobody sees it any more)
         system.kill_tree(pid)
         log("Its build process was still running: stopped")
-    tidy(m["name"], m.get("clean", True), m.get("started", 0.0))
+    tidy(m["name"], m.get("clean", True), m.get("started", 0.0), pid=pid)
     _unmark()
     log("Done.")
 

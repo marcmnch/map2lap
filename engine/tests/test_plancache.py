@@ -187,6 +187,17 @@ class OneRunTest(unittest.TestCase):
         self.assertNotIn(plancache.RUN_ENV, os.environ)
         self.assertEqual(os.listdir(os.path.join(self.dir, "plans")), [])
 
+    def test_a_killed_builds_folder_goes_by_its_process(self):
+        # Stop kills the build (taskkill /F): one_run's end never comes, its folder is removed by the build's pid
+        with plancache.one_run(self.dir):
+            mine = os.environ[plancache.RUN_ENV]
+        for run in (mine, "4321_1", "43210_1"):
+            os.makedirs(os.path.join(self.dir, "plans", run, "r11"))
+        self.assertEqual(plancache.drop_runs(self.dir, os.getpid()), 1)
+        self.assertEqual(plancache.drop_runs(self.dir, 4321), 1)
+        self.assertEqual(os.listdir(os.path.join(self.dir, "plans")), ["43210_1"], "another process's run stays")
+        self.assertEqual(plancache.drop_runs(os.path.join(self.dir, "none"), 4321), 0)
+
     def test_a_name_set_by_hand_stays_with_its_folder(self):
         os.environ[plancache.RUN_ENV] = "mine"
         with plancache.one_run(self.dir):

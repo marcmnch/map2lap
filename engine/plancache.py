@@ -56,8 +56,9 @@ def _split(f, g):
 @contextmanager
 def one_run(cache_dir):
     """While it lasts, the processes started share their plans, under a new name: a run's folder doesn't know the code, so
-    the same name after a code change would give the old plans. The folder goes after; one left by a stopped build goes with
-    KEEP_S, at the next. A name set from outside (RUN_ENV) stays, with its folder."""
+    the same name after a code change would give the old plans. The folder goes after; one left by a killed build goes by its
+    pid (drop_runs: the page's Stop), else with KEEP_S, at the next. A name set from outside (RUN_ENV) stays, with its
+    folder."""
     if os.environ.get(RUN_ENV):
         yield
         return
@@ -73,6 +74,19 @@ def one_run(cache_dir):
 
 
 FRAMES = "r11"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
+
+
+def drop_runs(cache_dir, pid):
+    """Remove the run folders under cache_dir that process pid started (one_run names them <pid>_<ns>): a build ended
+    from outside (Stop kills it) never reaches the end of its one_run. Returns how many went."""
+    root = os.path.join(cache_dir, "plans")
+    try:
+        names = [n for n in os.listdir(root) if n.startswith(f"{int(pid)}_")]
+    except OSError:
+        return 0
+    for name in names:
+        shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+    return len(names)
 
 
 def run_dir(cache_dir):
