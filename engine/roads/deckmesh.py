@@ -347,6 +347,14 @@ def pad_inside(pads, xy, shrink=0.3, heights=None):
     return out
 
 
+def _deck_pieces(line, box, spec):
+    """Clip and sample the deck axis or its markings, retaining the solved tunnel joint."""
+    for piece in clip_polyline(line, *box):
+        if not spec.portal_joined:
+            piece = simplify(piece, ztol=SIMPLIFY_Z_M)
+        yield from split(densify(piece))
+
+
 def _deck_chunks(decks, exact, ground_fn=None, banks=None):
     """Deck + line chunks of bridge parts [(fid, spec, pts (k, 3), lon)] clipped to the box `exact`, and their decks
     within DECK_CONTEXT_M of it as "ctx" chunks (not drawn: build_tile's caller hands them to roadmesh.deck).
@@ -394,39 +402,37 @@ def _deck_chunks(decks, exact, ground_fn=None, banks=None):
             n[:, 2] += bq * off
             ch["n"] = n.tolist()
     for i, (fid, spec, pts, lon) in enumerate(decks):
-        for piece in clip_polyline(pts, *wide):
-            for c in split(densify(simplify(piece, ztol=SIMPLIFY_Z_M))):
-                if len(c) >= 2:
-                    ch = _chunk({**_deck_look(spec), "deck": True}, spec.width, c)
-                    tilt(ch, i, pts, True)
-                    ch.update(fixed=True, deck=True, fid=fid, ctx=True, ends=roadmesh.part_ends(pts))
-                    ch['surface_id'] = f'{fid}:{i}'
-                    if spec.depth is not None:
-                        ch["dd"] = round(float(spec.depth), 3)
-                    out.append(ch)
+        for c in _deck_pieces(pts, wide, spec):
+            if len(c) >= 2:
+                ch = _chunk({**_deck_look(spec), "deck": True}, spec.width, c)
+                tilt(ch, i, pts, True)
+                ch.update(fixed=True, deck=True, fid=fid, ctx=True, ends=roadmesh.part_ends(pts))
+                ch['surface_id'] = f'{fid}:{i}'
+                if spec.depth is not None:
+                    ch["dd"] = round(float(spec.depth), 3)
+                out.append(ch)
     for i, (fid, spec, pts, lon) in enumerate(decks):
         lines = [({**_deck_look(spec), "deck": True}, spec.width, pts)]
         for look, w, line in extras(spec, pts, lon):
             if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"]):     # (no ground beside a deck)
                 lines.append((look, w, line))
         for look, w, line in lines:
-            for piece in clip_polyline(line, *exact):
-                for c in split(densify(simplify(piece, ztol=SIMPLIFY_Z_M))):
-                    if len(c) >= 2:
-                        ch = _chunk(look, w, c)
-                        tilt(ch, i, pts, bool(look.get("deck")))
-                        ch["fixed"] = True
-                        ch['surface_id'] = f'{fid}:{i}'
-                        if look.get("deck"):
-                            ch["deck"] = True
-                            attach_rows(ch, c, pts, spec.width / 2 + roadmesh.PARAPET_W,
-                                        banks[i] if banks else None, terminals[i],
-                                        [common.get((i, e)) for e in (0, 1)])
-                            ch["ends"] = roadmesh.part_ends(pts)
-                            ch["fid"] = fid             # (roadmesh.deck: no parapet between parts side by side)
-                            if spec.depth is not None:
-                                ch["dd"] = round(float(spec.depth), 3)      # (roadmesh.deck: its slab and girders)
-                            if abut.get(fid):
-                                ch["abut"] = abut[fid]
-                        out.append(ch)
+            for c in _deck_pieces(line, exact, spec):
+                if len(c) >= 2:
+                    ch = _chunk(look, w, c)
+                    tilt(ch, i, pts, bool(look.get("deck")))
+                    ch["fixed"] = True
+                    ch['surface_id'] = f'{fid}:{i}'
+                    if look.get("deck"):
+                        ch["deck"] = True
+                        attach_rows(ch, c, pts, spec.width / 2 + roadmesh.PARAPET_W,
+                                    banks[i] if banks else None, terminals[i],
+                                    [common.get((i, e)) for e in (0, 1)])
+                        ch["ends"] = roadmesh.part_ends(pts)
+                        ch["fid"] = fid             # (roadmesh.deck: no parapet between parts side by side)
+                        if spec.depth is not None:
+                            ch["dd"] = round(float(spec.depth), 3)      # (roadmesh.deck: its slab and girders)
+                        if abut.get(fid):
+                            ch["abut"] = abut[fid]
+                    out.append(ch)
     return out

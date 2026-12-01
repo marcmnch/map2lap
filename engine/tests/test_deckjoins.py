@@ -389,5 +389,54 @@ class JunctionPadTest(unittest.TestCase):
         self.assertEqual(self.pads(ground_z=22.0)[0][2], [], "on level ground: none")
 
 
+class TunnelDeckJoinTest(unittest.TestCase):
+    def test_shared_node_can_join_different_map_ids_but_not_an_ambiguous_fork(self):
+        import grading
+        bridge = roads.BridgeProfiles(FRAME, lambda key: None, flat_elev)
+        bridge.tunnels = mock.Mock()
+        bridge.tunnels.mouth.return_value = (False, True)
+        xy = np.array([[0., 0.], [10., 0.]])
+        tube = ("t.0#0", None, np.array([[-10., 0.], [0., 0.]]), np.array([20., 21.]), 0.)
+        beside = ("parallel.0#0", None, tube[2] + [0., 1.], tube[3] + 9., 0.)
+        bridge.tunnels.parts.return_value = [tube, beside]
+        self.assertEqual(bridge._portal_ends("bridge", xy), {0: (21. + grading.ROAD_LIFT, .1)})
+        second = ("fork.0#0", None, np.array([[-10., -2.], [0., 0.]]), tube[3] + 2., 0.)
+        bridge.tunnels.parts.return_value.append(second)
+        self.assertEqual(bridge._portal_ends("bridge", xy), {})
+        self.assertEqual(bridge._portal_ends("t", xy), {0: (21. + grading.ROAD_LIFT, .1)})
+
+    def test_connected_floor_sets_the_bridge_height_and_grade_in_either_direction(self):
+        import grading
+
+        # A tunnel leaves the cliff at 5%; the neighbouring bore is higher.
+        for reverse in (False, True):
+            for reverse_tube in (False, True):
+                for coarse in (False, True):
+                    with self.subTest(reverse=reverse, reverse_tube=reverse_tube, coarse=coarse):
+                        line = [(0, 0), (24, 0)]
+                        f = features([line[::-1] if reverse else line], ["secondary"],
+                                     flags=[(0, "is_bridge")], ids=["road"])
+                        bp = roads.BridgeProfiles(FRAME, lambda key: f, flat_elev)
+                        tube = np.array([[-8., 0.], [-4., 0.], [0., 0.]])
+                        levels = FLAT + .05 * tube[:, 0]
+                        step = -1 if reverse_tube else 1
+                        bp.tunnels = mock.Mock()
+                        bp.tunnels.mouth.return_value = (True, True)
+                        bp.tunnels.parts.return_value = [
+                            ("other.0#0", None, tube + [0., 2.], levels + 7., 0.),
+                            ("road.0#0", None, tube[::step], levels[::step], 0.)]
+                        with mock.patch("railways.COARSE_AT", lambda la, lo: coarse):
+                            [(fid, spec, xy, z, lon)] = bp.parts([f], (-32., -32., 32., 32.))
+                        at, near = (-1, -2) if reverse else (0, 1)
+                        self.assertAlmostEqual(z[at], FLAT + grading.ROAD_LIFT, places=5)
+                        self.assertAlmostEqual((z[near]-z[at])/np.linalg.norm(xy[near]-xy[at]), .05, places=4)
+                        chunks = roads._deck_chunks([(fid, spec, np.c_[xy, z], lon)], (-32., -32., 32., 32.))
+                        chunk = next(c for c in chunks if c.get("deck") and not c.get("ctx"))
+                        row = np.array(chunk["n"])
+                        slope = (row[near, 2] - row[at, 2]) / np.linalg.norm(row[near, :2] - row[at, :2])
+                        self.assertAlmostEqual(slope, .05, delta=.001, msg="the exported deck retains the tangent")
+
+
+
 if __name__ == "__main__":
     unittest.main()

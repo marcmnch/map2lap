@@ -135,6 +135,7 @@ def _chain_store(name, cls, elev, setup=None):
 
 
 def _bridge_setup(p):
+    p.tunnels = tunnel_profiles(None, p.frame, None)
     sea = getattr(_s, "sea", None)
     p.wet = sea.depth if sea is not None else None        # (decks clear the water: roads.water_clear)
     p.infra_fn = lambda key: _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get(

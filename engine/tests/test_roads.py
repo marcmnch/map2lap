@@ -1242,6 +1242,15 @@ class ChainResolveTest(unittest.TestCase):
     the pool (its ends then new); the chain is followed on instead of failing (KeyError, a Chicago road tile,
    ), whatever order the set of keys comes in."""
 
+    def test_short_adjacent_decks_are_solved_together(self):
+        lines = [np.array([[0., 0.], [0., 12.]]), np.array([[6.5, 4.], [6.5, 22.]])]
+        spec = type("Spec", (), {"width": 7.0})()
+        pool = {(name, 0): (spec, xy, LAT, 1.0, 2) for name, xy in zip(("a", "b"), lines)}
+        for cls, expected in ((roads.BridgeProfiles, sorted(pool)), (roads.TunnelProfiles, [("a", 0)])):
+            with self.subTest(cls=cls.__name__):
+                profiles = cls(FRAME, lambda key: None, lambda la, lo: np.zeros(np.shape(la)))
+                self.assertEqual(profiles._resolve(("a", 0), pool, {}, set()), expected)
+
     def test_part_grown_by_a_loaded_cell(self):
         spec = type("Spec", (), {"width": 8.0})()
 

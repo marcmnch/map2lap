@@ -18,7 +18,7 @@ from .levels import PORTAL_EXTEND_MAX_M, gallery_parts, ground_parts, tunnel_par
 from .tiles import _along, _chunk, split
 from .walks import clip_polyline, densify, extras, simplify
 from .rows import attach_rows, continuations
-from .decks import CONCRETE_WALL_CLASSES, SECTION_MIN_M, TUNNEL_COVER, UNDER_DECK, _EndJoin, cover_roads, portal_cover
+from .decks import CONCRETE_WALL_CLASSES, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER, UNDER_DECK, _EndJoin, cover_roads, portal_cover
 from .bridges import BridgeProfiles, DECK_STEP
 from .sharedtube import strip_samples, tile_rows, twin_tunnels
 from .deckmesh import _deck_look, _deck_tilt
@@ -477,6 +477,7 @@ class TunnelProfiles(BridgeProfiles):
     parts_of = staticmethod(lambda feats, i: tunnel_parts(feats, i))
     levels_of = staticmethod(lambda feats, i: [-1.0] * len(tunnel_parts(feats, i)))
     END_JOINS = False
+    BESIDE_STEP_M = STACK_STEP_M
 
     def _structure(self, chain):                # (no truss over a tunnel)
         return [], []

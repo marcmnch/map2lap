@@ -8,14 +8,14 @@ import mapcells
 import mapgeom
 import roadmesh
 
-from .style import log
+from .style import SIMPLIFY_Z_M, log
 from .specs import road_specs
 from .levels import bridge_levels, bridge_parts, bridge_specs, ground_parts
 from .tiles import box_owns
-from .walks import densify
+from .walks import densify, simplify
 from .decks import (
     AT_GRADE_M, AT_GRADE_REACH_M, BRIDGE_HEADROOM_MARGIN_M, DECK_CLEAR, DECK_CLEAR_REACH_M, DECK_DESIGN_GRADE,
-    DECK_MAX_GRADE, DECK_ROAD_CLEAR, DECK_ROAD_HALF, MERGE_TOUCH_M, MIN_BRIDGE_HEADROOM_M, PIN_M, _EndJoin, _deck_beside,
+    DECK_MAX_GRADE, DECK_ROAD_CLEAR, DECK_ROAD_HALF, END_JOIN_COS, MERGE_TOUCH_M, MIN_BRIDGE_HEADROOM_M, PIN_M, _EndJoin, _deck_beside,
     _deck_crossings, _dedupe, _end_joins, _end_ons, _ground_pins, _joined_lines, bridge_profile_mode, deck_profile,
     water_clear
 )
@@ -125,6 +125,34 @@ def tangent_profile(s, z0, zL, g0, gL):
     t = s / L
     return ((2 * t ** 3 - 3 * t ** 2 + 1) * z0 + (t ** 3 - 2 * t ** 2 + t) * L * g0 + (-2 * t ** 3 + 3 * t ** 2) * zL
             + (t ** 3 - t ** 2) * L * gL)
+
+
+def _match_portal_rows(xy, z, joints):
+    """Match the first physical deck segment to each connected tunnel floor. Pure."""
+    s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    # One short face carries the actual tangent: the chord of the first 4 m
+    # of a cubic otherwise starts at a different grade than the tunnel floor.
+    supports = {e: min(1., abs(s[1 if e == 0 else -2] - s[e]) / 3.) for e in joints}
+    stations = np.unique(np.r_[s, [s[e] + (d if e == 0 else -d) for e, d in supports.items()]])
+    axis = np.column_stack([np.interp(stations, s, coord) for coord in xy.T])
+    profile = np.interp(stations, s, z)
+    for end, (height, grade) in joints.items():
+        sign = 1 if end == 0 else -1
+        dist = sign * (stations - s[end])
+        reach = min(TANGENT_END_M, s[-1] / len(joints))
+        d = supports[end]
+        if d <= 0 or reach <= d:
+            continue
+        # Fade the height and grade corrections into the solved deck. The other
+        # end and, on a long bridge, the span over crossings retain their profile.
+        g = (z[1] - z[0]) / (s[1] - s[0]) if end == 0 else (z[-1] - z[-2]) / (s[-1] - s[-2])
+        delta = (grade - g) * sign
+        short = dist <= d + 1e-9
+        profile[short] = height + sign * grade * dist[short]
+        blend = (dist > d + 1e-9) & (dist < reach)
+        u = (dist[blend] - d) / (reach - d)
+        profile[blend] += (1-u)**2 * ((1+2*u)*(height-z[end]+delta*d) + u*(reach-d)*delta)
+    return axis, profile
 
 
 def _deck_key(xy):
@@ -574,6 +602,7 @@ class BridgeProfiles:
             return cache[str(key)]
 
     END_JOINS = True        # (TunnelProfiles: none)
+    BESIDE_STEP_M = DECK_STEP  # Sample every 4 m so even a short bridge can register two overlapping rows.
 
     def _end_joins_of(self, lines, halves, ground, levels=None):
         """_end_joins of deck lines with the ground roads of ground ({(fid, "g"): lines}); [] for tunnels."""
@@ -620,7 +649,7 @@ class BridgeProfiles:
                 crossing.setdefault(keys[b], set()).add(keys[a])
             # and side by side / one over the other (solved apart, the Queensboro Bridge's two upper roadways met at
             # a 0.5 m step and its tiles' decks at different heights stood as blocks in the lanes)
-            for a, b in _deck_beside([pool[k][1] for k in keys], [pool[k][0].width for k in keys]):
+            for a, b in _deck_beside([pool[k][1] for k in keys], [pool[k][0].width for k in keys], self.BESIDE_STEP_M):
                 crossing.setdefault(keys[a], set()).add(keys[b])
                 crossing.setdefault(keys[b], set()).add(keys[a])
             # and a free end joining another part's end (_end_joins): solved as one
@@ -657,8 +686,62 @@ class BridgeProfiles:
             if not grew:
                 return sorted(comp)
 
+    tunnels = None  # canonical tunnel profiles in this bridge solver's frame
+
+    def _portal_ends(self, owner, xy):
+        """Mapped portal joints at the ends of this bridge: height and grade along its line."""
+        if self.tunnels is None:
+            return {}
+        import grading
+        joints = {}
+        for at, near in ((0, 1), (-1, -2)):
+            p = xy[at, :2]
+            inward = xy[near, :2] - p
+            inward = inward / max(np.linalg.norm(inward), 1e-12)
+            lat, lon, _ = self.frame.enu_to_geodetic(*p, 0.)
+            cell = self.cell_fn(mapcells.cell_of(float(lat), float(lon)))
+            # Allow centimetre rounding between chain frames at a shared map node.
+            # A search across the carriageway could pick the neighbouring bore.
+            tol = 0.10
+            box = (*(p - tol), *(p + tol))
+            choices = []
+            for fid, _, axis, floor, _ in self.tunnels.parts([cell], box):
+                for mouth, end, behind in zip(self.tunnels.mouth(fid), (0, -1), (1, -2)):
+                    if not mouth or np.linalg.norm(axis[end, :2] - p) > tol:
+                        continue
+                    # The car follows the exported floor faces between retained vertices.
+                    face = simplify(np.column_stack((axis[:, :2], floor)), ztol=SIMPLIFY_Z_M)
+                    leg = face[end, :2] - face[behind, :2]
+                    length = np.linalg.norm(leg)
+                    if length <= 0 or not np.isfinite(floor[[end, behind]]).all():
+                        continue
+                    along = float(leg @ inward / length)
+                    if along <= 0:  # the tunnel must continue out onto the bridge
+                        continue
+                    same = fid.rsplit("#", 1)[0].rsplit(".", 1)[0] == owner
+                    if same or along >= END_JOIN_COS:
+                        grade = float((face[end, 2] - face[behind, 2]) / length) * along
+                        choices.append((same, float(floor[end]) + grading.ROAD_LIFT, grade if at == 0 else -grade))
+            preferred = [c for c in choices if c[0]] or choices
+            if len(preferred) == 1:
+                joints[at] = preferred[0][1:]
+        return joints
+
     def _solve(self, comp, pool, ground):
-        """(deck heights of the chain comp (keys of pool), m of slab and girders under its road: deck_depth)."""
+        """Deck profiles and depth, with the actual driving surface at shared tunnel ends."""
+        joints = [self._portal_ends(k[0], pool[k][1]) for k in comp]
+        zs, depth = self._deck_solution(comp, pool, ground, joints)
+        for i, key in enumerate(comp):
+            if not joints[i]:
+                continue
+            spec, xy, *rest = pool[key]
+            axis, zs[i] = _match_portal_rows(xy, zs[i], joints[i])
+            if _is_simple(self.frame, xy):
+                _simple_add(self.frame, [axis])
+            pool[key] = (spec._replace(portal_joined=True), axis, *rest)
+        return zs, depth
+
+    def _deck_solution(self, comp, pool, ground, joints):
         lines = [pool[k][1] for k in comp]
         # (solved with its free ends that join another part's moved onto those joints: _end_joins; the heights are
         # per point, so the parts keep their own lines)
@@ -732,7 +815,7 @@ class BridgeProfiles:
         _simple_add(self.frame, _tilting_parts(lines, zs, [pool[k][0].width for k in comp]))
         simple = _simple_chain(lines)           # (a single deck or a twin bridge only)
         if head is not None and simple:     # on lidar: meeting its approaches' grades
-            zs, laid = self._tangent(lines, zs, required + rails + water, deck_road_clear(depth, head))
+            zs, laid = self._tangent(lines, zs, required + rails + water, deck_road_clear(depth, head), joints)
             # a part laid between its real ends at their grades keeps that: a measured profile eased between them
             # (other data, another height reference) only humps it
             if all(laid):
@@ -840,7 +923,7 @@ class BridgeProfiles:
             out.append(zz)
         return out
 
-    def _tangent(self, lines, zs, crossings=(), clear=DECK_ROAD_CLEAR):
+    def _tangent(self, lines, zs, crossings=(), clear=DECK_ROAD_CLEAR, joints=()):
         """(zs with each part whose both ends are abutments (no other part ends there, the graded ground at the end
         within DECK_BANK_ON_M of it) laid as tangent_profile between its ends: their heights kept, the grade of the
         road leading onto each end (TANGENT_AT_M past it) taken, lifted over what it must clear (_deck_needs of
@@ -868,7 +951,7 @@ class BridgeProfiles:
                     break
                 f = xy[1] - xy[0] if e == 0 else xy[-1] - xy[-2]
                 f = f / max(float(np.hypot(*f)), 1e-9)
-                got = self._road_end(xy[e], f)
+                got = (joints[k].get(e) if joints else None) or self._road_end(xy[e], f)
                 if got is not None:
                     z[e] = got[0]
                     grades.append(got[1])

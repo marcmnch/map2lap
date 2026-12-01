@@ -79,6 +79,9 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   The pieces inside the new bore belong to its floor. Grading, asphalt and markings use the remaining
   approach from the same endpoint. A fork ends the search. Floor and approach meshes identify the
   portal by tunnel section and end, including separate carriageways in a shared bore.
+- Where a bridge continues directly from a mapped tunnel mouth, its first driving segment
+  meets the tunnel floor at the floor's finished height and grade. Either end can be the join.
+  The connected carriageway supplies the profile, including at parallel bores and forks.
 - The shared tunnel profile supplies the floor and its approach heights. The exported end row carries
   the road width, height and bank into the terrain cut at the portal.
   Near a portal, longitudinal smoothing follows uniquely connected ground sections across map feature and cell boundaries.
