@@ -53,6 +53,20 @@ class CurveProfile(unittest.TestCase):
         self.assertAlmostEqual(zs[0][0], 10.0, places=6)
         self.assertAlmostEqual(zs[0][-1], 10.0, places=6)
 
+    def test_a_ramp_steeper_than_the_cap_runs_down_between_its_abutments(self):
+        # Guillaumes-Daluis' side bridge: 3.3 m down in 20 m from the junction on the main bridge into the gorge, a road at
+        # grade at each end, the ground at the road's height for 4 m past the upper end. Held to 6 % from each abutment,
+        # the curve lay 2 m under that ground; lifted back over it, the deck stood 0.39 m over the upper abutment 1 m past
+        # it and fell 56 % onto the lower one. (Rounding the lift over the ground's shelf still leaves 0.11 m.)
+        ln = line(0, 20, step=1.0)
+        ground = lambda xy: np.interp(np.asarray(xy)[:, 0], [-12, 0, 2, 3, 4, 5, 6, 19, 20, 32],  # noqa: E731
+                                      [799.44, 799.6, 799.58, 799.37, 799.29, 798.0, 795.66, 795.9, 796.3, 796.0])
+        zs = roads.deck_curve([ln], ground, crossings=[(0, 0.0, 799.6), (0, 20.0, 796.3)])
+        self.assertAlmostEqual(zs[0][0], 799.6, places=6)
+        self.assertAlmostEqual(zs[0][-1], 796.3, places=6)
+        self.assertLess(float(np.max(zs[0])), 799.6 + 0.15, msg=np.round(zs[0], 3))
+        self.assertLess(float(np.max(np.abs(np.diff(zs[0])))), 0.25, msg=np.round(zs[0], 3))
+
     def test_not_two_flat_pieces(self):
         # the legacy deck: flat ground, one road under the middle: flat, then a 5 % tent. The curve deck
         # climbs from the abutments: no stretch of more than 30 m stays within 0.2 m of the abutment

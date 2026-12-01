@@ -710,16 +710,26 @@ def _chord(s, g, need, z0, zL, g0, gL, max_grade, cap=None):
     return z
 
 
+def _held_grade(max_grade, z0, zL, L):
+    """The grade a deck is held to from its abutments: max_grade (None: DECK_MAX_GRADE), or the grade between the
+    abutments where that is steeper. Pure.
+
+    A ramp falling 3.3 m in 20 m from a junction into a gorge (Guillaumes-Daluis' side bridge) cannot hold 6 %: a cap
+    at 6 % from its lower abutment stood 2.1 m under the upper one, and the curve, kept on both abutments, overshot
+    that one by 0.39 m a metre past it."""
+    return max(DECK_MAX_GRADE if max_grade is None else max_grade, abs(zL - z0) / max(L, 1e-9))
+
+
 def curve_profile(s, g, req, z0, zL, g0=0.0, gL=0.0, max_grade=None, lift=None, iters=20, cap=None):
     """One deck line's heights on a uniform grid s (0..L): from z0 to zL (the abutments), meeting the
     approach grades g0 (dz/ds just before s=0) and gL (just after L); at least req (the clearances) where
-    the grade cap lets it, reached and left at DECK_DESIGN_GRADE (no steeper than max_grade from either end), joined by parabolic
-    vertical curves; never below g + lift nor the straight line between the abutments; under cap (m, per point: a
-    junction at grade's) where given. Pure."""
-    max_grade = DECK_MAX_GRADE if max_grade is None else max_grade
+    the grade cap lets it, reached and left at DECK_DESIGN_GRADE (no steeper than max_grade from either end, or the
+    abutments' own grade: _held_grade), joined by parabolic vertical curves; never below g + lift nor the straight line
+    between the abutments; under cap (m, per point: a junction at grade's) where given. Pure."""
     lift = DECK_CLEAR if lift is None else lift
     s = np.asarray(s, np.float64)
     L = s[-1]
+    max_grade = _held_grade(max_grade, z0, zL, L)
     floor = np.asarray(g, np.float64) + lift
     req = np.maximum(np.asarray(req, np.float64), floor)
     cap = np.minimum(np.minimum(z0 + max_grade * s, zL + max_grade * (L - s)),
@@ -831,6 +841,7 @@ def _path_curve(lines, order, ground_fn, crossings, spans, clear, lift, max_grad
         zL, gL = ends[1]
     req = g + lift
     junction = np.full(len(s), np.inf)
+    held = _held_grade(max_grade, z0, zL, L)        # (a junction at grade's cap too: never under the other abutment)
     for cr in crossings:
         k, arc, zc = cr[:3]
         own = len(cr) > 3 and cr[3] is not None
@@ -841,7 +852,7 @@ def _path_curve(lines, order, ground_fn, crossings, spans, clear, lift, max_grad
             # ramp climbs from: deck_profile_once's rule): no requirement, the deck leaves the road's height
             d_end = min(sc if ends[0] is None else np.inf, L - sc if ends[1] is None else np.inf)
             if not own and d_end <= AT_GRADE_REACH_M and                     min(z0, zL) + DECK_MAX_GRADE * d_end < zc + AT_GRADE_M:
-                junction = np.minimum(junction, zc + DECK_MAX_GRADE * np.abs(s - sc))
+                junction = np.minimum(junction, zc + held * np.abs(s - sc))
                 continue
             # (upstream's full-headroom corridor, DECK_CLEAR_REACH_M either side, and the curve's 5 cm acceptance
             # taken up front: the corridor came out 4 cm short, test_bridge_clearance)
