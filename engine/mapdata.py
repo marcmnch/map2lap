@@ -38,6 +38,12 @@ kind given to cell() ("demand", "prefetch", "background"). Nothing is fetched tw
 A layer file is written once (atomically) and read back with allow_pickle=False. Writing a new
 VERSION (or release) leaves the old directories for the cache cap's LRU to evict.
 
+A roads layer built while its OpenStreetMap tags could not be read (osmtags.py: Layercake down, or marked unreachable
+for an hour after a failed try) carries "fault" and goes to the build's own folder instead (plancache.run_dir, removed
+after the build): the build's processes read the same roads, each reader marks revisit.fault (nothing built on them is
+kept), and the next build reads the tags again. Kept for good, such a cell would give every later build its roads
+without lane counts, widths and speed limits.
+
 Not here (documented API for later): building meshes, road ribbons, ground layers, trees, sending
 anything to the mod. Generators take CellData and key their choices on feature ids and global
 positions.
@@ -67,6 +73,7 @@ import mapgeom
 import maprasters
 import netfetch
 import overture
+import plancache
 import rangeread
 import revisit
 import staging
@@ -399,13 +406,18 @@ class MapData:
         staging.replace_cached(tmp, path)
 
     def _build(self, key, layer, kind):
-        """(content arrays, provenance record or None) of one layer, from the sources."""
+        """(content arrays, provenance record or None) of one layer, from the sources; "fault" in them: built while
+        one failed (the roads without their OpenStreetMap tags)."""
+        fault = None
         if layer in VECTOR_LAYERS:
             # the roads' OpenStreetMap tags are read alongside Overture's (each half a fresh cell's wait)
             osm = self._osm_pool().submit(self._osm_cell, key, kind) if layer == "roads" else None
             feats, sources = self.overture.query(layer, key, kind)
             if osm is not None:
-                feats = self._osm(feats, osm.result(), self._osm_around(feats, key, kind))
+                got, around = osm.result(), self._osm_around(feats, key, kind)
+                feats = self._osm(feats, got or ({}, []), around or {})
+                if got is None or around is None:
+                    fault = "osm tags"
             ox, oy = mapcells.owner(feats.attrs.get("cx", np.zeros(0)), feats.attrs.get("cy", np.zeros(0)), key.z)
             feats.own = (ox == key.x) & (oy == key.y)
             if feats.clipped is not None:
@@ -426,6 +438,8 @@ class MapData:
             if bc_files:
                 prov = dict(LIDAR_CANOPY, files=r.files, also=CANOPY["id"])
         arrays["provenance"] = np.array(json.dumps(prov, sort_keys=True))
+        if fault is not None:
+            arrays["fault"] = np.array(fault)
         return arrays
 
     def _osm_pool(self):
@@ -436,14 +450,18 @@ class MapData:
 
     def _osm_around(self, feats, key, kind):
         """The OSM tags of the ways around the cell's tunnels that reach out of it (osmtags.tunnel_reach), {} when
-        none: a gallery way beyond the cell is what marks its copy of the segment (osmtags._mark_galleries)."""
+        none, None when the source fails: a gallery way beyond the cell is what marks its copy of the segment
+        (osmtags._mark_galleries)."""
         import osmtags
         box = osmtags.tunnel_reach(feats, key.bounds())
-        return self._osm_cell(key, kind, box)[0] if box is not None else {}
+        if box is None:
+            return {}
+        got = self._osm_cell(key, kind, box)
+        return None if got is None else got[0]
 
     def _osm_cell(self, key, kind, bounds=None):
-        """(tags, raceways) of the cell's OpenStreetMap highways (osmtags.py), or of those touching bounds; none when the
-        source fails (the roads keep their width guesses)."""
+        """(tags, raceways) of the cell's OpenStreetMap highways (osmtags.py), or of those touching bounds; None when
+        the source fails (the roads keep their width guesses, for this build only: layer_arrays)."""
         import osmtags
         if self.fetcher is None:
             return {}, []
@@ -453,16 +471,15 @@ class MapData:
                     self.osmtags = osmtags.OsmTags(self.raw_dir, self.fetcher)
             return self.osmtags.cell(bounds or key.bounds(), kind)
         except DEFERRED:
-            # a prefetch the host had no room for: the cell is not built now (MapData.prefetch: False) rather than cached
-            # for good without its tags (a player's start cell in Baltimore kept the roads' guesses); on
-            # demand the roads go on without them, as below
+            # a prefetch the host had no room for: the cell is not built now (MapData.prefetch: False); on demand
+            # the roads go on without them, as below
             if kind not in ("demand", "urgent"):
                 raise
             log.warning("mapdata: OSM road tags of %s: the host is busy (%s); the roads go on without them", key, kind)
-            return {}, []
+            return None
         except Exception as e:          # optional: the roads go on with their guesses
             log.warning("mapdata: OSM road tags of %s: %s: %s", key, type(e).__name__, e)
-            return {}, []
+            return None
 
     def pois(self, key, what, kind="demand"):
         """[(lon0, lat0, lon1, lat1, *values)] of the OpenStreetMap POIs of pois.WHAT[what] in map cell key (pois.py);
@@ -509,7 +526,8 @@ class MapData:
         return feats
 
     def layer_arrays(self, key, layer, kind="demand"):
-        """(arrays, hit) of one cell's layer: from the cache, or built and cached."""
+        """(arrays, hit) of one cell's layer: from the cache, or built and cached; one built while a source failed
+        ("fault" in it) only for this build (_run_path)."""
         if layer not in ALL_LAYERS:
             raise ValueError(f"unknown map layer {layer!r}; choose from {', '.join(ALL_LAYERS)}")
         key = _key(key)
@@ -517,21 +535,41 @@ class MapData:
         arrays = self._mirror_load(path)
         if arrays is not None:
             return arrays, True
-        arrays = self._load(path)
+        run = self._run_path(path)
+        arrays = self._cached(path, run)
         if arrays is not None:
             return self._mirrored(key, layer, path, arrays), True
         with self._key_lock(key, layer):
             # another thread, or another of the server's processes (xproc), built it meanwhile
-            arrays, mine = xproc.once(path + ".lock", lambda: self._load(path), BUILD_WAIT_S, kind)
+            arrays, mine = xproc.once(path + ".lock", lambda: self._cached(path, run), BUILD_WAIT_S, kind)
             if arrays is not None:
                 return self._mirrored(key, layer, path, arrays), True
             try:
                 arrays = self._build(key, layer, kind)
-                self._store(path, arrays)
+                if "fault" not in arrays:
+                    self._store(path, arrays)
+                elif run is not None:
+                    self._store(run, arrays)
             finally:
                 if mine:
                     xproc.release(path + ".lock")
             return self._mirrored(key, layer, path, arrays), False
+
+    def _run_path(self, path):
+        """Where this build keeps a layer of path built while a source failed: in its own folder (plancache.run_dir),
+        so its processes read the same and the next build builds it again; None outside a build (kept in memory only).
+        Pure but for the environment."""
+        root = plancache.run_dir(self.cache_dir)
+        if root is None:
+            return None
+        return os.path.join(root, "mapdata", os.path.relpath(path, os.path.join(self.cache_dir, "mapdata")))
+
+    def _cached(self, path, run):
+        """The arrays of layer file path, else of this build's own copy at run (None: none), else None."""
+        arrays = self._load(path)
+        if arrays is None and run is not None:
+            arrays = self._load(run)
+        return arrays
 
     # --- the uncompressed mirror (MIRROR_MB) ---------------------------------------------------
     def _mirror_dir(self, path):
@@ -567,8 +605,9 @@ class MapData:
             return None
 
     def _mirrored(self, key, layer, path, arrays):
-        """arrays written to the mirror and read back from it (memory-mapped), or as they are when it cannot be."""
-        if MIRROR_MB <= 0 or "provenance" not in arrays:
+        """arrays written to the mirror and read back from it (memory-mapped), or as they are when it cannot be (or
+        they are this build's only: "fault")."""
+        if MIRROR_MB <= 0 or "provenance" not in arrays or "fault" in arrays:
             return arrays
         d = self._mirror_dir(path)
         full = dict(arrays)
@@ -663,6 +702,7 @@ class MapData:
                 arrays, hit, dt = results[layer]
                 arrays = dict(arrays)
                 prov = json.loads(str(arrays.pop("provenance")))
+                fault = arrays.pop("fault", None)     # (built while a source failed: layer_arrays)
                 en = arrays.pop("en.local", None)     # (the mirror's: this frame's, Features.localize)
                 if layer in VECTOR_LAYERS:
                     f = mapgeom.Features.from_arrays(layer, arrays, "")
@@ -678,13 +718,18 @@ class MapData:
                         cd.layers[layer] = mapgeom.drop_huge(cd.layers[layer], BUILDING_MAX_M2)
                     if layer == "roads":        # (the bridges the map lacks, found when its ranges are first asked)
                         cd.layers[layer].__dict__["_bnge_gradesep"] = gradesep.hook(self, key)
-                    cd.layers[layer].__dict__["_bnge_cell"] = (str(key), layer, json.dumps(self.versions(),
-                                                                                           sort_keys=True))
+                    cid = (str(key), layer, json.dumps(self.versions(), sort_keys=True))
+                    if fault is not None:       # (its facts are not those of the whole layer's)
+                        cid += (str(fault),)
+                        cd.layers[layer].__dict__["_bnge_fault"] = str(fault)
+                    cd.layers[layer].__dict__["_bnge_cell"] = cid
                 elif "missing" in arrays:
                     cd.layers[layer] = None
                 else:
                     cd.layers[layer] = _raster_from(arrays)
                 self._remember((str(key), layer), (cd.layers[layer], prov, _nbytes(arrays)))
+            if getattr(cd.layers[layer], "__dict__", {}).get("_bnge_fault"):
+                revisit.fault()             # (built while a source failed: nothing built on it is kept)
             if prov:
                 pid = prov["id"]
                 if pid in provs:            # roads + connectors: one transportation record
@@ -752,8 +797,8 @@ class MapData:
 
     def predownload(self, key, layer):
         """A saved area's cell layer (areas.py): built from its sources at netfetch "predownload" and stored, unless it
-        is on disk; not loaded or mirrored (the session's cells keep the mirror). True when built now. Raises the
-        sources' netfetch errors."""
+        is on disk; not loaded or mirrored (the session's cells keep the mirror). True when built now; False too when
+        it was built while a source failed (not stored). Raises the sources' netfetch errors."""
         key = _key(key)
         path = self.path(key, layer)
         if os.path.exists(path):
@@ -764,7 +809,10 @@ class MapData:
             if got is not None:
                 return False
             try:
-                self._store(path, self._build(key, layer, "predownload"))
+                arrays = self._build(key, layer, "predownload")
+                if "fault" in arrays:
+                    return False
+                self._store(path, arrays)
             finally:
                 if mine:
                     xproc.release(path + ".lock")

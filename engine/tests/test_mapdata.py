@@ -526,6 +526,11 @@ class Sources:
         shutil.rmtree(cls.fix_dir, ignore_errors=True)
 
     def mapdata(self, files=None, cache=None, policies=None, **kw):
+        import osmtags
+        # (the fixtures' Layercake: no OSM highways in the cell; a test of its failure patches it again)
+        answer = mock.patch.object(osmtags.OsmTags, "cell", return_value=({}, []))
+        answer.start()
+        self.addCleanup(answer.stop)
         t = mf.Transport(files or self.files)
         md = mapdata.MapData(cache or os.path.join(self.tmp, "cache"), mf.fetcher(t, policies, **kw), mf.RELEASE)
         self.addCleanup(md.close)
@@ -862,7 +867,7 @@ class CacheTest(Sources, SmallBlocks, unittest.TestCase):
 
     def test_a_deferred_osm_prefetch_is_not_cached(self):
         # the OSM tags' host had no room for a prefetch: the roads are not built (prefetch False) rather than cached for
-        # good without their tags; on demand they are built without them
+        # good without their tags; on demand they are built without them, and not cached either
         import osmtags
         cache = os.path.join(self.tmp, "cache")
         md, _ = self.mapdata(cache=cache)
@@ -870,7 +875,59 @@ class CacheTest(Sources, SmallBlocks, unittest.TestCase):
             self.assertFalse(md.prefetch(mf.CELL, ("roads",)))
             self.assertFalse(md.has(mf.CELL, "roads"), "nothing cached")
             self.assertIn("roads", md.cell(mf.CELL, ("roads",)).layers)
-        self.assertTrue(md.has(mf.CELL, "roads"))
+        self.assertFalse(md.has(mf.CELL, "roads"))
+
+    def test_roads_without_their_osm_tags_stay_in_their_build(self):
+        # The OSM tags' source was down (osmtags: "unreachable at the last try", for an hour after a failed try): the
+        # roads are built with their width guesses. Kept in the cache, they stayed so for good (85 cells of three test
+        # tracks, 2026-12-01: no lane count or speed limit on any road). Now this build's processes share them (one
+        # width per road at the seams of their tiles), nothing built on them is kept (revisit.fault), and the next
+        # build reads the tags again.
+        import osmtags
+        import plancache
+        import revisit
+        cache = os.path.join(self.tmp, "cache")
+        down = rangeread.RangeError("https://data.openstreetmap.us/layercake/highways.parquet: unreachable at the last try")
+        with mock.patch.dict(os.environ, {plancache.RUN_ENV: "build1"}):
+            md, _ = self.mapdata(cache=cache)
+            md2, _ = self.mapdata(cache=cache)          # another process of the same build
+            with mock.patch.object(osmtags.OsmTags, "cell", side_effect=down):
+                f0 = revisit.faults()
+                guessed = md.cell(mf.CELL, ("roads",)).layers["roads"]
+                self.assertGreater(revisit.faults(), f0, "what is built on the roads is not kept")
+            self.assertFalse(md.has(mf.CELL, "roads"), "not in the cache for good")
+            with mock.patch.object(osmtags.OsmTags, "cell", return_value=({}, [])) as asked:
+                f0 = revisit.faults()
+                cd = md2.cell(mf.CELL, ("roads",))      # the source back: this build's roads still
+                self.assertTrue(cd.stats["roads"]["hit"])
+                self.assertGreater(revisit.faults(), f0)
+                f0 = revisit.faults()
+                md.cell(mf.CELL, ("roads",))            # (from this process's memory)
+                self.assertGreater(revisit.faults(), f0)
+                asked.assert_not_called()
+        with mock.patch.dict(os.environ, {plancache.RUN_ENV: "build2"}):
+            md3, _ = self.mapdata(cache=cache)
+            cd = md3.cell(mf.CELL, ("roads",))
+            self.assertFalse(cd.stats["roads"]["hit"], "the next build reads the tags again")
+            self.assertTrue(md3.has(mf.CELL, "roads"))
+        self.assertNotEqual(guessed.__dict__["_bnge_cell"], cd.layers["roads"].__dict__["_bnge_cell"],
+                            "facts made from the guessed roads (roads.tags) are not read for the tagged ones")
+
+    def test_roads_without_their_osm_tags_outside_a_build(self):
+        # no build's folder (a tool, a test): kept in this process's memory only
+        import osmtags
+        import plancache
+        cache = os.path.join(self.tmp, "cache")
+        with mock.patch.dict(os.environ):
+            os.environ.pop(plancache.RUN_ENV, None)
+            md, _ = self.mapdata(cache=cache)
+            with mock.patch.object(osmtags.OsmTags, "cell", side_effect=rangeread.RangeError("down")):
+                md.cell(mf.CELL, ("roads",))
+            self.assertFalse(md.has(mf.CELL, "roads"))
+            self.assertFalse(os.path.isdir(os.path.join(cache, "plans")))
+            md2, _ = self.mapdata(cache=cache)
+            self.assertFalse(md2.cell(mf.CELL, ("roads",)).stats["roads"]["hit"])
+            self.assertTrue(md2.has(mf.CELL, "roads"))
 
     def test_one_build_per_cell_across_processes(self):
         # two MapData over one cache (two of the server's processes): the second waits for the first's layer file

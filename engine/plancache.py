@@ -75,18 +75,24 @@ def one_run(cache_dir):
 FRAMES = "r11"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
 
 
+def run_dir(cache_dir):
+    """The folder of this run's shared files under cache_dir, or None outside a run. Pure but for the environment."""
+    run = os.environ.get(RUN_ENV)
+    return os.path.join(cache_dir, "plans", run) if run else None
+
+
 def for_grader(cache_dir, grader, widths, wet):
     """The PlanCache of a grading.Grader (any anchor's: the plans are its store's, in the planning regions' frames;
     settings that change plans in the signature), or None outside a server run. Complete plans are kept in the revisit
     cache too (persist): a place's next visit (a game started where it was left, or anchored anywhere near) reads them
     instead of planning again."""
-    run = os.environ.get(RUN_ENV)
-    if not run:
+    root = run_dir(cache_dir)
+    if root is None:
         return None
     md = getattr(grader, "md", None)
     urban = getattr(getattr(grader, "store", None), "urban", None)
     signature = f"w{int(widths is not None)}s{int(wet is not None)}u{int(urban is not None)}"
-    pc = PlanCache(os.path.join(cache_dir, "plans", run), signature)
+    pc = PlanCache(root, signature)
     pc.persist = (cache_dir, (FRAMES, pc.signature,
                               md.versions() if md is not None and hasattr(md, "versions") else None))
     return pc

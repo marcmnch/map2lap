@@ -218,6 +218,9 @@ data under `data/map2lap_objects.json` and `data/map2lap_editor`, independently 
   plans also stay in the revisit cache, under the code key; a plan made while something failed is read by the whole build too, and
   marks each reader's `revisit.fault`. Set by hand, that name stays with its folder, whose path holds no code: **the same name
   after a code change gives the old plans**.
+- A map cell's roads layer built while its OpenStreetMap tags could not be read (Layercake down, `osmtags.py`) is shared the
+  same way, under `cache/plans/<name>/mapdata`, never in the map data cache: each reader marks `revisit.fault`, and the
+  next build reads the tags again.
 - The revisit cache (a map cell's facts and complete plans) is keyed by a hash of the engine code, `engine/buildings/styles.json`, the native module, the Python
   and numpy versions and the `BNE_*` environment variables but the cache's own three (`revisit.code_key`). `BNE_COLD=<a value not used before>` forces a fresh run, the same
   value again reads what that run kept; `BNE_REVISIT=off` neither reads nor keeps anything.
