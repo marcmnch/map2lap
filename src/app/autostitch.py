@@ -38,6 +38,10 @@ STEP_M = 0.10
 OVER_NEAR_M = 1.0
 EDGE_BAND_M = 0.1       # terrain corners this close to the cut edge belong to the step there
 ON_EDGE_M = 0.01        # split corners on the cut edge, written in float32, move about a millimetre on a distant tile
+# End options only lengthen the range, so what refuses one inside it stays: refused for the very same reason (its
+# value too) this often in a row, the rest of a join's up to 31 options are not tried (Daluis 2439 m: 21 options, all
+# "terrain stands 13 cm over the new surface's edge").
+SAME_REFUSALS = 3
 
 
 def crossings(route, row):
@@ -279,7 +283,7 @@ def checked_deck_edges(path, scan, stitch, cut):
                 faces = [f for f in faces if str(owners[f]) not in own]
             if not faces:
                 continue
-            v, t = kn5.mesh_arrays(source, mesh)
+            v, t = trackstitch._mesh_arrays(source, path, number, mesh)
             original = v["pos"][t[faces]].astype(float)
             remains = np.empty((0, 3, 3))
             if number in remainders:
@@ -413,12 +417,17 @@ def propose(path, scan, route, distances, group, *, all_joins=False):
         return None, {"status": "clean"}
     bad = defects(measured[:, 1:-1], step)
     choices = end_options(ends, bad, step) if all_joins else [ends]
+    last, same = None, 0
     for pair in choices:
         try:
             return prepare_range(path, scan, route, distances, limits, group, sampled, measured, pair, step, all_joins)
         except ValueError as error:
             if pair == ends:
                 original_error = error
+            same = same + 1 if str(error) == last else 1
+            last = str(error)
+            if same >= SAME_REFUSALS:
+                break
     raise original_error
 
 
@@ -453,9 +462,21 @@ def prepare_range(path, scan, route, distances, limits, group, sampled, measured
                         start_m=round(float(limits[0] + stations[0]), 1), end_m=round(float(limits[0] + stations[1]), 1))
 
 
-def proposals(path, scan, tiles, log=print, *, all_joins=True):
+def _proposed(job):
+    """propose for one group, in a pool worker: (stitch or None, details), a refusal as status "skipped"."""
+    path, scan, route, distances, group, all_joins = job
+    try:
+        with trackstitch.meshes_kept(path):
+            return propose(path, scan, route, distances, group, all_joins=all_joins)
+    except ValueError as error:
+        return None, dict(status="skipped", reason=str(error))
+
+
+def proposals(path, scan, tiles, log=print, *, all_joins=True, jobs=1):
     """(stitches, report) for the kn5 at path with its scan, built from the tiles folder (a pathlib.Path); none for an area.
-    report: per structure group its first end, the ends and the result ("selected", "clean" or "skipped" with a reason)."""
+    report: per structure group its first end, the ends and the result ("selected", "clean" or "skipped" with a reason).
+    jobs: processes for the groups (None: track.parallel.workers'); each group is proposed on its own, the overlap
+    between their stitches is judged afterwards in route order."""
     route = json.loads((tiles / "anchor.json").read_bytes()).get("route")
     if not route:
         return [], []
@@ -463,17 +484,23 @@ def proposals(path, scan, tiles, log=print, *, all_joins=True):
     found = candidates(tiles, route)
     route = route * [1., -1.]               # (AC: z = -north)
     distances = trackstitch._distances(route)
+    groups = list(structure_groups(found))
+    work = [(path, scan, route, distances, group, all_joins) for group in groups]
+    from track import parallel
+    n = parallel.workers(len(groups)) if jobs is None else jobs
+    if n > 1 and len(groups) > 1:
+        with parallel.pool(n) as pool:
+            results = list(pool.map(_proposed, work))
+    else:
+        results = [_proposed(job) for job in work]
     stitches, report = [], []
-    for group in structure_groups(found):
-        try:
-            stitch, details = propose(path, scan, route, distances, group, all_joins=all_joins)
-            if stitch:
-                if any(trackstitch.meets(stitch, old) for old in stitches):
-                    raise ValueError("overlapping proposal needs joint evaluation")
+    for group, (stitch, details) in zip(groups, results):
+        if stitch:
+            if any(trackstitch.meets(stitch, old) for old in stitches):
+                details = dict(status="skipped", reason="overlapping proposal needs joint evaluation")
+            else:
                 stitch["id"] = f"auto-{len(stitches) + 1}"
                 stitches.append(stitch)
-        except ValueError as error:
-            details = dict(status="skipped", reason=str(error))
         report.append({**group[0], "ends": group, **details})
         log(f"Auto-Stitch {group[0]['m']:.0f} m {group[0]['kind']}: {details.get('reason', details['status'])}")
     return stitches, report
@@ -514,7 +541,7 @@ def bake(kn5_path, tiles, parts, log=print):
     """Auto-Stitch the finished kn5 at kn5_path, built from the tiles folder (a pathlib.Path) and part files parts.
     Returns proposals' report."""
     scan = kn5.scan(kn5_path)
-    stitches, report = proposals(kn5_path, scan, tiles, log)
+    stitches, report = proposals(kn5_path, scan, tiles, log, jobs=None)
     if stitches:
         written(kn5_path, scan, stitches, parts)
     log(f"Auto-Stitch: {len(stitches)} stitches at {len(report)} structure joins")

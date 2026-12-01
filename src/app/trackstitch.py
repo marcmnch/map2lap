@@ -17,7 +17,9 @@ rebuild the meshes from the retained source with `extend`; the cut triangles tra
 """
 import hashlib
 import json
+import contextlib
 import math
+import os
 
 import numpy as np
 
@@ -114,6 +116,35 @@ def _offsets(widths):
 
 # ---------------------------------------------------------------- reading the source surfaces
 
+_MESHES = {}            # {kn5 path: {mesh number: (vertices, faces)}} while meshes_kept holds that kn5
+
+
+@contextlib.contextmanager
+def meshes_kept(path):
+    """Within it, each mesh of the kn5 at path is read once (_mesh_arrays): Auto-Stitch tries up to 31 end options
+    of a join and checks each on the same unchanged kn5. Outside it every read goes to the file, as a saved kn5 can
+    keep its path, size and time."""
+    key = os.path.abspath(path)
+    _MESHES[key] = {}
+    try:
+        yield
+    finally:
+        _MESHES.pop(key, None)
+
+
+def _mesh_arrays(f, path, i, mesh):
+    """kn5.mesh_arrays of mesh number i of the kn5 at path (open as f); within meshes_kept read once, read-only."""
+    store = _MESHES.get(os.path.abspath(path))
+    if store is None:
+        return kn5.mesh_arrays(f, mesh)
+    if i not in store:
+        vertices, faces = kn5.mesh_arrays(f, mesh)
+        vertices.flags.writeable = False
+        faces.flags.writeable = False
+        store[i] = vertices, faces
+    return store[i]
+
+
 def _faces(path, scan, bounds, prefixes):
     """[(mesh number, name, vertices, faces)] of meshes whose names start with one of prefixes near bounds."""
     out = []
@@ -124,7 +155,7 @@ def _faces(path, scan, bounds, prefixes):
             at = np.asarray(mesh["center"])[[0, 2]]
             if np.any(at + mesh["radius"] < bounds[0]) or np.any(at - mesh["radius"] > bounds[1]):
                 continue
-            vertices, faces = kn5.mesh_arrays(f, mesh)
+            vertices, faces = _mesh_arrays(f, path, i, mesh)
             out.append((i, mesh["name"], vertices, faces.reshape(-1, 3)))
     return out
 
