@@ -36,6 +36,11 @@ impl Prism {
         let w = self.weights(p);
         (0..3).map(|i| w[i] * (self.floor[i][2] - self.depths[i])).sum::<f64>()
     }
+    /// The floor's (a deck's top) height over plan point p.
+    fn top(&self, p: Point) -> f64 {
+        let w = self.weights(p);
+        (0..3).map(|i| w[i] * self.floor[i][2]).sum::<f64>()
+    }
     /// The side (0..3) both plan points lie on, if any.
     fn side_of(&self, a: Point, b: Point) -> Option<usize> {
         const ON: f64 = 1e-7;
@@ -171,6 +176,24 @@ fn split_rim_points(
 // edges on separate levels (or opposite sides of a retaining wall) stay distinct.
 type EdgeId = (i64, i64);
 type Knots = HashMap<EdgeId, Vec<f64>>;
+// The height the cut gave each knot, None where two pieces gave it two (a portal's rim: the approach's side and the
+// bore's). The face across the edge takes it: interpolated between its own ends, moved by a portal or an approach, a
+// knot from an approach's edge carried on past the portal row lay up to 7 m off the face that made it, a crack behind
+// the portal face to the sky (Gorges de Daluis).
+type KnotHeights = HashMap<EdgeId, Vec<(f64, Option<f64>)>>;
+
+fn knot_height(heights: &mut KnotHeights, id: EdgeId, t: f64, z: f64) {
+    const SAME_M: f64 = 1e-6;
+    let known = heights.entry(id).or_default();
+    match known.iter_mut().find(|(s, _)| (*s - t).abs() <= EPS) {
+        Some((_, h)) => {
+            if h.is_some_and(|h| (h - z).abs() > SAME_M) {
+                *h = None;
+            }
+        }
+        None => known.push((t, Some(z))),
+    }
+}
 
 struct SourceEdge {
     id: EdgeId,
@@ -218,7 +241,7 @@ fn source_edges(ids: [i64; 3], pts: [Point; 3]) -> [SourceEdge; 3] {
     })
 }
 
-fn subdivide(poly: &[Point], edges: &[SourceEdge; 3], knots: &Knots) -> Vec<Point> {
+fn subdivide(poly: &[Point], edges: &[SourceEdge; 3], knots: &Knots, heights: &KnotHeights) -> Vec<Point> {
     let mut out = Vec::with_capacity(poly.len());
     for (i, &p) in poly.iter().enumerate() {
         let next = poly[(i + 1) % poly.len()];
@@ -240,7 +263,10 @@ fn subdivide(poly: &[Point], edges: &[SourceEdge; 3], knots: &Knots) -> Vec<Poin
                 for &t in ts {
                     if t > start.min(end) + EPS && t < start.max(end) - EPS {
                         let mut q = edge.point(t);
-                        q[2] = p[2] + (next[2] - p[2]) * ((t - start) / (end - start));
+                        let given = heights.get(&edge.id)
+                            .and_then(|hs| hs.iter().find(|(s, _)| (*s - t).abs() <= EPS))
+                            .and_then(|(_, z)| *z);
+                        q[2] = given.unwrap_or(p[2] + (next[2] - p[2]) * ((t - start) / (end - start)));
                         inside.push(q);
                     }
                 }
@@ -303,12 +329,13 @@ impl Mesh<'_> {
         self.added.extend(poly);
     }
 
-    /// The vertical strip from the terrain's rim a-b down to the laid piece's edge lb-la, facing outward (plan).
-    fn strip(&mut self, a: Point, b: Point, lb: Point, la: Point, outward: [f64; 2], i: usize) {
+    /// The vertical strip from the terrain's rim a-b down to the laid piece's edge lb-la, facing the plan direction
+    /// `facing`.
+    fn strip(&mut self, a: Point, b: Point, lb: Point, la: Point, facing: [f64; 2], i: usize) {
         let base = (self.first + self.added.len()) as i64;
         let quad = [a, b, lb, la];
         // (a, b, then down: its normal in plan is (-u.y, u.x) of u = b - a)
-        let flip = (a[1] - b[1]) * outward[0] + (b[0] - a[0]) * outward[1] < 0.;
+        let flip = (a[1] - b[1]) * facing[0] + (b[0] - a[0]) * facing[1] < 0.;
         for tri in [[0, 1, 2], [0, 2, 3]] {
             if area3(quad[tri[0]], quad[tri[1]], quad[tri[2]]) <= EPS {
                 continue;
@@ -636,6 +663,7 @@ pub fn structure_cut<'py>(
         let mut faces: Vec<[i64; 3]> = Vec::new();
         let mut source = Vec::new();
         let mut knots = Knots::new();
+        let mut heights = KnotHeights::new();
         let mut remnants = HashMap::new();
         let points = |face: [i64; 3]| face.map(|j| std::array::from_fn(|k| v[[j as usize, k]]));
         for i in 0..t.nrows() {
@@ -704,6 +732,7 @@ pub fn structure_cut<'py>(
                         if let Some(t) = edge.parameter(p) {
                             if t > EPS && t < 1. - EPS {
                                 knots.entry(edge.id).or_default().push(t);
+                                knot_height(&mut heights, edge.id, t, p[2]);
                             }
                         }
                     }
@@ -744,7 +773,7 @@ pub fn structure_cut<'py>(
             let mut out = Mesh { first: v.nrows(), added: &mut added, faces: &mut faces, source: &mut source };
             for mut poly in pieces {
                 if split {
-                    poly = subdivide(&poly, &edges, &knots);
+                    poly = subdivide(&poly, &edges, &knots, &heights);
                 }
                 for p in &mut poly {
                     // This point already belongs to one side of the opening.
@@ -766,7 +795,7 @@ pub fn structure_cut<'py>(
             }
             for (j, mut poly) in laid {
                 if split {
-                    poly = subdivide(&poly, &edges, &knots);
+                    poly = subdivide(&poly, &edges, &knots, &heights);
                 }
                 let top = poly.clone();
                 for p in &mut poly {
@@ -796,7 +825,17 @@ pub fn structure_cut<'py>(
                     {
                         continue;
                     }
-                    out.strip(snap(a), snap(b), lb, la, outward, i);
+                    // Seen from where its rim stands: over the slab's top from the deck (a bank beside it), under it
+                    // from outside (a valley side); the slab's own side hides the rest. Facing out only, a bank's strip
+                    // showed the deck its back and the sky beside a deck in a notch (Gorges de Daluis).
+                    let (ra, rb) = (snap(a), snap(b));
+                    let over = |p: Point| p[2] > prisms[j].top(p) + EPS;
+                    if over(ra) || over(rb) {
+                        out.strip(ra, rb, lb, la, [-outward[0], -outward[1]], i);
+                    }
+                    if !over(ra) || !over(rb) {
+                        out.strip(ra, rb, lb, la, outward, i);
+                    }
                 }
                 out.polygon(poly, i);
             }

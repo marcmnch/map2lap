@@ -78,8 +78,45 @@ def slab_depths(tops, undersides):
     return np.where(np.isfinite(depth) & (depth > 1e-3), depth, roadmesh.DECK_DEPTH).reshape(-1, 3)
 
 
+FACE_PLANE_M = 1.0     # m an opening's point may lie off a portal face's plane and still be the face's: a floor's end row and
+                       # the tube's end ring meet the road's end at slightly different angles (a 7 m row 1 degree apart:
+                       # 6 cm at its ends). Faces this near are side by side (twin bores), told apart across.
+
+
+def portal_faces(chunks):
+    """Each tube's portal face: (the centre of its end row (x, y, z), unit vector across it to the left, its bank,
+    roadmesh.portal_outline). Pure."""
+    faces = []
+    tubes = [c for c in chunks if c.get("tunnel") and not c.get("no_tube") and any(c.get("portal", ()))]
+    for (left, right, _, _, _, z), c in roadmesh.ribbon_pairs(tubes):
+        _, mid, u, z, _, th, low, _, _, sections, bank = roadmesh.tube_rows(left, right, z, c, (0., 0., 0.))
+        for end, (mouth, up) in enumerate(zip(c["portal"], c.get("portal_up") or (None, None))):
+            if mouth:
+                at = -1 if end else 0
+                sec = sections[:, at] if sections.ndim == 3 else sections
+                faces.append((np.r_[mid[at], z[at]], u[at], 0. if bank is None else float(bank[at]),
+                              roadmesh.portal_outline(sec, th, low, up)))
+    return faces
+
+
+def face_tops(faces, points):
+    """The top of the portal face (portal_faces) standing at each point (n, >= 2), inf where none does. Pure."""
+    tops = np.full(len(points), np.inf)
+    off = np.full(len(points), np.inf)
+    for centre, u, bank, outline in faces:
+        d = np.asarray(points, np.float64)[:, :2] - centre[:2]
+        across, along = d @ u, np.abs(d @ [u[1], -u[0]])
+        rim = outline[outline[:, 1] > outline[:, 1].min()]              # (its foot under the ground left out)
+        rim = rim[np.argsort(rim[:, 0], kind="stable")]
+        on = (along <= FACE_PLANE_M) & (along < off) & (across >= rim[0, 0]) & (across <= rim[-1, 0])
+        tops[on] = centre[2] + np.interp(across[on], rim[:, 0], rim[:, 1] + bank * rim[:, 0])
+        off[on] = along[on]
+    return tops
+
+
 def portal_edges(chunks, origin, terminals=None):
-    """Directed, banked floor and shoulder edges at actual terminals, in exported coordinates. Pure."""
+    """Directed, banked floor and shoulder edges at actual terminals, in exported coordinates, each end with the top of
+    the portal face standing there (face_tops; inf where none does) as its fourth value: (n, 2, 4). Pure."""
     edges = []
 
     def add(row, inside):
@@ -113,7 +150,9 @@ def portal_edges(chunks, origin, terminals=None):
                 # Include the shoulders out to the side walls. A common roof may begin
                 # beyond one lane's terminal, where the other lane is still an open floor.
                 add(rows[[1, -2], at], mid[-2 if end else 1] - mid[at])
-    return np.asarray(edges, np.float64).reshape(-1, 2, 3)
+    edges = np.asarray(edges, np.float64).reshape(-1, 2, 3)
+    tops = face_tops(portal_faces(chunks), edges.reshape(-1, 3)).reshape(-1, 2, 1)
+    return np.concatenate([edges, tops], axis=2)
 
 
 def approach_faces(rows, plans, cell, terrain, keys=None):
@@ -178,17 +217,23 @@ def approach_faces(rows, plans, cell, terrain, keys=None):
 
 
 def opening_heights(edges, cell, upper):
-    """Lower and upper heights along each directed rim, at terrain sampling density."""
+    """Lower and upper heights along each directed rim (portal_edges), at terrain sampling density: the upper one
+    upper(xy) over the bore, but no higher than the portal face standing there. The face covers the opening: in the
+    Gorges de Daluis the ground over a bore stood up to 20 m over a face 12.8 m high (TUNNEL_H + PORTAL_FRAME), and the
+    opening up to the ground showed the sky over the face beside its crown."""
     rows = []
     for a, b in edges:
         count = max(1, int(np.ceil(np.linalg.norm(b[:2]-a[:2]) / cell)))
-        points = np.linspace(a, b, count+1)
+        t = np.linspace(0., 1., count+1)[:, None]
+        points = a[:3] + t * (b[:3] - a[:3])
+        top = a[3] + t * (b[3] - a[3]) if np.isfinite(a[3]) and np.isfinite(b[3]) else np.full_like(t, np.inf)
+        points = np.column_stack([points, top])
         rows.append(np.stack([points[:-1], points[1:]], axis=1))
     if not rows:
         return np.empty((0, 4))
-    points = np.concatenate(rows).reshape(-1, 3)
+    points = np.concatenate(rows).reshape(-1, 4)
     xy, inverse = np.unique(points[:, :2], axis=0, return_inverse=True)
-    return np.column_stack([points, upper(xy)[inverse]])
+    return np.column_stack([points[:, :3], np.minimum(upper(xy)[inverse], points[:, 3])])
 
 
 def border_faces(p, faces, axis, at):
@@ -228,11 +273,30 @@ def _with_neighbours(p, faces, borders):
     return np.concatenate([p, extra]), np.concatenate([faces, context])
 
 
-def cut(p, t, floors, headroom, joins=(), borders=(), depths=None, lays=None, *, openings=None, approaches=None):
+def open_slabs(floors, headroom, lays, ground):
+    """headroom, without a top over each laid floor triangle (a bridge's) whose ground over its middle (ground(xy))
+    lies under its headroom: the ground over the headroom there is a bank beside the slab, laid with the rest, and the
+    strip closes the slab's side. Cut at the headroom, a bank stood over the slab's edge with nothing under it down to
+    the slab: a 4.9 m slot to the sky beside a deck in a notch (Gorges de Daluis). Ground over the middle that high is a
+    road over an underpass, and keeps its headroom. Pure given ground."""
+    headroom = np.array(headroom, np.float64)
+    laid = np.flatnonzero(lays) if lays is not None else np.empty(0, np.int64)
+    if len(laid):
+        middle = np.asarray(floors, np.float64)[laid].mean(axis=1)
+        under = np.asarray(ground(middle[:, :2]), np.float64) <= middle[:, 2] + headroom[laid].mean(axis=1)
+        headroom[laid[under]] = np.inf
+    return headroom
+
+
+def cut(p, t, floors, headroom, joins=(), borders=(), depths=None, lays=None, *, openings=None, approaches=None,
+        ground=None):
     """Terrain after subtracting the structure volumes, with its source triangle indices. depths (n, 3): the cut's depth
     under each floor corner (None: roadmesh.DECK_DEPTH); lays (n,): the floors whose terrain is laid on their bottom
-    with a closed rim instead of removed (None: none). Pure."""
-    fast.require(129, "structure_cut with bridge slabs and portal openings")
+    with a closed rim instead of removed (None: none); ground(xy): the ground's height, for open_slabs (None: every
+    floor keeps its headroom). Pure given ground."""
+    fast.require(131, "structure_cut with bridge slabs, portal openings, strips facing the deck and welded knots")
+    if ground is not None:
+        headroom = open_slabs(floors, headroom, lays, ground)
     owned = len(t)
     p, t = _with_neighbours(p, t, borders)
     more = {}

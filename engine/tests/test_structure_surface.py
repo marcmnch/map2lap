@@ -355,6 +355,17 @@ def surface_at(pos, tris, x, y):
     return best
 
 
+def open_edges(pos, tris, reach):
+    """The edges of the terrain faces used by one face only, both ends less than `reach` from the plan's origin on
+    either axis (the grid's own border left out), rounded to mm. Pure."""
+    count = {}
+    for t in tris:
+        for i in range(3):
+            a, b = (tuple(np.round(pos[t[k]] * 1000).astype(int)) for k in (i, (i + 1) % 3))
+            count[min(a, b), max(a, b)] = count.get((min(a, b), max(a, b)), 0) + 1
+    return [e for e, k in count.items() if k == 1 and (np.abs(np.array(e)[:, :2]) < reach * 1000).all()]
+
+
 class LaidGroundTest(unittest.TestCase):
     def ground(self):
         """A 20 x 20 m terrain at 10 m in two faces and a 10 x 6 m bridge top over it at 10.3 m in two triangles.
@@ -385,6 +396,68 @@ class LaidGroundTest(unittest.TestCase):
         self.assertFalse(any(across(t) for t in wall))
         self.assertTrue(np.isfinite([surface_at(pos, tris, x, y) for x in np.arange(.5, 20., 1.3)
                                      for y in np.arange(-9.5, 10., 1.3)]).all())
+
+    def test_ground_beside_a_slab_over_its_headroom_closes_at_the_side(self):
+        # Gorges de Daluis: a deck in a notch, the ground at its edges 4 m and more over its top. Cut at the headroom,
+        # it stood over the slab's edge and lay under the slab with nothing between: a 4.9 m slot to the sky beside it.
+        from scenery import structurecut
+        g = np.arange(-10., 10.5, 1.)
+        X, Y = np.meshgrid(g, g)
+        n = len(g)
+        a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+        faces = np.vstack([np.c_[a, a + 1, a + n + 1], np.c_[a, a + n + 1, a + n]])
+        deck = np.array([[[-20., -3., 0.], [20., -3., 0.], [20., 3., 0.]], [[-20., -3., 0.], [20., 3., 0.], [-20., 3., 0.]]])
+        # the ground at the slab's edges: under its top (a valley beside it), over it under and over its 4 m headroom
+        for edge in (-.5, 3.5, 4.5):
+            with self.subTest(edge=edge):
+                valley = lambda xy: edge + .5 * (np.abs(np.asarray(xy)[:, 1]) - 3.)     # noqa: E731
+                p = np.c_[X.ravel(), Y.ravel(), valley(np.c_[X.ravel(), Y.ravel()])]
+                pos, tris, _ = structurecut.cut(p, faces, deck, np.full((2, 3), 4.), depths=np.full((2, 3), 1.),
+                                                lays=np.ones(2, bool), ground=valley)
+                self.assertEqual([], open_edges(pos, tris, 9.99))
+                self.assertAlmostEqual(-1., surface_at(pos, tris, 0., 2.9))     # under the 1 m slab
+                self.assertAlmostEqual(edge + 1., surface_at(pos, tris, 0., 5.))   # beside it: as it was
+                # the strip on the slab's side faces where it is seen from: a bank over the deck's top from the deck,
+                # a valley side from outside (the slab's own side hides the rest)
+                tri = pos[tris]
+                n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+                wall = (np.abs(np.abs(tri[:, :, 1]) - 3.).max(1) < 1e-6) & (np.abs(n[:, 2]) <= 1e-9 * np.linalg.norm(n, axis=1))
+                self.assertTrue(wall.any())
+                toward = n[wall, 1] * np.sign(tri[wall, 0, 1])                  # < 0: toward the deck (y = 0)
+                self.assertTrue((toward < 0).all() if edge > 0 else (toward > 0).all(), toward)
+
+    def test_a_portal_s_approach_leaves_the_ground_whole_off_its_rim(self):
+        # Gorges de Daluis: an oblique approach's edges, carried on past the portal row, split the ground over the bore
+        # where it crossed a lattice edge; the face over it interpolated that point between its own moved ends: a crack
+        # behind the face's top, up to 7 m, the sky through it. Only the rim itself has two heights.
+        from scenery import structurecut
+        g = np.arange(-6., 6.5, 2.)
+        X, Y = np.meshgrid(g, g)
+        n = len(g)
+        a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+        faces = np.vstack([np.c_[a, a + 1, a + n + 1], np.c_[a, a + n + 1, a + n]])
+        p = np.c_[X.ravel(), Y.ravel(), 2. + 3. * np.clip(Y.ravel(), 0., None)]   # flat outside, a bank over the bore
+        row = np.array([[-3.1, .3, 0.], [-.1, .3, 0.], [2.9, .3, 0.]])            # the portal row, the bore to its north
+        openings = np.array([[*row[0], 4.], [*row[1], 4.], [*row[1], 4.], [*row[2], 4.]])
+        rear = np.array([[-2.5, -3.7, 2.], [.7, -3.7, 2.], [3.9, -3.7, 2.]])     # the approach, its edges leaning
+        approach = np.array([[row[0], row[1], rear[1]], [row[0], rear[1], rear[0]],
+                             [row[1], row[2], rear[2]], [row[1], rear[2], rear[1]]]).reshape(-1, 3)
+        pos, tris, _ = structurecut.cut(p, faces, np.empty((0, 3, 3)), np.empty((0, 3)), openings=openings,
+                                        approaches=approach)
+        heights = {}
+        for q in pos[tris].reshape(-1, 3):
+            heights.setdefault((round(q[0], 4), round(q[1], 4)), set()).add(round(q[2], 3))
+        on_rim = lambda k: abs(k[1] - .3) < 1e-6 and -3.1 - 1e-6 <= k[0] <= 2.9 + 1e-6     # noqa: E731
+        self.assertEqual({}, {k: v for k, v in heights.items() if len(v) > 1 and not on_rim(k)})
+
+    def test_ground_over_a_slab_s_headroom_stays_over_it(self):
+        # a road on the ground over a deck in a cutting: the ground over the deck's middle is the road over the underpass
+        from scenery import structurecut
+        p, faces, floor = self.ground()
+        pos, tris, _ = structurecut.cut(p + [0., 0., 6.], faces, floor, np.full((2, 3), 4.), depths=np.full((2, 3), .5),
+                                        lays=np.ones(2, bool), ground=lambda xy: np.full(len(xy), 16.))
+        for x, y in ((10., 0.), (6., -2.5), (14.9, 2.9)):
+            self.assertAlmostEqual(16., surface_at(pos, tris, x, y))
 
     def test_tunnel_void_and_bridge_slab_in_one_tile(self):
         from scenery import structurecut

@@ -392,19 +392,19 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
         floors, headroom, joins, depths, lays = (np.concatenate(values) for values in zip(*(v[:5] for v in volumes)))
         edges = [v[5] for v in volumes if len(v) > 5 and len(v[5])]
         openings = approaches = None
+
+        def surface_height(xy, upper=False):
+            la, lon, _ = frame.enu_to_geodetic(*xy.T, 0.)
+            height = blockworker.ground(frame, la, lon, dem.sample(la, lon, zoom))
+            if g is not None:
+                height = g.apply(la, lon, height, gradingmod.ROAD_LIFT, upper=upper)
+            return np.asarray(frame.geodetic_to_enu(la, lon, height)[2])
+
         if edges:
             edges = np.concatenate(edges)
             lo, hi = edges[:, :, :2].min(1), edges[:, :, :2].max(1)
             # Include the source cells across the border that share cut vertices.
             near = ((hi >= (x0-CELL, y0-CELL)) & (lo <= (x1+CELL, y1+CELL))).all(1)
-
-            def surface_height(xy, upper=False):
-                la, lon, _ = frame.enu_to_geodetic(*xy.T, 0.)
-                height = blockworker.ground(frame, la, lon, dem.sample(la, lon, zoom))
-                if g is not None:
-                    height = g.apply(la, lon, height, gradingmod.ROAD_LIFT, upper=upper)
-                return np.asarray(frame.geodetic_to_enu(la, lon, height)[2])
-
             openings = structurecut.opening_heights(edges[near], CELL, lambda xy: surface_height(xy, True))
             if g is not None:
                 rows = [row for v in volumes if len(v) > 6 for row in v[6]]
@@ -415,7 +415,7 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
                     lat, lon, _ = frame.enu_to_geodetic(*rows[:, 1, :2].T, 0.)
                     approaches = structurecut.approach_faces(rows, g.plans(lat, lon), CELL, surface_height, keys)
         P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders, depths=depths, lays=lays,
-                                            openings=openings, approaches=approaches)
+                                            openings=openings, approaches=approaches, ground=surface_height)
         owners = owners[source]
         lift = np.pad(lift, (0, len(P) - len(lift)))
     material_ids, inverse = np.unique(cell_materials[owners], return_inverse=True)

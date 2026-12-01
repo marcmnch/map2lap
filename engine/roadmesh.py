@@ -1776,6 +1776,28 @@ def tube_rows(left, right, z, c, origin):
     return rows, mid, u, z, hw, th, low, stone, mat, sec, bank
 
 
+def portal_outline(sec, th, low, up=None):
+    """A portal face's outer outline round the tube's cross-section sec (m, 2: lateral offset, height over the floor's
+    centre) of a tube th high: PORTAL_FRAME out beside the opening and `up` over it (TunnelProfiles.portal_ups, None:
+    PORTAL_FRAME); a low arch's LOW_PORTAL_SIDE beside and at least LOW_PORTAL_UP over it, a flat top. Shared by the
+    face (tunnel) and the ground's opening under it (structurecut.portal_edges). Pure."""
+    o = np.array(sec, np.float64)
+    side = LOW_PORTAL_SIDE if low else PORTAL_FRAME
+    if up is None:
+        up = LOW_PORTAL_UP if low else PORTAL_FRAME
+    else:   # to the ground over the portal; a low arch's at least LOW_PORTAL_UP (under a hill higher than its top, the
+        # ground dipping into its mouth showed over it)
+        up = max(LOW_PORTAL_UP, float(up)) if low else float(up)
+    o[:, 0] = np.sign(o[:, 0]) * (np.abs(o[:, 0]) + side)
+    # its foot under the ground (2 m into a hillside; a low arch's mouth is flat: just under its floor, or the face's
+    # bottom stood as a dark wedge beside the opening)
+    if low:     # a flat top over the arch (a parapet), not following its curve
+        o[:, 1] = np.where(o[:, 1] > 0.0, th + up, -0.3)
+    else:
+        o[:, 1] = np.where(o[:, 1] > 0.0, o[:, 1] + up, -2.0)
+    return o
+
+
 def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
     """The tunnels of a tile as one colliding mesh: around every "tunnel" chunk (its road surface: a deck, deck()
     makes its slab) a tube of concrete (TUNNEL_SIDE) faced inwards: shoulders, walls and a vault TUNNEL_H over the
@@ -1833,18 +1855,7 @@ def tunnel(chunks, origin, walls=(), galleries=(), objects=None):
             # the face: from the opening's outline out to a frame PORTAL_FRAME wider and higher, both sides
             inner = rows[:, at]
             sec = sections[:,at] if sections.ndim == 3 else sections
-            o = sec.copy()
-            up, side = (LOW_PORTAL_UP, LOW_PORTAL_SIDE) if low else (PORTAL_FRAME, PORTAL_FRAME)
-            if pup is not None:     # to the ground over the portal (TunnelProfiles.portal_ups); a low arch's at least
-                # LOW_PORTAL_UP (under a hill higher than its top, the ground dipping into its mouth showed over it)
-                up = max(LOW_PORTAL_UP, float(pup)) if low else float(pup)
-            o[:, 0] = np.sign(o[:, 0]) * (np.abs(o[:, 0]) + side)
-            # its foot under the ground (2 m into a hillside; a low arch's mouth is flat: just under its floor, or the
-            # face's bottom stood as a dark wedge beside the opening)
-            if low:     # a flat top over the arch (a parapet), not following its curve
-                o[:, 1] = np.where(o[:, 1] > 0.0, th + up, -0.3)
-            else:
-                o[:, 1] = np.where(o[:, 1] > 0.0, o[:, 1] + up, -2.0)
+            o = portal_outline(sec, th, low, pup)
             outer = np.empty((m, 3))
             outer[:, :2] = mid[at] + u[at] * o[:, :1]
             outer[:, 2] = z[at] + o[:, 1] + (bank[at] * o[:, 0] if bank is not None else 0.)

@@ -19,7 +19,9 @@ terrain with holes, other shaders), deviate on purpose, with a short reason in t
 ## How the ground is built
 
 Where a structure cuts a terrain triangle, both faces sharing its original edge use the same
-subdivision of each surviving segment. This keeps their XYZ endpoints identical after KN5 rounding.
+subdivision of each surviving segment, and each new point there keeps the height the cut gave it (only a portal's rim
+has two). This keeps their XYZ endpoints identical after KN5 rounding. Interpolated between its own ends, moved by a
+portal or its approach, the face across the edge left a crack up to 7 m behind a portal face (Gorges de Daluis).
 At a tile boundary the worker also cuts the incident face from the neighbouring tile as input to
 this calculation. Only the tile's own faces are exported, with their original surface materials.
 
@@ -39,10 +41,18 @@ The ground is clipped against the exported floor and vault geometry. The vertica
 preserves other roads with sufficient clearance, including the road over an underpass.
 Under a bridge the clipped ground is laid on the bottom of its actual slab instead of removed: the exported underside,
 0.49 m under a span up to 20 m, 1.2 m from 48 m (`bridges.deck_split`). It keeps its points, so Bend and Smooth road lift
-it, and a vertical strip from the same rim points closes its edge beside the slab (`structurecut.rs`, `Mesh::strip`). A
+it, and a vertical strip from the same rim points closes its edge beside the slab (`structurecut.rs`, `Mesh::strip`). The
+strip faces where it is seen from: a bank over the deck's top toward the deck, a valley side outward. A
 removed one left Perth's crossing roads holes under their decks and the sky showing beside hillside slabs (Heiligenblut).
+The cut keeps ground over the slab's headroom (`LIDAR_HEADROOM_M`, 4 m) only where the ground over a top triangle's
+middle lies that high, a road over an underpass (`structurecut.open_slabs`). A bank rising over the headroom beside the
+slab is laid with the rest, and the strip closes the side. Cut at the headroom, such a bank stood over the slab's edge with nothing
+under it: a 4.9 m slot to the sky beside a deck in a notch (Gorges de Daluis).
 A laid cut keeps the slab's depth at an end row; the join is the row's side and its snapped points. A tunnel's floor and
-vault still remove the ground inside them.
+vault still remove the ground inside them. At a portal the ground parts along the end row: the approach's side at the
+floor, the bore's side at the ground over it, but no higher than the portal face standing there
+(`roadmesh.portal_outline`, shared by the face and `structurecut.portal_edges`). Up to the ground, the opening rose
+to 20 m over a face of 12.8 m (`TUNNEL_H` + `PORTAL_FRAME`) and the sky showed over the face (Gorges de Daluis).
 At bridge abutments and tunnel portals, the approach's asphalt paint ends on the structure's end row.
 Each approach is clipped before its paint is combined with crossing roads. This keeps asphalt off the
 embankment or rock face while preserving the road colour on a lower crossing.

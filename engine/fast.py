@@ -16,7 +16,7 @@ except ImportError:         # no binary for this platform / Python: require() sa
     _ef = None
 
 AVAILABLE = _ef is not None
-MIN_VERSION = 129  # bridge slab depths and tunnel portal cuts in the same terrain mesh
+MIN_VERSION = 131  # a cut knot keeps its height across the lattice edge
 
 
 class NativeMissing(RuntimeError):
