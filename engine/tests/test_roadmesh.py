@@ -303,6 +303,63 @@ class TrimOverlapsTest(unittest.TestCase):
         np.testing.assert_allclose(m[1], main[0][1])
         np.testing.assert_allclose(r[0], ramp[0][0])
 
+    def along(self, start, heading, length, half, z, fid):
+        """A straight deck ribbon from start along heading (degrees from +x), a row every metre."""
+        d = np.array([np.cos(np.radians(heading)), np.sin(np.radians(heading))])
+        mid = np.asarray(start, np.float64) + np.arange(0.0, length + 1e-9, 1.0)[:, None] * d
+        left = np.array([-d[1], d[0]])
+        return ((mid + half * left, mid - half * left, np.arange(len(mid)) / 10, "m", "base", np.full(len(mid), z)),
+                {"fid": fid})
+
+    def test_a_side_road_forking_back_sharply_is_trimmed(self):
+        """Guillaumes-Daluis: a side bridge leaves the main bridge's end back at 147 degrees, 0.2 m higher, the two 7 m decks
+        overlapping by their sides alone. Neither ran the same way (no one surface) nor quite opposite: the side bridge's
+        slab stood 1.8 m from the main road's line and the AI line found no room for a car."""
+        main = self.along((-20.0, 0.0), 0.0, 20.0, 3.5, 800.0, "main")         # (ending at x 0, as Daluis' main bridge)
+        side = self.along((3.0, 4.4), 147.0, 8.0, 3.5, 800.2, "side")          # (starting past that end, running back)
+        (m, _), (s, _) = roadmesh.trim_overlaps([main, side])
+        d = np.array([np.cos(np.radians(147.0)), np.sin(np.radians(147.0))])
+        dc = abs(3.0 * d[1] - 4.4 * d[0])                           # the main road's last row to the side's line
+        self.assertAlmostEqual(float(m[0][-1, 1]), dc / 2 - roadmesh.TRIM_GAP_M, places=6)
+        self.assertLess(float(np.linalg.norm(s[0][4] - s[1][4])), 7.0 - 0.1)   # (its row 4 m along, beside the main deck's end)
+        np.testing.assert_allclose(s[0][:4], side[0][0][:4])                   # (its first rows lie past that end: item 2)
+        np.testing.assert_allclose(m[1], main[0][1])                # (its far side as it was)
+
+    def test_a_row_between_trimmed_rows_is_trimmed_with_them(self):
+        """(Daluis) one row of the side bridge 2-3 cm off the main one's height between rows 5-20 cm off: left whole, its
+        slab side ran out between theirs, 1.9 m from the main road's line."""
+        main = self.along((-20.0, 0.0), 0.0, 40.0, 3.5, 800.0, "main")
+        (left, right, v, m, layer, z), c = self.along((0.0, 5.0), 147.0, 8.0, 3.5, 800.2, "side")
+        z = z.copy()
+        z[1] = 800.02
+        (_m, _), (s, _) = roadmesh.trim_overlaps([main, ((left, right, v, m, layer, z), c)])
+        width = np.linalg.norm(s[0] - s[1], axis=1)
+        self.assertLess(float(width[1]), 7.0 - 0.5, msg=np.round(width, 2))
+        self.assertLess(float(width[1]), float(width[0]) + 0.6, msg=np.round(width, 2))
+
+    def test_a_ramp_bending_at_a_joint_keeps_its_width(self):
+        """Two parts of one ramp climbing 4 %, meeting at a node with a 40 degree bend: rows 3.5-7 m before the joint are
+        nearest to the other part's end, 0.14-0.28 m lower; they lie past it, not beside it, and stay whole."""
+        a = self.along((-20.0, 0.0), 0.0, 20.0, 3.5, 800.0, "a")
+        b = self.along((0.0, 0.0), 40.0, 20.0, 3.5, 800.8, "b")
+        (left, right, v, m, layer, _z), c = a
+        a = ((left, right, v, m, layer, 800.0 + 0.04 * (left[:, 0] + 20.0)), c)
+        (left, right, v, m, layer, _z), c = b
+        b = ((left, right, v, m, layer, 800.8 + 0.04 * np.arange(len(left))), c)
+        for (new, _), (old, _) in zip(roadmesh.trim_overlaps([a, b]), (a, b)):
+            np.testing.assert_allclose(new[0], old[0])
+            np.testing.assert_allclose(new[1], old[1])
+
+    def test_a_side_road_joining_square_keeps_its_width(self):
+        """A T-junction on a bridge, the side road 0.1 m higher: its end on the main deck is the junction, not a side
+        overlap; the rows near it keep both decks whole."""
+        main = self.along((-20.0, 0.0), 0.0, 40.0, 3.5, 800.0, "main")
+        side = self.along((0.0, 2.0), 90.0, 20.0, 3.5, 800.1, "side")
+        (m, _), (s, _) = roadmesh.trim_overlaps([main, side])
+        np.testing.assert_allclose(m[0], main[0][0])
+        np.testing.assert_allclose(s[0], side[0][0])
+        np.testing.assert_allclose(s[1], side[0][1])
+
 
 class BridgeCurbSelectionTest(unittest.TestCase):
     def test_low_curb_is_limited_to_decks_with_mapped_support(self):

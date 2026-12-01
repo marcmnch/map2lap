@@ -194,6 +194,13 @@ TRIM_DZ_SAME = TRIM_DZ[0]           # decks running the same way: 0.3 m
 TRIM_DZ = (0.05, TRIM_DZ[1])
 TRIM_OPPOSITE_COS = -0.85           # cos of the angle between their directions: opposite ways
 TRIM_GAP_M = 0.05                   # ... each slab ends this short of halfway between their centre lines
+# Decks beside each other at an angle take 5 cm too: within 45 degrees of each other's line, either way, but not the
+# ~30 degrees same way decks._merge_overlaps pulls into one surface (its weight starts at cos 0.85). There they touch
+# by their sides alone (neither centre line on the other deck): a side bridge forking back from Guillaumes-Daluis'
+# main bridge at 147 degrees, 0.03-0.29 m apart, stood in its lanes. Wider apart (a T-junction, a crossing) the rows'
+# centre distance says nothing about their sides, and 0.3 m stays.
+TRIM_ALONG_COS = 0.7
+TRIM_MERGED_COS = 0.85
 
 
 def part_ends(points):
@@ -265,9 +272,19 @@ def trim_overlaps(rb, context=()):
             zo = oz[j] + tj * (oz[np.minimum(j + 1, len(oz) - 1)] - oz[j])
             wo = ohw[j] + tj * (ohw[np.minimum(j + 1, len(ohw) - 1)] - ohw[j])
             dz = np.abs(zo - z)
-            dj = d[j] / np.sqrt(L2[j])[:, None]       # (TRIM_DZ only between opposite ways)
-            opposite = (u[:, 1] * dj[:, 0] - u[:, 0] * dj[:, 1]) < TRIM_OPPOSITE_COS
-            hit = (dc < hw + wo) & (dz >= np.where(opposite, TRIM_DZ[0], TRIM_DZ_SAME)) & (dz < TRIM_DZ[1]) & (dc > 1e-3)
+            dj = d[j] / np.sqrt(L2[j])[:, None]       # (TRIM_DZ only between opposite ways or beside: TRIM_ALONG_COS)
+            cos = u[:, 1] * dj[:, 0] - u[:, 0] * dj[:, 1]
+            opposite = cos < TRIM_OPPOSITE_COS
+            # (beside it, not past its end: a row nearest to the other deck's end is a part going on at a bend, 40 degrees
+            # on a 5 % ramp 0.2-0.35 m apart 3.5-7 m before the joint, or a deck starting by another's end)
+            past = ((j == 0) & (tj <= 0.0)) | ((j == len(om) - 2) & (tj >= 1.0))
+            beside = (np.abs(cos) >= TRIM_ALONG_COS) & (cos <= TRIM_MERGED_COS) & (dc >= np.maximum(hw, wo)) & ~past
+            overlap = (dc < hw + wo) & (dz < TRIM_DZ[1]) & (dc > 1e-3)
+            hit = overlap & (dz >= np.where(opposite | beside, TRIM_DZ[0], TRIM_DZ_SAME))
+            # A row closer in height between two trimmed ones goes with them: left whole, its slab side ran out between
+            # theirs (Guillaumes-Daluis: 2.9 cm between rows 5.5-20 cm apart, the side 1.9 m from the main road's line,
+            # where the AI line found no room for a car).
+            hit[1:-1] |= hit[:-2] & hit[2:] & overlap[1:-1]
             if hit.any() and c.get("ends") and other.get("ends"):
                 hit &= ~_continuation(c, other, mid, qj, hw + wo)
             if not hit.any():
