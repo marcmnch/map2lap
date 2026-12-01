@@ -334,7 +334,7 @@ Guardrail sections can be selected and deleted with their matching collision fac
 Smooth road (R) marks a road region with two terminal points and optional branches (`app/roadregion.py`, `app/roadnet.py`,
 `tools/useBand.tsx`). Retained map topology and actual road paint determine the region, including levels and hairpins;
 the main driving route does not constrain it. Bridge and tunnel ends join their mapped approaches even when structure/layer
-changes there; interior crossings stay separate. Build facts retain the actual partial structure ranges of Overture roads;
+changes there, and a tunnel opening straight onto a bridge joins it; interior crossings stay separate. Build facts retain the actual partial structure ranges of Overture roads;
 older facts with only whole-way tags need rebuilding for a structure that occupied just part of a road. Clicks retain their
 surface elevation to choose the built level ([Selecting a built road](#selecting-a-built-road)); the selected road's own
 deck faces replace the terrain wherever they cover a lattice cell. Green marks the selected road, faint green the terrain

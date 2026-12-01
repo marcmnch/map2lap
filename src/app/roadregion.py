@@ -73,14 +73,18 @@ def _graph(features):
                 seen.add(identity)
                 edges.append({"a": first, "b": last, "level": level, "width": float(spec.get("width", 8)),
                               "road": str(feature["id"]), "owner": int(feature.get("chain", 0)), "structure": structure})
-    # A mapped bridge/portal endpoint joins its approach even though layer and structure tags change there.
+    # A mapped bridge/portal endpoint joins its approach even though layer and structure tags change there, and so
+    # does a portal opening straight onto a bridge with no ground between (Guillaumes-Daluis' gorge).
     # Interior crossings remain separate: sharing a projected coordinate does not make an interchange junction.
+    # Two ground levels ending at one point (older facts' layer tags) give no single approach and stay apart.
     aliases = {}
     for ends in endpoints.values():
-        ground = [n for n, structure in ends if not structure]
-        structures = [n for n, structure in ends if structure]
-        if len(ground) == 1 and len(structures) == 1:
-            aliases[structures[0]] = ground[0]
+        ground = sorted({n for n, structure in ends if not structure})
+        structures = sorted({n for n, structure in ends if structure})
+        if len(ground) > 1 or not structures:
+            continue
+        target = (ground or structures)[0]
+        aliases.update((n, target) for n in structures if n != target)
     for key, n in list(numbers.items()):
         numbers[key] = aliases.get(n, n)
     for edge in edges:

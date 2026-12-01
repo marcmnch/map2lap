@@ -69,6 +69,25 @@ class NetworkTest(unittest.TestCase):
         bridge = [e for e in net['segments'] if e['structure']]
         self.assertAlmostEqual(sum(np.linalg.norm(np.array(e['b']) - e['a']) for e in bridge), 60)
 
+    def test_a_tunnel_opening_straight_onto_a_bridge_joins_it(self):
+        """No ground lies between a portal and a bridge in a gorge (Guillaumes-Daluis): the two structure ends are one map point."""
+        one = road("gorge", [[0, 0], [120, 0]])
+        one["level_ranges"] = [[.25, .5, "tunnel"], [.5, .75, "bridge"]]
+        tunnel, bridge = road("tunnel", [[0, 0], [60, 0]]), road("bridge", [[60, 0], [120, 0]])
+        tunnel["tags"]["tunnel"] = bridge["tags"]["bridge"] = "yes"
+        for name, roads, points in (("one road", [one], [[10, 0], [110, 0]]), ("two roads", [tunnel, bridge], [[10, 0], [110, 0]]),
+                                    ("a side road there", [tunnel, bridge, road("side", [[60, 0], [60, 60]])], [[10, 0], [110, 0], [60, 50]])):
+            with self.subTest(name):
+                net = roadregion.network(roads, points)
+                self.assertAlmostEqual(len(points) * 50, net["length"])
+                self.assertTrue({"tunnel", "bridge"} <= {e["structure"] for e in net["segments"]})
+
+    def test_a_tunnel_ending_under_a_bridge_interior_stays_apart(self):
+        tunnel, over = road("tunnel", [[0, 0], [60, 0]]), road("over", [[60, -80], [60, 0], [60, 80]])
+        tunnel["tags"]["tunnel"] = over["tags"]["bridge"] = "yes"
+        with self.assertRaisesRegex(ValueError, "connected"):
+            roadregion.network([tunnel, over], [[10, 0], [60, 60]])
+
     def test_a_pin_in_the_middle_of_a_road_clips_the_selected_segment(self):
         result = roadregion.network([road("long", [[-200, 0], [200, 0]])], [[-40, 0], [50, 0]])
         self.assertAlmostEqual(90, result["length"])
