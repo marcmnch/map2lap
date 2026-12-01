@@ -355,8 +355,9 @@ class TrimOverlapsTest(unittest.TestCase):
         junction beside it, 4 cm above it, its slab corner 0.7 m from the main road's line, where the AI line found no
         room. Only the deck is trimmed, to halfway between the lines; the road's pieces count as one road."""
         side = self.along((3.0, 4.4), 147.0, 8.0, 3.5, 800.04, "side")
-        whole = [self.along((-20.0, 0.0), 0.0, 40.0, 3.5, 800.0, "main")]
-        pieces = [self.along((-20.0, 0.0), 0.0, 23.0, 3.5, 800.0, "main"), self.along((3.0, 0.0), 0.0, 17.0, 3.5, 800.0, "main")]
+        whole = [self.on_ground(self.along((-20.0, 0.0), 0.0, 40.0, 3.5, 800.0, "main"))]
+        pieces = [self.on_ground(self.along((-20.0, 0.0), 0.0, 23.0, 3.5, 800.0, "main")),
+                  self.on_ground(self.along((3.0, 0.0), 0.0, 17.0, 3.5, 800.0, "main"))]
         for name, ground in (("one piece", whole), ("two pieces", pieces)):
             with self.subTest(name):
                 (s, _), = roadmesh.trim_overlaps([side], ground=ground)
@@ -364,23 +365,22 @@ class TrimOverlapsTest(unittest.TestCase):
                 self.assertAlmostEqual(float(width[0]), 3.5 + 4.4 / 2 - roadmesh.TRIM_GAP_M, places=6)
                 np.testing.assert_allclose(s[1], side[0][1])            # (its far side as it was)
 
+    def on_ground(self, r):
+        """A ribbon as a ground carriageway: build_tile's cover chunk carries its road's id as "fid"."""
+        ribbon, c = r
+        return ribbon, {"fid": c["fid"]}
+
     def test_a_deck_by_a_ground_road_it_does_not_stand_in_is_kept(self):
-        """Not trimmed against its own approach going on from its end, a road it crosses at grade, a road beside it
-        0.2 m over it (the deck lies under the road's surface) or 5 m under it (it passes over)."""
-        (left, right, v, m, layer, z), c = self.along((0.0, 0.0), 0.0, 20.0, 3.5, 800.0, "deck")
-        deck = ((left, right, v, m, layer, z), {**c, "ends": roadmesh.part_ends(np.c_[(left + right) / 2, z])})
-        bend = np.array([[20.0, 0.0], [23.0, 0.5], [25.0, 2.5], [24.5, 5.0], [21.0, 6.0]] + [[x, 6.0] for x in range(17, -1, -4)])
-        n = np.gradient(bend, axis=0)
-        n = np.c_[-n[:, 1], n[:, 0]] / np.linalg.norm(n, axis=1)[:, None] * 3.5
-        hairpin = ((bend + n, bend - n, np.zeros(len(bend)), "m", "base", np.full(len(bend), 800.0)), {"fid": "approach"})
-        cases = {"its own approach": self.along((20.0, 0.0), 0.0, 20.0, 3.5, 800.0, "deck"),
-                 "its approach of another id, bending back beside it": hairpin,
+        """Not trimmed against its own road beside it, a road it crosses at grade, a road beside it 0.2 m over it (the
+        deck lies under the road's surface) or 5 m under it (it passes over)."""
+        deck = self.along((0.0, 0.0), 0.0, 20.0, 3.5, 800.0, "deck")
+        cases = {"its own road": self.along((-20.0, 5.0), 0.0, 60.0, 3.5, 800.0, "deck"),
                  "crossed at grade": self.along((10.0, -20.0), 90.0, 40.0, 3.5, 800.0, "cross"),
                  "0.2 m over it": self.along((-20.0, 5.0), 0.0, 60.0, 3.5, 800.2, "beside"),
                  "5 m under it": self.along((-20.0, 5.0), 0.0, 60.0, 3.5, 795.0, "beside")}
         for name, road in cases.items():
             with self.subTest(name):
-                (d, _), = roadmesh.trim_overlaps([deck], ground=[road])
+                (d, _), = roadmesh.trim_overlaps([deck], ground=[self.on_ground(road)])
                 np.testing.assert_allclose(d[0], deck[0][0])
                 np.testing.assert_allclose(d[1], deck[0][1])
 

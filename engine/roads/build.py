@@ -253,7 +253,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             for piece in clip_polyline(pts, x0 - COVER_MARGIN_M, y0 - COVER_MARGIN_M, x1 + COVER_MARGIN_M,
                                        y1 + COVER_MARGIN_M):
                 for c in split(densify(simplify(piece))):
-                    if len(c) >= 2:     # (its road's id: roadmesh.trim_overlaps never trims a deck against its own road)
+                    if len(c) >= 2:
+                        # (its road's id: roadmesh.trim_overlaps never trims a deck against its own road, and
+                        # _parapet_cover never counts a deck's own approach as another surface at its end)
                         cover_out.append({**_chunk(look_of(spec), spec.width, c), "fid": fid})
     for fid, spec, pts, _ in roads:
         if ROADS_IN_GROUND:                     # the carriageway painted into the ground (surface.photo_roads)

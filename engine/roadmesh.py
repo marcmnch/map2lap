@@ -207,7 +207,6 @@ TRIM_MERGED_COS = 0.85
 # centre line's; its own cross slope puts its edge some cm off that (2.5 % over 2 m: 5 cm), so a deck within that
 # under it still stands in its lanes.
 TRIM_GROUND_UNDER_M = 0.05
-ROAD_JOIN_M = 0.05      # m: a deck's mapped end and a ground road's end this close are one map node (both from it in the frame)
 
 
 def part_ends(points):
@@ -244,7 +243,7 @@ def trim_overlaps(rb, context=(), ground=()):
     US-101 exit ramp diverging downhill under its mainline's 18.8 m deck put that deck's edge 0.9 m from the ramp's
     centre, and an AI car drove into it at 29 mph (Los Angeles). ground: [(ribbon, chunk)] of other roads' ground
     carriageways (_ground_carriageways, their chunks' "fid" the road's id): only the deck ends halfway, where it lies
-    beside one and not under it (TRIM_GROUND_UNDER_M), never against its own road or one going on from its end. Pure."""
+    beside one and not under it (TRIM_GROUND_UNDER_M), never against its own road. Pure."""
     if not rb:
         return rb
     others = []                         # (owner, centre (k, 2), half width (k,), z (k,), chunk, on the ground)
@@ -264,9 +263,6 @@ def trim_overlaps(rb, context=(), ground=()):
 
     def goes_on(owner, p):
         return sum(np.linalg.norm(e - p) <= 0.01 for e in piece_ends.get(owner, ())) > 1
-    # A ground road going on from a deck's end is its approach, whatever its id: a bridge mapped as a way of its own,
-    # its approach curving back beside it in a hairpin (Heiligenblut), stays whole.
-    road_ends = {o: [e for e in ends if not goes_on(o, e)] for o, ends in piece_ends.items()}
     out = []
     for n, ((left, right, v, m, layer, z), c) in enumerate(rb):
         if z is None or c.get("floor_rows"):
@@ -278,10 +274,8 @@ def trim_overlaps(rb, context=(), ground=()):
         u = (left - right) / np.maximum(2 * hw, 1e-9)[:, None]       # unit left
         tl, tr = np.zeros(len(mid)), np.zeros(len(mid))
         lo, hi = mid.min(0) - hw.max() - 30.0, mid.max(0) + hw.max() + 30.0
-        approaches = {o for o, ends in road_ends.items()
-                      if any(np.linalg.norm(e - np.asarray(p[:2])) <= ROAD_JOIN_M for e in ends for p in c.get("ends", ()))}
         for owner, om, ohw, oz, other, on_ground in others:
-            if owner == own or len(om) < 2 or (on_ground and owner in approaches):
+            if owner == own or len(om) < 2:
                 continue
             if (om.max(0) < lo).any() or (om.min(0) > hi).any():
                 continue
@@ -1241,7 +1235,9 @@ GROUND_COVER_MIN_W = 3.0    # m: a ground road this wide at a deck edge's height
 def _ground_carriageways(chunks):
     """[(ribbon with the nodes' own heights, chunk)] of the tile's ground roads (no decks, tunnels, sidewalks, markings,
     gutters or driveways) for _parapet_cover: a deck at grade across a road has no parapet over its lanes (
-    the Pitt River Bridge's ramps, at grade over Lougheed Highway, stood their walls across its lanes)."""
+    the Pitt River Bridge's ramps, at grade over Lougheed Highway, stood their walls across its lanes). A deck's own
+    road (the chunk's "fid", build_tile's cover chunks) is no other surface: its approach starts at the deck's end, and
+    the round end of the distance test reached 1.3 m back onto a 7 m deck and cut its parapet short there."""
     out = []
     for c in chunks:
         if c.get("deck") or c.get("tunnel") or c.get("fixed") or c.get("h") is not None or c.get("drive") \
