@@ -59,6 +59,14 @@ FLOOR_FLUSH_M = 0.05
 SLAB_CORNER_M = 0.005
 SKIRT_M = 0.3           # the render-only apron under the new surface's edge: deeper than any slit at its edge
 MAX_STITCHES = 100
+# The band beside the strip (_band_lift): ground, markings and edge dirt at about the road's level (NEAR_BELOW_M under
+# to NEAR_ABOVE_M over its edge) are drawn to the new surface's edge height, all of it at the edge and fading out
+# within BAND_M. Left at their old height they stood as a step at the edge (Guillaumes-Daluis 2439 m: the side road's
+# ground 13 cm over the new surface, Auto-Stitch refused) or left a raised edge open over lower ground. Two lattice
+# cells: a 1 m step becomes a 25 % bank. Higher ground is a hillside beside another level, lower ground lies under a
+# bridge: they stay.
+BAND_M = 4.0
+BAND = ("1ROAD_ground_", "1GRASS_ground_", "1GRAVEL_ground_", "nocol_road_paint_", "nocol_road_edge_dirt_") + AUTO_TERRAIN
 
 
 # ---------------------------------------------------------------- the road line
@@ -418,6 +426,32 @@ def _strip_planes(frame, length):
              lambda r: -r[1] - (w0 + slope * r[0]))        # right of the right edge
 
 
+def _band_lift(frame, heights, length, s, t, y):
+    """How far points (road coordinates s, t, height y) beside the strip move (BAND_M): toward its edge's new height,
+    fully at the edge, nothing past BAND_M, in the strip, past A or B or out of the road's height window; eased in over
+    APPROACH_M from A and B, where the stitch keeps the old surface. Pure."""
+    s, t, y = (np.asarray(v, np.float64) for v in (s, t, y))
+    w0, w1 = frame.widths[0] / 2, frame.widths[-1] / 2
+    half = w0 + (w1 - w0) / max(length, 1e-9) * np.clip(s, 0, length)       # (the edge _strip_planes cuts at)
+    beyond = np.abs(t) - half
+    edge = _heights_at(frame, heights, s, np.where(t < 0, -half, half))
+    u = np.clip(1 - beyond / BAND_M, 0, 1)
+    ease = np.clip(np.minimum(s, length - s) / APPROACH_M, 0, 1)
+    delta = y - edge
+    keep = (beyond < 0) | (delta < -NEAR_BELOW_M) | (delta > NEAR_ABOVE_M)
+    return np.where(keep, 0.0, u * u * (3 - 2 * u) * ease * (edge - y))
+
+
+def _banded(polygons, frame, heights):
+    """Polygons (records [s, t, x, y, z, ...]) with their corners beside the strip moved by _band_lift. Pure."""
+    out = []
+    for poly in polygons:
+        r = np.array(poly, np.float64)
+        r[:, 3] += _band_lift(frame, heights, float(frame.s[-1]), r[:, 0], r[:, 1], r[:, 3])
+        out.append(list(r))
+    return out
+
+
 def _partition(record, tests):
     """Inside polygon and convex outside pieces after clipping vertex records against planes. Pure."""
     rest, parts = list(record), []
@@ -559,13 +593,14 @@ def _terrain_parts(record, frame, heights, levels, roofs, planes, preview):
         retained.extend(keep)
     if preview is not None or not removed:
         return None
-    # Close the exposed bank at the strip boundary, leaving the original slope (and its shared
-    # vertices with neighbouring triangles) in place. A portal inside the strip must stay open.
-    pieces = outside + [[np.delete(v, -2) for v in piece] for piece in retained]
+    # Close the exposed bank at the strip boundary, its top drawn to the edge with the band beside it (_band_lift): where
+    # the band reaches it, the bank has no height left. A portal inside the strip must stay open.
+    pieces = _banded(outside, frame, heights) + [[np.delete(v, -2) for v in piece] for piece in retained]
     for cut in removed:
         for a, b in zip(cut, cut[1:] + cut[:1]):
             if any(abs(test(a)) < 1e-7 and abs(test(b)) < 1e-7 for test in planes):
                 top = np.delete([a, b], -2, axis=1)
+                top[:, 3] += _band_lift(frame, heights, float(frame.s[-1]), top[:, 0], top[:, 1], top[:, 3])
                 foot = top.copy()
                 foot[:, 3] = _heights_at(frame, heights, foot[:, 0], foot[:, 1])
                 # Face the opening so the bank is visible from the road.
@@ -610,11 +645,12 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
     the stitch's strip near its new surface."""
     heights = np.asarray(stitch["heights"], np.float64)
     length = float(frame.s[-1])
-    reach = float(frame.widths.max()) / 2 + 1
+    # Saved stitches without levels replay the original terrain cut, and no band beside it (_band_lift).
+    levels = stitch.get("levels")
+    banded = bool(levels) and preview is None
+    reach = float(frame.widths.max()) / 2 + 1 + (BAND_M if banded else 0.0)
     bounds = np.array([frame.xy.min(axis=0) - reach, frame.xy.max(axis=0) + reach])
     hidden, remainders = [], {}
-    # Saved stitches without levels replay the original terrain cut.
-    levels = stitch.get("levels")
     terrain = ("1ROAD_ground_", "1GRASS_ground_", "1GRAVEL_ground_") + AUTO_TERRAIN
     roofs = _vaults(path, scan, bounds) if levels else np.empty((0, 3, 3))
     roof_min, roof_max = roofs[:, :, [0, 2]].min(1), roofs[:, :, [0, 2]].max(1)
@@ -674,9 +710,22 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
             chosen = candidates[touching & (side[candidates] | (np.abs(near) <= FLOOR_FLUSH_M))]
         else:
             chosen = candidates[touching & (near >= -NEAR_BELOW_M) & (near <= NEAR_ABOVE_M)]
-        if not len(chosen):
+        band_faces, lift = [], None
+        if banded and name.startswith(BAND):
+            # The faces beside the strip the band moves (_band_lift), not cut: emitted again with their corners moved,
+            # every face holding a moved corner, so no crack opens to a face that keeps its corners.
+            lift = np.zeros(len(p))
+            lift[used] = _band_lift(frame, heights, length, s_of[used], t_of[used], p[used, 1])
+            moving = candidates[np.any(np.abs(lift[faces[candidates]]) > 1e-4, axis=1)]
+            band_faces = np.setdiff1d(moving, np.asarray(chosen, np.int64))
+        if not len(chosen) and not len(band_faces):
             continue
         pieces, wall_pieces = [], []
+        for face in band_faces:
+            corners = faces[face]
+            pieces.append([np.r_[s_of[v], t_of[v], p[v, 0], p[v, 1] + lift[v], p[v, 2], vertices["normal"][v],
+                                 vertices["uv"][v], 0.0] for v in corners])
+            hidden.append([int(i), int(face), 1])
         for face in chosen:
             corners = faces[face]
             record = [np.r_[s_of[v], t_of[v], p[v], vertices["normal"][v], vertices["uv"][v], 0.0] for v in corners]
@@ -685,6 +734,10 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
                 nearby = roofs[(roof_max >= xy.min(0)).all(1) & (roof_min <= xy.max(0)).all(1)]
                 left = _terrain_parts(record, frame, heights, levels, nearby, planes, preview)
                 if left is None:
+                    if lift is not None and np.any(np.abs(lift[corners]) > 1e-4):     # (nothing cut, but in the band)
+                        pieces.append([np.r_[s_of[v], t_of[v], p[v, 0], p[v, 1] + lift[v], p[v, 2], vertices["normal"][v],
+                                             vertices["uv"][v], 0.0] for v in corners])
+                        hidden.append([int(i), int(face), 1])
                     continue
                 pieces.extend(left)
             else:
@@ -698,6 +751,8 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
                         owner = str(owners[face])
                         if owner != "None" and owner not in road_ids and _covers_ground(inside):
                             cut_corners.setdefault(owner, []).extend(p[corners])
+                    if lift is not None:            # (markings and edge dirt beside the strip go with the band)
+                        outside = _banded(outside, frame, heights)
                     pieces.extend(_snap_edges(outside, frame, heights, length, _edge_lift(name)))
             hidden.append([int(i), int(face), 1])
         if pieces or wall_pieces:
