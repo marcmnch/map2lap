@@ -195,6 +195,8 @@ def not_this_code(names):
     nothing about it."""
     sys.path.insert(0, os.path.join(HERE, "engine"))
     import revisit
+    import testbuild
+    testbuild.use()                 # (the switches measure.py builds with: the code key holds them)
     out = []
     for t in names:
         try:

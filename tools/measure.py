@@ -68,6 +68,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # (the pr
 sys.path.insert(0, os.path.join(HERE, "src"))
 from app import named, settings, trackcode, version  # noqa: E402
 from track import obj_to_kn5, parallel  # noqa: E402
+import testbuild  # noqa: E402
 
 os.environ["MAP2LAP_STRICT"] = "1"     # (a mesh not entered in track.objectlist stops a build here, at a user's it is a line in the log)
 
@@ -832,8 +833,7 @@ def code(entry, track=None):
 
 def build_one(test, t, install, share):
     """Build test track t (into AC with install, else up to the OBJ parts) with share of the cores."""
-    # New tracks on the generator page start at 2 m trunk spacing; an explicit environment choice still wins.
-    os.environ.setdefault("BNE_TREE_SPACING_M", "2")
+    testbuild.use()
     import generator
     import buildtrace       # (engine/ is on the path through generator)
     from track import parallel
@@ -914,9 +914,12 @@ def main():
         build_all(short, a.install, min(BUILD_JOBS, len(short)))
         build_all([t for t in tracks if test[t].get("long")], a.install, 1)
     if a.kn5:
+        testbuild.use()         # (the parts' switches: their code key, the finishing's tree spacing)
         import generator
         for t in tracks:
             generator.finish_obj(t, test.get(t, {}).get("title"))
+        if not any((a.roof_holes, a.walls, a.holes, a.profile, a.surface, a.start is not None, a.end is not None)):
+            return              # (--build measured these parts when it made them)
     if a.roof_holes or not any((a.walls, a.holes, a.profile, a.surface, a.start is not None, a.end is not None)):
         from roof_holes import measure_roofs
         for t in tracks:
