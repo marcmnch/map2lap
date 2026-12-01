@@ -338,14 +338,15 @@ class TrimOverlapsTest(unittest.TestCase):
         self.assertLess(float(width[1]), float(width[0]) + 0.6, msg=np.round(width, 2))
 
     def test_a_ramp_bending_at_a_joint_keeps_its_width(self):
-        """Two parts of one ramp climbing 4 %, meeting at a node with a 40 degree bend: rows 3.5-7 m before the joint are
-        nearest to the other part's end, 0.14-0.28 m lower; they lie past it, not beside it, and stay whole."""
+        """Two parts of one ramp climbing 6 %, meeting at a node with a 40 degree bend: rows 3.5-7 m before the joint are
+        nearest to the other part's end, 0.21-0.42 m lower; they lie past it, not beside it, and stay whole (one side
+        lost a metre there)."""
         a = self.along((-20.0, 0.0), 0.0, 20.0, 3.5, 800.0, "a")
-        b = self.along((0.0, 0.0), 40.0, 20.0, 3.5, 800.8, "b")
+        b = self.along((0.0, 0.0), 40.0, 20.0, 3.5, 801.2, "b")
         (left, right, v, m, layer, _z), c = a
-        a = ((left, right, v, m, layer, 800.0 + 0.04 * (left[:, 0] + 20.0)), c)
+        a = ((left, right, v, m, layer, 800.0 + 0.06 * (left[:, 0] + 20.0)), c)
         (left, right, v, m, layer, _z), c = b
-        b = ((left, right, v, m, layer, 800.8 + 0.04 * np.arange(len(left))), c)
+        b = ((left, right, v, m, layer, 801.2 + 0.06 * np.arange(len(left))), c)
         for (new, _), (old, _) in zip(roadmesh.trim_overlaps([a, b]), (a, b)):
             np.testing.assert_allclose(new[0], old[0])
             np.testing.assert_allclose(new[1], old[1])

@@ -185,20 +185,19 @@ def ribbons(chunks, sources=None):
 
 TRIM_DZ = (0.3, 4.5)                # m: another deck overlapping a deck in plan this far above or below it (two
                                     # surfaces, too near to pass over it: a ramp leaving its mainline) ...
-# ... from 5 cm apart between decks running opposite ways (the two carriageways of a divided road, a twin bridge):
-# overlapping over the median a few cm apart (each graded level across, the cross slope between them), the higher one's
-# slab and parapet would stand in the lower one's fast lane. Under 5 cm they are one surface (a split _merge_overlaps
-# pulled together). Ramps and splits on a junction's bridge keep 0.3 m (TRIM_DZ_SAME): the one surface _merge_overlaps
-# made of them would fall into edges and slabs.
-TRIM_DZ_SAME = TRIM_DZ[0]           # decks running the same way: 0.3 m
+# ... from 5 cm apart between decks beside each other (the two carriageways of a divided road, a twin bridge, a side
+# bridge forking off at an angle): overlapping by their sides a few cm apart (each graded level across, the cross slope
+# between them), the higher one's slab and parapet would stand in the lower one's lanes. Under 5 cm they are one
+# surface. Ramps and splits on a junction's bridge keep 0.3 m (TRIM_DZ_SAME): the one surface _merge_overlaps made of
+# them would fall into edges and slabs; so do crossings and decks over each other.
+TRIM_DZ_SAME = TRIM_DZ[0]           # decks not beside each other: 0.3 m
 TRIM_DZ = (0.05, TRIM_DZ[1])
-TRIM_OPPOSITE_COS = -0.85           # cos of the angle between their directions: opposite ways
 TRIM_GAP_M = 0.05                   # ... each slab ends this short of halfway between their centre lines
-# Decks beside each other at an angle take 5 cm too: within 45 degrees of each other's line, either way, but not the
-# ~30 degrees same way decks._merge_overlaps pulls into one surface (its weight starts at cos 0.85). There they touch
-# by their sides alone (neither centre line on the other deck): a side bridge forking back from Guillaumes-Daluis'
-# main bridge at 147 degrees, 0.03-0.29 m apart, stood in its lanes. Wider apart (a T-junction, a crossing) the rows'
-# centre distance says nothing about their sides, and 0.3 m stays.
+# Beside each other: within 45 degrees of each other's line, either way, but not the ~30 degrees same way
+# decks._merge_overlaps pulls into one surface (its weight starts at cos 0.85), touching by their sides alone (neither
+# centre line on the other deck): Guillaumes-Daluis' side bridge forking back from the main bridge at 147 degrees,
+# 0.03-0.29 m apart, stood in its lanes. Wider apart (a T-junction, a crossing) the rows' centre distance says nothing
+# about their sides.
 TRIM_ALONG_COS = 0.7
 TRIM_MERGED_COS = 0.85
 # Another road's ground carriageway beside a deck (trim_overlaps ground=) never merges with it: the deck's slab stands
@@ -291,24 +290,23 @@ def trim_overlaps(rb, context=(), ground=()):
             zo = oz[j] + tj * (oz[np.minimum(j + 1, len(oz) - 1)] - oz[j])
             wo = ohw[j] + tj * (ohw[np.minimum(j + 1, len(ohw) - 1)] - ohw[j])
             dz = np.abs(zo - z)
-            dj = d[j] / np.sqrt(L2[j])[:, None]       # (TRIM_DZ only between opposite ways or beside: TRIM_ALONG_COS)
+            dj = d[j] / np.sqrt(L2[j])[:, None]       # (TRIM_DZ only beside: TRIM_ALONG_COS)
             cos = u[:, 1] * dj[:, 0] - u[:, 0] * dj[:, 1]
-            opposite = cos < TRIM_OPPOSITE_COS
-            # (beside it, not past its end: a row nearest to the other deck's end is a part going on at a bend, 40 degrees
-            # on a 5 % ramp 0.2-0.35 m apart 3.5-7 m before the joint, or a deck starting by another's end)
+            # Not past its end, for every rule: a row nearest to the other's end lies beyond it, and its distance to that
+            # end point is no overlap (a ramp's parts meeting at a 40 degree bend on 6 %: 0.2-0.4 m apart 3.5-7 m before
+            # the joint, one side lost a metre; a twin bridge's longer deck past the other's end).
             first, last = (j == 0) & (tj <= 0.0), (j == len(om) - 2) & (tj >= 1.0)
             if on_ground:               # (a piece's end where another piece of the road goes on is no end)
                 first &= not goes_on(owner, om[0])
                 last &= not goes_on(owner, om[-1])
-            past = first | last
-            along = (np.abs(cos) >= TRIM_ALONG_COS) & (dc >= np.maximum(hw, wo)) & ~past
-            overlap = (dc < hw + wo) & (dz < TRIM_DZ[1]) & (dc > 1e-3)
+            overlap = (dc < hw + wo) & (dz < TRIM_DZ[1]) & (dc > 1e-3) & ~(first | last)
+            along = (np.abs(cos) >= TRIM_ALONG_COS) & (dc >= np.maximum(hw, wo))
             if on_ground:
                 overlap &= z - zo > -TRIM_GROUND_UNDER_M
                 hit = overlap & along
             else:
                 beside = along & (cos <= TRIM_MERGED_COS)
-                hit = overlap & (dz >= np.where(opposite | beside, TRIM_DZ[0], TRIM_DZ_SAME))
+                hit = overlap & (dz >= np.where(beside, TRIM_DZ[0], TRIM_DZ_SAME))
             # A row closer in height between two trimmed ones goes with them: left whole, its slab side ran out between
             # theirs (Guillaumes-Daluis: 2.9 cm between rows 5.5-20 cm apart, the side 1.9 m from the main road's line,
             # where the AI line found no room for a car).
