@@ -466,17 +466,22 @@ FOLLOW_MAX_UP = 0.1     # teeth): a draped surface goes at most this over its lo
                         # ~32 % grade along a cell's diagonal to count as a step, on either terrain spacing.
 
 
-def follow_ground(P, UV, T, grid, i0, j0, tol=None, cell=GRID_M):
+def follow_ground(P, UV, T, grid, i0, j0, tol=None, cell=GRID_M, patches=None):
     """(points (m, 3), uvs, triangles, source triangle) of the triangles T over P (n, 2) on the drawn ground (grid:
-    _height_grid), held down in the cells holding a step (FOLLOW_STEP_M): earthfast.follow_tris."""
+    _height_grid), held down in the cells holding a step (FOLLOW_STEP_M): earthfast.follow_tris. patches (3 k, 3): the
+    faces the ground lies on instead of the lattice (roads.approach_faces), followed exactly."""
     import fast
     tol = FOLLOW_TOL if tol is None else tol
     P = np.ascontiguousarray(np.asarray(P, np.float64)[:, :2])
     UV = np.ascontiguousarray(UV, np.float64)
     T = np.ascontiguousarray(T, np.int64)
+    more = {}
+    if patches is not None and len(patches):
+        fast.require(133, "follow_tris on the approach faces")
+        more["patches"] = np.ascontiguousarray(np.asarray(patches, np.float64).reshape(-1, 3))
     fast.require(132, "follow_tris capping a point on a lattice line in its piece's cell")
     a, b, c, d = fast._ef.follow_tris(P, UV, T, float(cell), np.ascontiguousarray(grid, np.float64), int(i0), int(j0),
-                                      float(tol), FOLLOW_STEP_M * float(cell) / 2.0, FOLLOW_MAX_UP)
+                                      float(tol), FOLLOW_STEP_M * float(cell) / 2.0, FOLLOW_MAX_UP, **more)
     return np.asarray(a), np.asarray(b), np.asarray(c), np.asarray(d)
 
 
@@ -680,7 +685,7 @@ def _end_at_rows(P, UV, T, per_face, owner, lines, rows):
 
 
 def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None, drawn=None, context=(),
-          clip_poly=None, face_owners=None):
+          clip_poly=None, face_owners=None, approaches=None):
     """The road mesh of a tile (render only; fixed markings follow deck()'s top): (positions
     relative to origin, tris, uvs, materials, tri material index), or None. elev(lat, lon) -> m (graded,
     as the physics block). One elev call. lift: m more for the draped surfaces (detail mode: the physics
@@ -693,7 +698,8 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     ground raised over low arches): a ribbon straight across the road stood under the ground's bumps (up to 30 cm on hills), so it was drawn
     5 cm over it and the tyres sank into it. clip_poly (k, 2): a convex polygon the mesh is cut
     to instead of the box (a geotile's quad in the anchor's world: earthfast.clip_tris_convex, the neighbours' cuts
-    along the very same lines); clip then only says where the ribbons reach past the tile (_reach_past)."""
+    along the very same lines); clip then only says where the ribbons reach past the tile (_reach_past). approaches
+    (3 k, 3): the faces the ground lies on before the portal rows (roads.approach_faces), the draped surfaces on them."""
     tunnels = [c for c in chunks if c.get("tunnel")]
     # Paint projects onto the owner's finished top. Its width cannot affect a slab or another line.
     decks = [c for c in chunks if c.get("deck")]
@@ -800,7 +806,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         dr = np.isfinite(TL)
         if dr.any():
             grid, i0, j0 = _height_grid(frame, drawn or elev, P[np.unique(T[dr])][:, :2], q)
-            fP, fUV, fT, src = follow_ground(P[:, :2], UV, T[dr], grid, i0, j0)
+            fP, fUV, fT, src = follow_ground(P[:, :2], UV, T[dr], grid, i0, j0, patches=approaches)
             if len(fT):
                 lifts = TL[dr][src]
                 vl = np.zeros(len(fP))              # (a cut piece's points are its fan's: one lift each, set once)

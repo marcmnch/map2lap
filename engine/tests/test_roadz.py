@@ -287,6 +287,24 @@ class ObservedTest(unittest.TestCase):
                 else:
                     self.assertIsNone(z)
 
+    def test_a_mouth_inside_the_surveyed_tube_lies_on_its_line_between_its_ends(self):
+        # Gorges de Daluis (2793 m): the survey's tube runs 9.3 m past the map's mouth, its ends 2.1 m apart over 23.4 m.
+        # The mouth took the far end's height: the map's 14.8 m tube climbed the 2.1 m at 14.7 %, flat roads either side.
+        # Inside the survey's tube it lies on the straight line between its ends' heights, as the floor does.
+        tube = self.src_line([-25, 9], [0, 0], [np.nan, np.nan], -1)
+        west = self.src_line([-60, -25], [0, 0], [100., 100.], 0)
+        east = self.src_line([9, 30], [0, 0], [103.4, 104.], 0)
+        q = np.c_[np.arange(0., 25., 4.), np.ones(7)]
+        rz = provider_with(roadz.Lines.build([tube, west, east]))
+        rz._local_offset = lambda *args: 0.
+        z = rz.ign_approach(FRAME, q, 4.)
+        self.assertIsNotNone(z)
+        np.testing.assert_allclose(z[:3], 100. + 3.4 * (q[:3, 0] + 25.) / 34., atol=1e-3)
+        np.testing.assert_allclose(z[3:], 103.4 + .6 * (q[3:, 0] - 9.) / 21., atol=1e-3)
+        rz = provider_with(roadz.Lines.build([tube, east]))       # (the far end unsurveyed: its near end's height)
+        rz._local_offset = lambda *args: 0.
+        np.testing.assert_allclose(rz.ign_approach(FRAME, q, 4.)[:3], 103.4, atol=1e-3)
+
     def test_off(self):
         bridge = self.src_line(np.linspace(-35, 35, 15), np.zeros(15), np.full(15, 20.0), 1)
         rz = provider_with(roadz.Lines.build([bridge]))

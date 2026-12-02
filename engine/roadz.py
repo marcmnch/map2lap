@@ -425,6 +425,54 @@ class Ept:
         return LIDAR_MAX_DEPTH
 
 
+def _end_height(lines, line_of, vertex):
+    """The median height of the surveyed ground or bridge roads (level >= 0) at the vertex's node of Lines lines (line_of:
+    each vertex's line), NaN where none has one. Pure."""
+    same = np.all(lines.lonlat == lines.lonlat[vertex], axis=1) & (lines.level[line_of] >= 0) & np.isfinite(lines.z)
+    return float(np.median(lines.z[same])) if same.any() else np.nan
+
+
+def _along_bore(z, xy, reach, lines, vertices, mouth, bore, inner):
+    """z (k,) at the points xy (k, 2) of a map approach, those inside the survey's tube on the straight line between its
+    ends' heights (_end_height; its tunnel lines followed while one goes on alone): a point projecting onto the tube
+    past its mouth, within reach of it. The survey's tube can reach past the map's mouth (Gorges de Daluis 2793 m:
+    9.3 m of 23.4 m): matched to the road outside it, those points took its mouth's height, and the map's tube climbed
+    its whole rise. z unchanged where an end's height is unknown. mouth, inner: the tube's vertices at this mouth and
+    its other end; bore: its line; vertices (n, 2): Lines' points in xy's frame. Pure."""
+    line_of = np.repeat(np.arange(len(lines)), np.diff(lines.off))
+    starts, ends = lines.off[:-1], lines.off[1:] - 1
+    run, seen, end = [vertices[mouth], vertices[inner]], {int(bore)}, int(inner)
+    run = list(vertices[starts[bore]:ends[bore] + 1][::1 if mouth == starts[bore] else -1])
+    high = _end_height(lines, line_of, end)
+    while not np.isfinite(high):
+        at = np.all(lines.lonlat == lines.lonlat[end], axis=1)
+        nxt = [int(k) for k in np.unique(line_of[at]) if lines.level[k] < 0 and int(k) not in seen]
+        if len(nxt) != 1:
+            break
+        k = nxt[0]
+        seen.add(k)
+        forward = np.all(lines.lonlat[starts[k]] == lines.lonlat[end])
+        part = vertices[starts[k]:ends[k] + 1]
+        run.extend(part[1:] if forward else part[::-1][1:])
+        end = int(ends[k] if forward else starts[k])
+        high = _end_height(lines, line_of, end)
+    low = _end_height(lines, line_of, mouth)
+    run = np.asarray(run, np.float64)
+    if not (np.isfinite(low) and np.isfinite(high)) or len(run) < 2:
+        return z
+    a, d = run[:-1], np.diff(run, axis=0)
+    arc = np.r_[0., np.cumsum(np.linalg.norm(d, axis=1))]
+    if arc[-1] <= 0.:
+        return z
+    t = np.clip(((xy[:, None] - a) * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-12), 0., 1.)
+    gap = np.linalg.norm(xy[:, None] - (a + t[..., None] * d), axis=-1)
+    best = np.argmin(gap, axis=1)
+    rows = np.arange(len(xy))
+    s = arc[best] + t[rows, best] * (arc[best + 1] - arc[best])
+    inside = (s > 1e-6) & (s < arc[-1]) & (gap[rows, best] <= reach)
+    return np.where(inside, low + (high - low) * s / arc[-1], z)
+
+
 class RoadZ:
     """The heights the sources know, per cell (see the module docstring). md: the server's MapData (its fetcher, its
     road cells and its DEM)."""
@@ -1032,6 +1080,7 @@ class RoadZ:
         if len(tunnel) != 1:
             return None
         node = tips[tunnel[0]]
+        mouth = (node, ids[tunnel[0]], other[tunnel[0]])
         chosen = np.zeros(len(lines), bool)
         along = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
         travelled = 0.
@@ -1054,6 +1103,7 @@ class RoadZ:
                                     chosen[owners].astype(np.uint8), half + MATCH_REACH_M, MATCH_COS)
         if not np.isfinite(z[0]):
             return None
+        z = _along_bore(z, xy, half + MATCH_REACH_M, lines, vertices, *mouth)
         offset = self._local_offset("ign", [(key, lines, vertices)], xy, frame)
         return z - offset if offset is not None else None
 

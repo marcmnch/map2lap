@@ -73,10 +73,10 @@ from .deckmesh import (
 )
 from .tunnels import (
     APPROACH_JOIN_M, ARCH_SOIL_MIN, PORTAL_GROUND_M, TUNNEL, TUNNEL_SOIL_M, TUNNEL_WET_SHARE,
-    TunnelProfiles, _line_gap, _tunnel_chunks, approach_floor, approach_heights, approach_lines, approach_reach,
-    approach_samples, arch_raise, block_arch_raise, block_tunnel_holes, gallery_kinds, portal_approaches,
-    portal_lows, portal_roads, spare_open_floors, tunnel_floor_at, tunnel_hole_mask, tunnel_sections, twin_spans,
-    twin_tunnels, wet_run_inside
+    TunnelProfiles, _line_gap, _tunnel_chunks, approach_faces, approach_floor, approach_heights, approach_lines,
+    approach_reach, approach_samples, arch_raise, block_arch_raise, block_tunnel_holes, gallery_kinds,
+    portal_approaches, portal_floor_rows, portal_lows, portal_roads, spare_open_floors, tunnel_floor_at,
+    tunnel_hole_mask, tunnel_sections, twin_spans, twin_tunnels, wet_run_inside
 )
 from .walls import WALL_DECK_MARGIN_M, _on_carriageways, _under_decks, _wall_runs, retaining_walls
 from .build import (

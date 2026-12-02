@@ -4149,6 +4149,90 @@ fn terrain_at(grid: &numpy::ndarray::ArrayView2<f64>, i0: i64, j0: i64, cell: f6
     if fy > fx { a + fy * (c - a) + fx * (d - c) } else { a + fx * (b - a) + fy * (d - b) }
 }
 
+/// A face laid over the terrain block in follow_tris (an approach's face before a portal row: the ground there is the
+/// face, not the lattice): its corners, the doubled signed area of its plan and its plan's box.
+struct Patch {
+    p: [[f64; 3]; 3],
+    det: f64,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+const PATCH_IN: f64 = 1e-7;    // a point's barycentric weights at least this far under 0 still lie on the face (its edges)
+
+impl Patch {
+    fn new(p: [[f64; 3]; 3]) -> Option<Patch> {
+        let det = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        if det.abs() < 1e-12 || p.iter().flatten().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let lo = [p[0][0].min(p[1][0]).min(p[2][0]), p[0][1].min(p[1][1]).min(p[2][1])];
+        let hi = [p[0][0].max(p[1][0]).max(p[2][0]), p[0][1].max(p[1][1]).max(p[2][1])];
+        Some(Patch { p, det, lo, hi })
+    }
+
+    /// The face's height at (x, y), None off it.
+    fn at(&self, x: f64, y: f64) -> Option<f64> {
+        if x < self.lo[0] - 1e-6 || x > self.hi[0] + 1e-6 || y < self.lo[1] - 1e-6 || y > self.hi[1] + 1e-6 {
+            return None;
+        }
+        let [a, b, c] = self.p;
+        let wa = ((b[0] - x) * (c[1] - y) - (c[0] - x) * (b[1] - y)) / self.det;
+        let wb = ((c[0] - x) * (a[1] - y) - (a[0] - x) * (c[1] - y)) / self.det;
+        let wc = 1.0 - wa - wb;
+        if wa < -PATCH_IN || wb < -PATCH_IN || wc < -PATCH_IN {
+            return None;
+        }
+        Some(wa * a[2] + wb * b[2] + wc * c[2])
+    }
+
+    fn overlaps(&self, lo: [f64; 2], hi: [f64; 2]) -> bool {
+        self.lo[0] <= hi[0] + 1e-6 && self.hi[0] >= lo[0] - 1e-6 && self.lo[1] <= hi[1] + 1e-6 && self.hi[1] >= lo[1] - 1e-6
+    }
+}
+
+/// Convex polygon poly of (x, y, u, v) points cut in two along the segment a-b where it reaches across it (both
+/// pieces when it does, else poly as it is), as structurecut's split_portal.
+fn split_along(poly: Vec<[f64; 4]>, a: [f64; 2], b: [f64; 2]) -> Vec<Vec<[f64; 4]>> {
+    const E: f64 = 1e-9;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length2 = dx * dx + dy * dy;
+    if length2 < 1e-18 {
+        return vec![poly];
+    }
+    let d: Vec<f64> = poly.iter().map(|p| dx * (p[1] - a[1]) - dy * (p[0] - a[0])).collect();
+    if !d.iter().any(|v| *v < -E) || !d.iter().any(|v| *v > E) {
+        return vec![poly];
+    }
+    let along = |p: &[f64; 4]| ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut sides: [Vec<[f64; 4]>; 2] = [Vec::new(), Vec::new()];
+    for i in 0..poly.len() {
+        let j = (i + 1) % poly.len();
+        let p = poly[i];
+        if d[i] >= -E { sides[0].push(p); }
+        if d[i] <= E { sides[1].push(p); }
+        if d[i].abs() <= E {
+            let t = along(&p);
+            lo = lo.min(t);
+            hi = hi.max(t);
+        }
+        if (d[i] > E && d[j] < -E) || (d[i] < -E && d[j] > E) {
+            let f = d[i] / (d[i] - d[j]);
+            let q: [f64; 4] = std::array::from_fn(|k| p[k] + f * (poly[j][k] - p[k]));
+            let t = along(&q);
+            lo = lo.min(t);
+            hi = hi.max(t);
+            sides[0].push(q);
+            sides[1].push(q);
+        }
+    }
+    if hi < -E || lo > 1. + E {
+        return vec![poly];
+    }
+    sides.into_iter().filter(|s| s.len() >= 3).collect()
+}
+
 /// roadmesh.build's road surface on the terrain block: triangles (t, 3) over points (n, 2), uvs (n, 2), each given
 /// the terrain's heights at its corners (grid: as terrain_at); where the ground inside departs from that plane by more
 /// than tol (checked at the grid points inside and where its edges cross the terrain's edges) it is cut along the
@@ -4156,16 +4240,25 @@ fn terrain_at(grid: &numpy::ndarray::ArrayView2<f64>, i0: i64, j0: i64, cell: f6
 /// everywhere. In a terrain cell whose corners are more than step_m apart (a cutting's wall: the lattice draws it as teeth)
 /// no point goes over the cell's lowest corner + max_up (an edge line climbed those teeth in front of the wall as tents
 /// of white up to 1.3 m tall, the McGraw-Graben 2026-10-22: it stays at the road's level, the teeth over it).
+/// patches (3 k, 3): triangles laid over the terrain (an approach's faces before a portal row, structurecut: the
+/// ground there is the face, from the floor at the row back to the terrain): a triangle reaching one is cut along
+/// its edges too and every point on it takes its height, uncapped.
 /// Returns (points (m, 3), uvs (m, 2), triangles (r, 3), source triangle (r,)); points not shared.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (pts, uv, tris, cell, grid, i0, j0, tol, step_m=f64::INFINITY, max_up=f64::INFINITY))]
+#[pyo3(signature = (pts, uv, tris, cell, grid, i0, j0, tol, step_m=f64::INFINITY, max_up=f64::INFINITY, patches=None))]
 fn follow_tris<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, uv: PyReadonlyArray2<'py, f64>,
                     tris: PyReadonlyArray2<'py, i64>, cell: f64, grid: PyReadonlyArray2<'py, f64>, i0: i64, j0: i64,
-                    tol: f64, step_m: f64, max_up: f64)
+                    tol: f64, step_m: f64, max_up: f64, patches: Option<PyReadonlyArray2<'py, f64>>)
                     -> (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<i64>>,
                         Bound<'py, PyArray1<i64>>) {
     let (pv, uvv, tv, gv) = (pts.as_array(), uv.as_array(), tris.as_array(), grid.as_array());
+    let faces: Vec<Patch> = match patches.as_ref().map(|p| p.as_array()) {
+        Some(a) if a.ncols() == 3 => (0..a.nrows() / 3)
+            .filter_map(|k| Patch::new(std::array::from_fn(|i| std::array::from_fn(|j| a[[3 * k + i, j]]))))
+            .collect(),
+        _ => Vec::new(),
+    };
     let (p_out, uv_out, t_out, src) = release(py, tv.shape()[0] * 200, || {
         type V = [f64; 4];
         let cell = if cell > 0.0 { cell } else { 2.0 };
@@ -4187,7 +4280,10 @@ fn follow_tris<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, uv: PyRead
             // the plane through the corners: z = z0 + s (p1 - p0) + t (p2 - p0) in barycentric terms
             let (x0, y0, x1, y1, x2, y2) = (tri[0][0], tri[0][1], tri[1][0], tri[1][1], tri[2][0], tri[2][1]);
             let det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
-            let mut split = !z.iter().all(|v| v.is_finite()) || det.abs() < 1e-12;
+            let (blo, bhi) = ([x0.min(x1).min(x2), y0.min(y1).min(y2)], [x0.max(x1).max(x2), y0.max(y1).max(y2)]);
+            let near: Vec<&Patch> = faces.iter().filter(|f| f.overlaps(blo, bhi)).collect();
+            let on_patch = |x: f64, y: f64| near.iter().find_map(|f| f.at(x, y));
+            let mut split = !z.iter().all(|v| v.is_finite()) || det.abs() < 1e-12 || !near.is_empty();
             if !split {
                 let plane = |x: f64, y: f64| {
                     let s = ((x - x0) * (y2 - y0) - (x2 - x0) * (y - y0)) / det;
@@ -4287,6 +4383,12 @@ fn follow_tris<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, uv: PyRead
                 }
                 polys = next;
             }
+            for f in near.iter() {
+                for e in 0..3 {
+                    let (a, b) = (f.p[e], f.p[(e + 1) % 3]);
+                    polys = polys.into_iter().flat_map(|poly| split_along(poly, [a[0], a[1]], [b[0], b[1]])).collect();
+                }
+            }
             for poly in polys.iter() {
                 let area: f64 = (0..poly.len()).map(|j| {
                     let (a, b) = (&poly[j], &poly[(j + 1) % poly.len()]);
@@ -4295,7 +4397,8 @@ fn follow_tris<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, uv: PyRead
                 if area.abs() < 1e-8 { continue; }
                 let base = p_out.len() as i64;
                 for q in poly.iter() {
-                    p_out.push([q[0], q[1], ter(q[0], q[1]).min(cap(q[0], q[1]))]);
+                    let z = on_patch(q[0], q[1]).unwrap_or_else(|| ter(q[0], q[1]).min(cap(q[0], q[1])));
+                    p_out.push([q[0], q[1], z]);
                     uv_out.push([q[2], q[3]]);
                 }
                 for a in 1..(poly.len() as i64 - 1) {
@@ -5161,7 +5264,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 132)?;            // A draped point on a lattice line is capped in its piece's cell.
+    m.add("VERSION", 133)?;            // follow_tris lays draped surfaces on the approach faces (patches).
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;

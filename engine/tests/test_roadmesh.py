@@ -271,6 +271,30 @@ class FollowTest(unittest.TestCase):
                     self.assertTrue(on.any())
                     self.assertLessEqual(Q[on, 2].max(), roadmesh.FOLLOW_MAX_UP + 1e-9, "one height in both pieces")
 
+    def test_the_strip_before_a_portal_row_lies_on_its_approach_faces(self):
+        # Gorges de Daluis (2484 m): the ground before a portal row is the approach's faces (roads.approach_faces), from
+        # the floor at the row back to the terrain; the lattice's corners in the bore stay on the hill over it. Draped
+        # on the lattice, the edge line rose to 17 cm over the road at the row. Laid on the faces, cut along their edges.
+        cell = 2.0
+        grid = np.tile(np.r_[np.arange(5) * .1, np.full(5, .7)], (10, 1))     # (a slope, the hill from x = 10 m)
+        back = .25                                                          # the terrain at x = 5 m
+        row = [(9., 2., 0.), (9., 4., 0.), (9., 6., 0.)]                    # the floor's end row at x = 9 m, level
+        rear = [(5., 2., back), (5., 4., back), (5., 6., back)]
+        faces = []
+        for k in (0, 1):
+            faces.extend((row[k], row[k + 1], rear[k + 1], row[k], rear[k + 1], rear[k]))
+        P = np.array([[3., 3.], [9., 3.], [9., 5.], [3., 5.]])
+        T = np.array([[0, 1, 2], [0, 2, 3]])
+        Q, _, U, _ = roadmesh.follow_ground(P, np.zeros((4, 2)), T, grid, 0, 0, cell=cell,
+                                            patches=np.asarray(faces))
+
+        def built(x):                                                       # the ground as structurecut builds it
+            return np.where(x >= 5., back * (9. - x) / 4., np.interp(x, np.arange(10) * cell, grid[0]))
+        w = np.random.default_rng(3).dirichlet((1, 1, 1), 400)
+        tri = Q[U[np.arange(400) % len(U)]]
+        p = (tri * w[:, :, None]).sum(axis=1)
+        np.testing.assert_allclose(p[:, 2], built(p[:, 0]), rtol=0, atol=1e-6)
+
 
 class TrimOverlapsTest(unittest.TestCase):
     """A ramp leaving its mainline lower, their decks overlapping in plan: each ends halfway between their centre

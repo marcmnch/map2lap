@@ -413,7 +413,7 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
                     keys = [key for key, _ in unique]
                     rows = np.asarray(list(unique.values()))
                     lat, lon, _ = frame.enu_to_geodetic(*rows[:, 1, :2].T, 0.)
-                    approaches = structurecut.approach_faces(rows, g.plans(lat, lon), CELL, surface_height, keys)
+                    approaches = roadsmod.approach_faces(rows, g.plans(lat, lon), CELL, surface_height, keys)
         P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders, depths=depths, lays=lays,
                                             openings=openings, approaches=approaches, ground=surface_height)
         owners = owners[source]

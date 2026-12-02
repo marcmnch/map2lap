@@ -164,19 +164,10 @@ def portal_edges(chunks, origin, terminals=None):
             if side:
                 edges.append((a, b) if side > 0 else (b, a))
 
-    for c in chunks:
-        if not c.get("tunnel"):
-            continue
-        for end, terminal in enumerate(c.get("ground_ends", ())):
-            if terminal:
-                at = -1 if end else 0
-                a, b = np.asarray(c["end_rows"][end])
-                row = c["floor_rows"][at] if c.get("floor_rows") else [a, (a+b)/2, b]
-                inside = np.subtract(c["n"][-2 if end else 1], c["n"][at])[:2]
-                add(row, inside)
-                if terminals is not None:
-                    key = c.get("portal_keys", (None, None))[end]
-                    terminals.append((key, (np.asarray(row)-origin).astype(np.float32).astype(np.float64)+origin))
+    for key, row, inside in roads.portal_floor_rows(chunks):
+        add(row, inside)
+        if terminals is not None:
+            terminals.append((key, (row-origin).astype(np.float32).astype(np.float64)+origin))
     tubes = [c for c in chunks if c.get("tunnel") and not c.get("no_tube") and any(c.get("portal", ()))]
     for (left, right, _, _, _, z), c in roadmesh.ribbon_pairs(tubes):
         rows, mid, *_ = roadmesh.tube_rows(left, right, z, c, (0., 0., 0.))
@@ -190,67 +181,6 @@ def portal_edges(chunks, origin, terminals=None):
     edges = _at_arch_knots(np.asarray(edges, np.float64).reshape(-1, 2, 3), faces)
     arches, tops = face_heights(faces, edges.reshape(-1, 3))
     return np.concatenate([edges, tops.reshape(-1, 2, 1), arches.reshape(-1, 2, 1)], axis=2)
-
-
-def approach_faces(rows, plans, cell, terrain, keys=None):
-    """Join each exported banked floor row to the actual width of its approach on the terrain."""
-    surfaces = []
-    for i, row in enumerate(rows):
-        centre = row[1, :2]
-        best = None
-        for plan in plans:
-            for end, edge in enumerate(plan.portals):
-                if edge is None or (keys is not None and keys[i] is not None and keys[i] != plan.portal_keys[end]):
-                    continue
-                error = min(np.max(np.linalg.norm(e-row[[0, 2], :2], axis=1)) for e in (edge, edge[::-1]))
-                line = plan.xy[::-1] if end else plan.xy
-                gap = np.linalg.norm(line[0] - centre)
-                if max(error, gap) <= roads.APPROACH_JOIN_M and (best is None or error+gap < best[0]):
-                    best = error+gap, line, plan.road_half
-        if best is None:
-            continue
-        _, line, half = best
-        arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
-        across = row[2, :2] - row[0, :2]
-        width = np.linalg.norm(across)
-        if width == 0. or arc[-1] == 0.:
-            continue
-        normal = np.array([-across[1], across[0]]) / width
-        # Span the terrain triangle reaching the rim and the run needed for an
-        # oblique cross-section to clear it across the whole road width.
-        direction = roads.end_leg(line, 0)
-        if direction is None:
-            continue
-        side = np.array([-direction[1], direction[0]])
-        run = (np.sqrt(2.)*cell + half*abs(normal @ side)) / max(abs(normal @ direction), 1e-9)
-        run = min(run, max(width, 2*half) + np.sqrt(2.)*cell, arc[-1] / 2)
-        at = min(np.searchsorted(arc, run, side="right")-1, len(line)-2)
-        direction = roads.end_leg(line[at:], 0)
-        if direction is None:
-            continue
-        back = line[at] + (run-arc[at])*direction
-        side = np.array([-direction[1], direction[0]]) * half
-        if side @ across < 0.:
-            side = -side
-        rear_xy = np.stack([back-side, back, back+side])
-        # If this short approach ends before an oblique row clears its rim,
-        # clip the rear points at the portal plane to avoid overlapping the floor.
-        outward = normal if (line[1]-centre) @ normal >= 0. else -normal
-        depths = (rear_xy-centre) @ outward
-        for k in np.flatnonzero(depths < 0.):
-            rear_xy[k] = row[k, :2]
-        surfaces.append((row, rear_xy))
-    if not surfaces:
-        return np.empty((0, 3))
-    points = np.concatenate([xy for _, xy in surfaces])
-    rear = np.column_stack([points, terrain(points)]).reshape(-1, 3, 3)
-    faces = []
-    for (row, _), back in zip(surfaces, rear):
-        clipped = np.all(back[:, :2] == row[:, :2], axis=1)
-        back[clipped] = row[clipped]
-        for k in (0, 1):
-            faces.extend((row[k], row[k+1], back[k+1], row[k], back[k+1], back[k]))
-    return np.asarray(faces)
 
 
 def opening_heights(edges, cell, upper):
