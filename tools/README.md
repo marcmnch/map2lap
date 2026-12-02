@@ -41,6 +41,7 @@ line here (`engine/tests/test_tools.py`).
 | Did a change leave the tracks as they were, and if not, what moved and where (AC x, z, route metre)? | `compare_parts.py` (all a build leaves up to the OBJ), `compare_kn5.py` (kn5) |
 | Why is a build slow: which step, what are the workers doing? | `watch_build.py`, then start the build |
 | Why did this build differ from another: which worker built a tile after which, each cell's plan, each fault? | `build_trace.py <track> [--tile x,y]` |
+| Which build switches do the test tracks get, so a build compares with the same code key? | `testbuild.py` (used by `measure.py` and `compare_parts.py`) |
 | Does the same code build the same, round after round (minutes a round: before a merge or a release)? | `stability.py` |
 | Which code does a build really run (before deleting code)? | `coverage.py` |
 | What did a build make: shapes per tile, a kn5's materials | `inspect_tiles.py`, `read_kn5.py` |

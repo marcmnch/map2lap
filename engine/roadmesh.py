@@ -193,6 +193,7 @@ TRIM_DZ = (0.3, 4.5)                # m: another deck overlapping a deck in plan
 TRIM_DZ_SAME = TRIM_DZ[0]           # decks not beside each other: 0.3 m
 TRIM_DZ = (0.05, TRIM_DZ[1])
 TRIM_GAP_M = 0.05                   # ... each slab ends this short of halfway between their centre lines
+TRIM_END_M = 0.01                   # m a row may lie past the other deck's end and still be level with it
 # Beside each other: within 45 degrees of each other's line, either way, but not the ~30 degrees same way
 # decks._merge_overlaps pulls into one surface (its weight starts at cos 0.85), touching by their sides alone (neither
 # centre line on the other deck): Guillaumes-Daluis' side bridge forking back from the main bridge at 147 degrees,
@@ -295,7 +296,11 @@ def trim_overlaps(rb, context=(), ground=()):
             # Not past its end, for every rule: a row nearest to the other's end lies beyond it, and its distance to that
             # end point is no overlap (a ramp's parts meeting at a 40 degree bend on 6 %: 0.2-0.4 m apart 3.5-7 m before
             # the joint, one side lost a metre; a twin bridge's longer deck past the other's end).
-            first, last = (j == 0) & (tj <= 0.0), (j == len(om) - 2) & (tj >= 1.0)
+            # Past it by more than TRIM_END_M: a row level with the other's end lies beside it (twin decks of one length,
+            # their end rows side by side, stood in each other's lanes at both ends).
+            raw = ((mid - a[j]) * d[j]).sum(1) / L2[j]
+            reach = TRIM_END_M / np.sqrt(L2[j])
+            first, last = (j == 0) & (raw < -reach), (j == len(om) - 2) & (raw > 1.0 + reach)
             if on_ground:               # (a piece's end where another piece of the road goes on is no end)
                 first &= not goes_on(owner, om[0])
                 last &= not goes_on(owner, om[-1])
