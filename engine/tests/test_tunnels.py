@@ -698,6 +698,48 @@ class TwinTunnels(unittest.TestCase):
                 t = cross(v,d)/np.where(abs(det)>1e-9,det,1.)
                 self.assertEqual(((abs(det)>1e-9)&(u>=0)&(t>=0)&(u+t<=1)).sum(),1,(x,y))
 
+    def test_the_front_row_is_straight_across_each_floor_when_its_approaches_arrive_bound(self):
+        # Grafenstein's A2 at 545 m: approaches at 6.6 % and 3.3 %; the seam bent each inner edge 10 cm in the front row
+        import grading
+        spec = Spec(11.6, "paved", False, "motorway", True)
+        parts = [("a.0#0", spec, np.array([[0.0, 0.0], [100.0, 0.0]]), np.array([100.37, 100.9]), 0.0),
+                 ("b.0#0", spec, np.array([[100.0, 10.4], [0.0, 10.4]]), np.array([100.6, 100.0]), 0.0)]
+        x = np.arange(-80.0, 0.1, 2.0)
+        a = grading.Plan(np.c_[x, np.zeros(len(x))], np.full(len(x), 100.37), 4.95, (False, False))
+        b = grading.Plan(np.c_[x[::-1], np.full(len(x), 10.4)], np.full(len(x), 100.0), 4.95, (False, False))
+        a.bank, b.bank = np.full(len(x), -0.066), np.full(len(x), 0.033)
+        ends, _ = grading.tunnels.tunnel_boundaries([(f, sp, xy, z, 1) for f, sp, xy, z, _ in parts])
+        for fid, plan in (("a", a), ("b", b)):
+            grading.tunnels.connect_floor(plan, fid, ends, None)
+
+        class Profiles:
+            def parts(self, cells, exact):
+                return parts
+
+            def plans_at(self, xy):
+                return [a, b]
+        chunks = roads._tunnel_chunks(Profiles(), [], (-50.0, -50.0, 150.0, 60.0))
+        for c in chunks:
+            if c.get("shared_floor"):
+                row = np.asarray(c["floor_rows"])[0]
+                half = np.linalg.norm(row[[0, 2], :2] - row[1, :2], axis=1)
+                slopes = [(row[0, 2] - row[1, 2]) / half[0], (row[1, 2] - row[2, 2]) / half[1]]
+                self.assertAlmostEqual(*slopes, delta=0.0002, msg=c["fid"])
+
+    def test_ends_centimetres_apart_leave_no_open_floor(self):
+        # Grafenstein's A2 at 900 m: ends 3 cm apart, the seam's sideways step left a sliver of open floor 1 m wide at
+        # the front; the terrain cut took the hill over it to the sky, a 5 m needle standing in the mouth
+        for stagger in (0.03, 0.3):
+            parts = self.parts(length=100.)
+            parts[1][2][-1, 0] = -stagger
+            plan, = roads.twin_tunnels(parts)
+            self.assertTrue(all(t is None for tails in plan.tails for t in tails), stagger)
+        parts = self.parts(length=100.)
+        parts[1][2][-1, 0] = -3.0
+        plan, = roads.twin_tunnels(parts)
+        b = [parts[i][0] for i in plan.indices].index("b")
+        self.assertTrue(any(t is not None for t in plan.tails[b]), "metres: an open floor")
+
     def test_three_parallel_carriageways_have_one_vault_and_two_seams(self):
         parts = self.parts()
         f, sp, xy, z, lon = parts[0]
@@ -829,6 +871,67 @@ class PortalClearTest(unittest.TestCase):
         self.assertEqual(len(roads.ground_parts(f, 1)), 0)
         np.testing.assert_array_equal(approach[-1], floor[-1])
         np.testing.assert_array_equal(roads.ground_parts(f, 3)[0], f.parts(3)[0][0])
+
+
+class TwinFrontTest(unittest.TestCase):
+    """Two carriageways in one bore whose mapped tunnels end apart (Grafenstein's A2 at 545 m: 4.4 m): the shorter
+    one's tube is carried on along its approach to the other's end, so the shared vault starts with both floors and
+    no floor of one is left in the open beside the other's approach."""
+
+    def layout(self, stagger, gap=10.4):
+        from test_roads import features, LAT, LON, M_LAT, M_LON
+        # a northbound at x 0 and b southbound at x gap; b's tunnel mapped from y = stagger, its approach turning 6
+        # degrees off at the mapped end (the map's vertices on a curve: 6 degrees at Grafenstein's 545 m)
+        f = features([[(0, 0), (0, 200)], [(gap, 200), (gap, stagger)],
+                      [(0, -60), (0, 0)], [(gap, stagger), (gap + 0.63, stagger - 6.0), (gap + 3.0, -60)]],
+                     ["motorway"] * 4, flags=[(0, "is_tunnel"), (1, "is_tunnel")])
+        return f, lambda p: ((p[0] - LON) * M_LON, (p[1] - LAT) * M_LAT)
+
+    def test_the_shorter_tube_reaches_the_other_s_end(self):
+        f, m = self.layout(4.4)
+        b, = roads.tunnel_parts(f, 1)
+        approach, = roads.ground_parts(f, 3)
+        self.assertAlmostEqual(m(b[-1])[1], 0.0, delta=0.02)
+        self.assertAlmostEqual(m(b[-1])[0], 10.4, delta=1e-6, msg="straight on along its tube: its end row as the other's")
+        np.testing.assert_array_equal(approach[0], b[-1])
+        a, = roads.tunnel_parts(f, 0)
+        self.assertAlmostEqual(m(a[0])[1], 0.0, delta=1e-6, msg="the earlier one stays")
+        self.assertAlmostEqual(m(b[0])[1], 200.0, delta=1e-6, msg="the far ends, side by side, stay")
+        specs = roads.tunnel_specs(f)
+        twin, = roads.twin_tunnels([(str(n), specs[n], np.array([m(p) for p in ring]), np.zeros(len(ring)), 0.0)
+                                    for n, ring in ((0, a), (1, b))])
+        self.assertLess(self.longest_tail(twin), 0.05, "the shared vault starts with both floors")
+
+    def test_both_end_rows_on_one_line_however_the_map_s_last_points_turn(self):
+        # Grafenstein's A2 at 900 m: a's mapped end a cluster of points 0.13 m apart turning 3 degrees, the floor's
+        # end leg running to the first point 0.5 m on (BridgeProfiles: decks._dedupe); b's end leg 3 degrees off a's
+        from test_roads import features, LAT, LON, M_LAT, M_LON
+        gap, stagger = 10.4, 4.4
+        f = features([[(0, 0), (0.007, 0.13), (0.01, 0.23), (0, 200)],
+                      [(gap, 200), (gap + 0.32, stagger + 6.0), (gap, stagger)],
+                      [(0, -60), (0, 0)], [(gap, stagger), (gap + 0.63, stagger - 6.0), (gap + 3.0, -60)]],
+                     ["motorway"] * 4, flags=[(0, "is_tunnel"), (1, "is_tunnel")])
+        m = lambda p: ((p[0] - LON) * M_LON, (p[1] - LAT) * M_LAT)     # noqa: E731
+        specs = roads.tunnel_specs(f)
+        parts = [(str(n), specs[n], roads.densify(roads.decks._dedupe(np.array([m(p) for p in ring])), 4.0),
+                  None, 0.0) for n in (0, 1) for ring in roads.tunnel_parts(f, n)]
+        parts = [(fid, sp, xy, np.zeros(len(xy)), lon) for fid, sp, xy, _, lon in parts]
+        twin, = roads.twin_tunnels(parts)
+        self.assertLess(self.longest_tail(twin), 0.05)
+
+    @staticmethod
+    def longest_tail(twin):
+        """The longest open floor before the shared vault, along the road, of any lane, end and column (m). Pure."""
+        along = twin.rows[1, :, 1, :2] - twin.rows[0, :, 1, :2]
+        along /= np.linalg.norm(along, axis=1)[:, None]
+        return max([0.0] + [float(np.abs((tail[-1, :, :2] - tail[0, :, :2]) @ along[lane]).max())
+                            for lane, tails in enumerate(twin.tails) for tail in tails if tail is not None])
+
+    def test_apart_or_too_far_short_they_stay(self):
+        for stagger, gap in ((4.4, 40.0), (roads.PORTAL_EXTEND_MAX_M + 5.0, 10.4)):
+            f, m = self.layout(stagger, gap)
+            b, = roads.tunnel_parts(f, 1)
+            self.assertAlmostEqual(m(b[-1])[1], stagger, delta=1e-6, msg=(stagger, gap))
 
 
 class ShallowFullTest(unittest.TestCase):

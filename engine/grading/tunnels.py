@@ -8,7 +8,7 @@ import roadmesh
 import roads as roadsmod
 
 from .snap import shoulder
-from .profiles import Plan
+from .profiles import BANK_E_MAX, BANK_RUNOFF_M, Plan
 from .settings import JUNCTION_MAX_M, JUNCTION_TAPER_M, T_MAX, VERTEX_STEP
 
 
@@ -95,10 +95,24 @@ def apply_fork_height(arms, fact):
             p.fork_peers[-1-at] = (p.xy[at].tolist(), sorted(int(rid) for rid in ids if rid != p.rid))
 
 
+def front_slope(axes):
+    """The cross slope (2,) (m per m, a gradient in the plan) of the plane through the carriageway axes (k, 3) of one row
+    of a shared bore, along the row, at most BANK_E_MAX: motorways are not built steeper across, and the vault's seam
+    takes what is left. Pure."""
+    along = axes[-1, :2] - axes[0, :2]
+    width = float(np.linalg.norm(along))
+    if width < 1e-9:
+        return np.zeros(2)
+    t = (axes[:, :2] - axes[0, :2]) @ (along / width)
+    g = np.polyfit(t, axes[:, 2], 1)[0]
+    return float(np.clip(g, -BANK_E_MAX, BANK_E_MAX)) * along / width
+
+
 def tunnel_boundaries(sections):
-    """Floor end edges and plan-view vault outlines, including shared bores and their open tails. Pure."""
+    """Floor end edges and plan-view vault outlines, including shared bores and their open tails; at a shared bore's end
+    the cross slope both approaches reach it on (front_slope, else None). Pure."""
     parts = [part for part in sections if part[4] and len(part[2]) >= 2 and np.isfinite(part[3]).all()]
-    edges, outlines, paired = {}, [], set()
+    edges, outlines, paired, slopes = {}, [], set(), {}
     for twin in roadsmod.twin_tunnels(parts):
         paired.update(twin.indices)
         left, right = twin.outer[:, 0, :2], twin.outer[:, 1, :2]
@@ -110,6 +124,7 @@ def tunnel_boundaries(sections):
                 at = -1 if end else 0
                 rows = twin.rows[:, lane] if tail is None else tail
                 edges[index, end ^ twin.reversed[lane]] = rows[at, [0, 2], :2]
+                slopes[index, end ^ twin.reversed[lane]] = front_slope(twin.rows[at, :, 1])
     result = []
     for i, (fid, spec, xy, z, _) in enumerate(parts):
         if i not in paired:
@@ -125,8 +140,29 @@ def tunnel_boundaries(sections):
             delta = edge[1] - edge[0]
             if delta[0] * inward[1] - delta[1] * inward[0] < 0:
                 edge = edge[::-1]
-            result.append((fid.split("#")[0].rsplit(".", 1)[0], xy[at], inward, edge, z[at], f"{fid}:{end}"))
+            result.append((fid.split("#")[0].rsplit(".", 1)[0], xy[at], inward, edge, z[at], f"{fid}:{end}",
+                           slopes.get((i, end))))
     return result, outlines
+
+
+def ease_bank(plan, end, slope):
+    """plan's cross slope at its end (0 or 1) brought onto slope (2,), the plane of a shared bore's front (front_slope),
+    the change run out like a bank's (BANK_E_MAX over BANK_RUNOFF_M, a cosine), over the plan at most. Each carriageway
+    arrived on its own: the floors take their approaches' cross slopes (grading.portal_bank), and the vault's seam bent
+    both inner edges by half their difference within the front row (Grafenstein's A2 at 545 m: 6.6 % and 3.3 %, 20 cm
+    apart at the median, a 5 cm step across the inner lane). Changes plan."""
+    xy = plan.xy if end == 0 else plan.xy[::-1]
+    u = xy[1] - xy[0] if end == 0 else xy[0] - xy[1]       # (the plan's own direction there)
+    target = float(np.asarray(slope) @ np.array([-u[1], u[0]]) / max(np.linalg.norm(u), 1e-12))
+    bank = np.zeros(len(xy)) if plan.bank is None else np.asarray(plan.bank, np.float64)[::1 if end == 0 else -1]
+    change = target - bank[0]
+    if abs(change) < 1e-9:
+        return
+    s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    run = min(BANK_RUNOFF_M * abs(change) / BANK_E_MAX, s[-1])
+    weight = .5 * (1. + np.cos(np.pi * np.minimum(s / run, 1.))) if run > 0. else (s == 0.).astype(float)
+    eased = bank + change * weight
+    plan.bank = eased if end == 0 else eased[::-1].copy()
 
 
 def connect_floor(plan, fid, ends, lows):
@@ -134,7 +170,7 @@ def connect_floor(plan, fid, ends, lows):
     for end in (0, 1):
         line = plan.xy[::-1] if end else plan.xy
         best = None
-        for owner, centre, inward, edge, height, portal_key in ends:
+        for owner, centre, inward, edge, height, portal_key, slope in ends:
             delta = line[0] - centre
             distance = np.linalg.norm(delta)
             if distance > roadsmod.PORTAL_EXTEND_MAX_M + roadsmod.APPROACH_JOIN_M:
@@ -167,10 +203,10 @@ def connect_floor(plan, fid, ends, lows):
                 continue
             score = (distance, np.linalg.norm(crossing - centre))
             if best is None or score < best[0]:
-                best = score, edge, centre, height, j, f, portal_key
+                best = score, edge, centre, height, j, f, portal_key, slope
         if best is None:
             continue
-        _, edge, centre, height, j, fraction, portal_key = best
+        _, edge, centre, height, j, fraction, portal_key, slope = best
         step = -1 if end else 1
         z = plan.z[::step]
         # End the actual plan on the floor even when a portal was extended into
@@ -194,6 +230,8 @@ def connect_floor(plan, fid, ends, lows):
         plan.abut = tuple(False if i == end else v for i, v in enumerate(plan.abut))
         plan.under = tuple(False if i == end else v for i, v in enumerate(plan.under))
         plan.beyond = tuple(None if i == end else v for i, v in enumerate(plan.beyond))
+        if slope is not None:
+            ease_bank(plan, end, slope)
 
 
 class _Tunnels:

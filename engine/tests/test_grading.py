@@ -196,6 +196,39 @@ class EndBankTest(unittest.TestCase):
         self.assertAlmostEqual(grading.end_bank([p], (0.0, 0.0), (1.0, 0.0)), 0.08 * np.sin(a))
 
 
+class SharedBoreFrontTest(unittest.TestCase):
+    """Two carriageways entering one bore (roads.twin_tunnels) reach its front on one cross slope (connect_floor):
+    Grafenstein's A2 at 545 m came in at 6.6 % and 3.3 %, its floors' inner edges 20 cm apart at the median."""
+
+    def setUp(self):
+        spec = roads.Spec(11.6, "paved", False, "motorway", True)
+        # a heading +x at y 0, b the other way at y 10.4; the front at x 0, a's axis 0.37 m over b's
+        self.sections = [("a.0#0", spec, np.array([[0.0, 0.0], [100.0, 0.0]]), np.array([100.37, 100.9]), 1),
+                         ("b.0#0", spec, np.array([[100.0, 10.4], [0.0, 10.4]]), np.array([100.6, 100.0]), 1)]
+        x = np.arange(-80.0, 0.1, 2.0)
+        self.a = grading.Plan(np.c_[x, np.zeros(len(x))], np.full(len(x), 100.37), 4.95, (False, False))
+        self.a.bank = np.full(len(x), -0.066)         # falling toward its left, b's side
+        self.b = grading.Plan(np.c_[x[::-1], np.full(len(x), 10.4)], np.full(len(x), 100.0), 4.95, (False, False))
+        self.b.bank = np.full(len(x), 0.033)          # rising toward its left, a's side
+        ends, _ = grading.tunnels.tunnel_boundaries(self.sections)
+        grading.tunnels.connect_floor(self.a, "a", ends, None)
+        grading.tunnels.connect_floor(self.b, "b", ends, None)
+
+    def test_the_inner_edges_meet_at_the_front(self):
+        a = self.a.z[-1] + self.a.bank[-1] * 5.2         # 5.2 m to a's left (+y)
+        b = self.b.z[0] + self.b.bank[0] * 5.2           # 5.2 m to b's left (-y)
+        self.assertAlmostEqual(a, b, delta=0.001)
+        self.assertAlmostEqual(self.a.bank[-1], -0.37 / 10.4, delta=0.0005)
+
+    def test_the_change_runs_out_like_a_bank_runoff(self):
+        rate = np.pi / 2 * grading.BANK_E_MAX / grading.profiles.BANK_RUNOFF_M
+        for p in (self.a, self.b):
+            s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p.xy, axis=0), axis=1))]
+            self.assertLessEqual(np.abs(np.diff(p.bank) / np.diff(s)).max(), rate + 1e-9)
+        self.assertAlmostEqual(self.a.bank[0], -0.066)
+        self.assertAlmostEqual(self.b.bank[-1], 0.033)
+
+
 class OpenFloorHoleTest(unittest.TestCase):
     """roads.spare_open_floors: past a twin's shared tube no terrain cell is cut wider than the floor under it."""
 

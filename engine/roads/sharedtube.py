@@ -112,6 +112,18 @@ def _sections(floors, starts, stops):
     return np.stack(result, axis=1).reshape(len(knots), len(floors), 3, 3)
 
 
+TAIL_MIN_M = 0.5    # m along the road: an open floor shorter is the seam's sideways step at the front, no floor a wheel
+                    # needs; open to the sky, the terrain cut took the hill over it, a 5 m needle in the mouth
+                    # (Grafenstein's A2 at 900 and 2343 m: 3 cm long, 1 m wide). The approach binds to the vault's row.
+
+
+def _open_floor(tail, along):
+    """tail (rows, 3, 3), the open floor before a vault, or None when no column of it reaches TAIL_MIN_M along the
+    road's direction along (2,). Pure."""
+    along = along / max(np.linalg.norm(along), 1e-12)
+    return tail if np.abs((tail[-1, :, :2] - tail[0, :, :2]) @ along).max() >= TAIL_MIN_M else None
+
+
 def _plan(parts, indices, banks, connected):
     """Build common floor rows and open tails for a laterally adjacent set of parts. Pure."""
     floors, reverse = [], []
@@ -149,8 +161,10 @@ def _plan(parts, indices, banks, connected):
         spans.append((arc[-1] - hi, arc[-1] - lo) if reverse[j] else (lo, hi))
         tails.append(
             [
-                _sections([f], [np.zeros(3)], [a])[:, 0] if a.max() > 1e-8 else None,
-                _sections([f], [b], [np.full(3, len(f) - 1)])[:, 0] if b.min() < len(f) - 1 - 1e-8 else None,
+                _open_floor(_sections([f], [np.zeros(3)], [a])[:, 0], f[1, 1, :2] - f[0, 1, :2])
+                if a.max() > 1e-8 else None,
+                _open_floor(_sections([f], [b], [np.full(3, len(f) - 1)])[:, 0], f[-1, 1, :2] - f[-2, 1, :2])
+                if b.min() < len(f) - 1 - 1e-8 else None,
             ]
         )
     for j in range(len(floors) - 1):
