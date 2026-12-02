@@ -50,6 +50,19 @@ class BuildFactsTest(unittest.TestCase):
             alpha = roadpaint.mask(32, segs, widths, cuts)
             self.assertEqual(expected, alpha[16, 31 if tile_x == 0 else 0])
 
+    def test_asphalt_stops_at_a_shared_bore_row_its_seam_made_lopsided(self):
+        # Grafenstein's A2 at 900 m: the seam moved the inner corner 1.4 m, the row's middle 0.7 m off the road's end;
+        # unclipped, the approach's round end painted a half disc of asphalt onto the hill over the portal
+        from scenery import roadpaint
+        deck = {"fid": "tube", "tunnel": True, "n": [[24., 16., 0.], [32., 16., 0.]],
+                "ground_ends": [True, False], "end_rows": [[[24., 12., 0.], [24., 21.4, 0.]], None]}
+        segs = np.array([[8, 16, 24, 16]], np.float64)
+        widths = np.array([4.])
+        cuts = roadpaint.terminal_cuts(segs, widths, [("approach", 1)], roadpaint.end_rows([deck]), 0., 32., 1.)
+        alpha = roadpaint.mask(32, segs, widths, cuts)
+        self.assertEqual(0, alpha[16, 26])      # over the portal, inside the round end
+        self.assertEqual(255, alpha[16, 22])
+
     def test_extended_portal_only_clips_the_ground_piece_that_reaches_its_row(self):
         from scenery import roadpaint
         deck = {"fid": "tube", "tunnel": True, "n": [[12., 16., 0.], [20., 16., 0.]],

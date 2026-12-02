@@ -8,14 +8,17 @@ import roads
 
 
 def end_rows(chunks):
-    """Ground-facing end rows from road tile chunks, with their road ID and deckward normal. Pure."""
+    """Ground-facing end rows from road tile chunks, with their road ID, the floor's axis end where the approach
+    arrives (a shared bore's seam moves a row's inner corner: its middle lay 0.14 m off the road's end at Grafenstein's
+    A2, the cut missed it and the approach's round end painted a half disc of asphalt over the portal) and deckward
+    normal. Pure."""
     rows = []
     for chunk in chunks:
         for end, terminal in enumerate(chunk.get("ground_ends", ())):
             if not terminal:
                 continue
             a, b = np.asarray(chunk["end_rows"][end])[:, :2]
-            centre = (a + b) / 2
+            centre = np.asarray(chunk["n"], np.float64)[-1 if end else 0, :2]
             tangent = b - a
             normal = np.array([-tangent[1], tangent[0]])
             inside = roads.end_leg(chunk["n"], -1 if end else 0)
