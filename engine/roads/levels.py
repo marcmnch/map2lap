@@ -802,7 +802,80 @@ def _portal_layout(feats, urban, widths):
     for i, spec in enumerate(tunnel_specs(feats)):
         if spec is not None:
             tunnels[i] = _clear_portals(feats, i, _parts_by_level(feats, i, "tunnel"), urban, widths, nodes, cuts)
+    if len(tunnels) >= 2:
+        _twin_fronts(feats, tunnels, road_specs(feats, urban, widths), nodes, cuts)
     return cache.setdefault(key, (tunnels, cuts))
+
+
+TWIN_FRONT_STEP_M = 0.02    # m: how near a carried-on mouth comes to its twin's mapped end; the floor stub left between
+                            # them is flat, both approaches reaching the front on one cross slope (grading.front_slope)
+
+
+def _twin_fronts(feats, tunnels, rs, nodes, cuts):
+    """tunnels (feature -> its tunnel rings, lon/lat) with, of two carriageways in one bore (_twin_bores), the one whose
+    mapped end lies short of the other's carried on along its approach to the other's end, up to PORTAL_EXTEND_MAX_M
+    (_extend_on_approach: the approach it runs over goes to cuts). The shared vault starts where its whole width is
+    covered (sharedtube): at Grafenstein's A2 the earlier carriageway's floor stood 4.4 m in the open before it, 15 cm
+    over the other's approach beside it and with the cut hill 1.85 m over its outer edge, open to the sky. A fork on
+    the approach, or a twin in another map cell, leaves the end as mapped. Changes tunnels, nodes and cuts."""
+    ts = tunnel_specs(feats)
+    rings = [(i, k) for i in sorted(tunnels) for k in range(len(tunnels[i]))]
+    for n, (i, k) in enumerate(rings):
+        for j, l in rings[n + 1:]:
+            if j == i:
+                continue
+            p0 = np.asarray(tunnels[i][k], np.float64)[0]
+            scale = np.array([111320.0 * math.cos(math.radians(p0[1])), 111320.0])     # m per degree there
+            m = lambda ring: (np.asarray(ring, np.float64)[:, :2] - p0[:2]) * scale      # noqa: E731
+            if not _twin_bores(m(tunnels[i][k]), m(tunnels[j][l]), ts[i].width, ts[j].width):
+                continue
+            for at_a in (0, -1):
+                a, b = m(tunnels[i][k]), m(tunnels[j][l])
+                at_b = 0 if np.hypot(*(b[0] - a[at_a])) <= np.hypot(*(b[-1] - a[at_a])) else -1
+                da, db = _outward(a, at_a), _outward(b, at_b)
+                if da is None or db is None or da @ db <= 0.:
+                    continue
+                d = (da + db) / np.hypot(*(da + db))
+                ahead = float((b[at_b] - a[at_a]) @ d)     # how far b's end lies out past a's
+                if not TWIN_FRONT_STEP_M <= abs(ahead) <= PORTAL_EXTEND_MAX_M:
+                    continue
+                (f, r), at, out = ((i, k), at_a, da) if ahead > 0 else ((j, l), at_b, db)
+                _ground_nodes(feats, rs, nodes)
+                ring = np.asarray(tunnels[f][r], np.float64)
+                traced = _extend_on_approach(nodes, cuts, ring[at], scale, out,
+                                             lambda c, _normal: c @ d >= abs(ahead), TWIN_FRONT_STEP_M)
+                if traced:
+                    traced = np.asarray(traced, np.float64)[:, :ring.shape[1]]
+                    tunnels[f][r] = np.vstack([traced[::-1], ring]) if at == 0 else np.vstack([ring, traced])
+
+
+def _outward(line, at):
+    """The unit direction (2,) out of the polyline line (k, 2) m past its end at (0 or -1), over its last 3 m (as
+    _clear_end), or None under a metre long. Pure."""
+    tail = line if at == 0 else line[::-1]
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(tail, axis=0).T))]
+    if s[-1] < 1.0:
+        return None
+    d = tail[0] - tail[min(np.searchsorted(s, 3.0), len(tail) - 1)]
+    return d / max(float(np.hypot(*d)), 1e-9)
+
+
+def _twin_bores(a, b, wa, wb):
+    """Whether two tunnel carriageways a, b (k, 2) m, wa and wb wide, share one bore (sharedtube's rule, in the plan):
+    along 80 % of the shorter one at least, its edge lies within two shoulders and a metre of the other's, their bores
+    overlapping. Pure."""
+    import roadmesh
+    reach = (wa + wb) / 2 + roadmesh.MEDIAN_JOIN_M
+    if (a.max(0) + reach < b.min(0)).any() or (b.max(0) + reach < a.min(0)).any():
+        return False
+    sa, sb = (np.r_[0.0, np.cumsum(np.hypot(*np.diff(x, axis=0).T))] for x in (a, b))
+    (short, s), other = ((a, sa), b) if sa[-1] <= sb[-1] else ((b, sb), a)
+    at = np.linspace(0.0, s[-1], max(2, int(s[-1]) + 1))
+    q = np.c_[np.interp(at, s, short[:, 0]), np.interp(at, s, short[:, 1])]
+    p, v = other[:-1], np.diff(other, axis=0)
+    t = np.clip(((q[:, None] - p) * v).sum(2) / np.maximum((v * v).sum(1), 1e-12), 0.0, 1.0)
+    gap = np.hypot(*(q[:, None] - p - t[..., None] * v).transpose(2, 0, 1)).min(1) - (wa + wb) / 2
+    return bool((gap < 2 * roadmesh.TUNNEL_SHOULDER + 1.0).mean() >= 0.8)
 
 
 PORTAL_CLEAR_M = 1.0        # m a tunnel's portal face keeps from the edge of a carriageway it passes under, its tube
@@ -898,13 +971,7 @@ def _clear_end(feats, i, rs, ring, at_start, half, nodes=None, cuts=None):
     if not roads_m or clear(np.zeros(2)):
         return ring
     if nodes is not None:
-        if not nodes:
-            for j, spec in enumerate(rs):
-                if spec is None:
-                    continue
-                for k, g in enumerate(_parts_by_level(feats, j, "ground")):
-                    for end, at in enumerate((0, -1)):
-                        nodes.setdefault(tuple(g[at, :2].round(10)), []).append(((j, k), end, g))
+        _ground_nodes(feats, rs, nodes)
         traced = _extend_on_approach(nodes, cuts, p0, np.array([kx, ky]), d, clear)
         if traced is not None:
             if len(traced) == 0:
@@ -918,8 +985,21 @@ def _clear_end(feats, i, rs, ring, at_start, half, nodes=None, cuts=None):
     return ring
 
 
-def _extend_on_approach(nodes, cuts, start, scale, outward, clear):
-    """Follow connected ground pieces from a mapped portal until its full row clears the crossing.
+def _ground_nodes(feats, rs, nodes):
+    """nodes, filled once: each built ground piece's end (lon/lat, rounded) -> [((feature, piece), its end, piece)].
+    Pure but for nodes."""
+    if nodes:
+        return
+    for j, spec in enumerate(rs):
+        if spec is None:
+            continue
+        for k, g in enumerate(_parts_by_level(feats, j, "ground")):
+            for end, at in enumerate((0, -1)):
+                nodes.setdefault(tuple(g[at, :2].round(10)), []).append(((j, k), end, g))
+
+
+def _extend_on_approach(nodes, cuts, start, scale, outward, clear, step=1.0):
+    """Follow connected ground pieces from a mapped portal until its full row clears the crossing, tried every step m.
 
     Commit the consumed intervals only after finding the new mouth. At a fork the remaining
     road is ambiguous. An isolated tube without a mapped approach uses its own tangent.
@@ -946,7 +1026,7 @@ def _extend_on_approach(nodes, cuts, start, scale, outward, clear):
                 return []
             normal = np.array([-unit[1], unit[0]])
             limit = min(length, PORTAL_EXTEND_MAX_M-run)
-            for distance in np.r_[np.arange(1., limit, 1.), limit]:
+            for distance in np.r_[np.arange(step, limit, step), limit]:
                 fraction = distance/length
                 point = b if distance == length else a + fraction*(b-a)
                 if clear((point[:2]-start[:2])*scale, normal):

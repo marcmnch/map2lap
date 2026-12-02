@@ -859,6 +859,44 @@ class PortalClearTest(unittest.TestCase):
         np.testing.assert_array_equal(roads.ground_parts(f, 3)[0], f.parts(3)[0][0])
 
 
+class TwinFrontTest(unittest.TestCase):
+    """Two carriageways in one bore whose mapped tunnels end apart (Grafenstein's A2 at 545 m: 4.4 m): the shorter
+    one's tube is carried on along its approach to the other's end, so the shared vault starts with both floors and
+    no floor of one is left in the open beside the other's approach."""
+
+    def layout(self, stagger, gap=10.4):
+        from test_roads import features, LAT, LON, M_LAT, M_LON
+        # a northbound at x 0 and b southbound at x gap; b's tunnel mapped from y = stagger
+        f = features([[(0, 0), (0, 200)], [(gap, 200), (gap, stagger)],
+                      [(0, -60), (0, 0)], [(gap, stagger), (gap, -60)]], ["motorway"] * 4,
+                     flags=[(0, "is_tunnel"), (1, "is_tunnel")])
+        return f, lambda p: ((p[0] - LON) * M_LON, (p[1] - LAT) * M_LAT)
+
+    def test_the_shorter_tube_reaches_the_other_s_end(self):
+        f, m = self.layout(4.4)
+        b, = roads.tunnel_parts(f, 1)
+        approach, = roads.ground_parts(f, 3)
+        self.assertAlmostEqual(m(b[-1])[1], 0.0, delta=0.05)
+        self.assertAlmostEqual(m(b[-1])[0], 10.4, delta=1e-6, msg="straight on along its approach")
+        np.testing.assert_array_equal(approach[0], b[-1])
+        a, = roads.tunnel_parts(f, 0)
+        self.assertAlmostEqual(m(a[0])[1], 0.0, delta=1e-6, msg="the earlier one stays")
+        self.assertAlmostEqual(m(b[0])[1], 200.0, delta=1e-6, msg="the far ends, side by side, stay")
+        specs = roads.tunnel_specs(f)
+        twin, = roads.twin_tunnels([(str(n), specs[n], np.array([m(p) for p in ring]), np.zeros(len(ring)), 0.0)
+                                    for n, ring in ((0, a), (1, b))])
+        for tails in twin.tails:
+            for tail in tails:
+                self.assertTrue(tail is None or np.hypot(*np.diff(tail[:, 1, :2], axis=0).T).sum() < 0.05,
+                                "the shared vault starts with both floors")
+
+    def test_apart_or_too_far_short_they_stay(self):
+        for stagger, gap in ((4.4, 40.0), (roads.PORTAL_EXTEND_MAX_M + 5.0, 10.4)):
+            f, m = self.layout(stagger, gap)
+            b, = roads.tunnel_parts(f, 1)
+            self.assertAlmostEqual(m(b[-1])[1], stagger, delta=1e-6, msg=(stagger, gap))
+
+
 class ShallowFullTest(unittest.TestCase):
     def kinds(self, length, cover):
         s = np.arange(0.0, length + 40.0 + 1e-9, 2.0)
