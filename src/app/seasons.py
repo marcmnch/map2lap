@@ -1,10 +1,17 @@
-"""Session-only scenery seasons: native CSP materials and one shared owned TreeFX model per species."""
+"""Session-only scenery seasons and the TreeFX models and placements used by CSP."""
+from collections import Counter
+from functools import cache
+import hashlib
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from app.paths import ROOT
 from scenery import treefx
 
 SEASONS = ('spring', 'summer', 'autumn', 'winter')
+# CSP 0.2.11 uploads 1,000 instances at a time but draws the total count on every upload.
+# On dense slopes the last partial upload then draws shrubs using stale tree positions and sizes.
+TREE_BATCH_SIZE = 1000
 # Saved paints hide the source ground and draw tracknative's non-colliding region copies instead.
 GROUND_MESHES = '1ROAD_ground_?, 1GRASS_ground_?, 1GRAVEL_ground_?, nocol_ground_m2l_?'
 # Dedicated roof texture families only; office glass and concrete walls must not receive roof snow.
@@ -62,7 +69,7 @@ SCRIPT=map2lap_snow_cover.lua
 
 def install(track, season='summer'):
     """Prepare owned atlases and a CSP list with isolated cache names; retain source identities and placements."""
-    ext = Path(track) / 'extension'
+    ext = Path(track).resolve() / 'extension'
     ext.mkdir(parents=True, exist_ok=True)
     bright_snow = season == 'winter' and (Path(track) / 'data/map2lap.json').is_file()
     aliases = {}
@@ -80,15 +87,15 @@ def install(track, season='summer'):
         # CSP writes baked AO into these files. Returning to a season keeps its bake;
         # a different generated payload gets a new name without deleting global caches.
         if not runtime.exists():
-            runtime.write_bytes(treefx.bin_bytes(species, season, bright_snow=bright_snow))
-        aliases[path.name] = runtime.name
+            _replace(runtime, treefx.bin_bytes(species, season, bright_snow=bright_snow))
+        aliases[path] = runtime
         marked = tree.get('seasonal', {})
         if marked.get('season') == season and marked.get('format') == treefx.TREE_FORMAT:
             continue                         # CSP may have added AO/cache data; retain it for the same season.
-        path.write_bytes(treefx.bin_bytes(species, season))
+        _replace(path, treefx.bin_bytes(species, season))
     listing = ext / 'trees/trees.txt'
     if listing.is_file():
-        raw = runtime_list(listing.read_text(encoding='utf-8-sig'), aliases).encode('utf-8')
+        raw = runtime_list(listing.parent, listing.read_text(encoding='utf-8-sig'), aliases).encode('utf-8')
         _write(ext / 'trees/trees_seasonal.txt', raw)
     if bright_snow:
         cover = (Path(ROOT) / 'assets/weather/snow_cover.lua').read_bytes()
@@ -115,20 +122,69 @@ def _paved_regions(track):
                     and meshes[i]['name'].startswith('1ROAD_ground_')).encode()
 
 
-def runtime_list(source, aliases):
-    """Replace only owned filenames in source CSP lines; comments and unknown fields survive. Pure."""
+def runtime_list(folder, source, aliases):
+    """Prepare bounded CSP model groups in folder from source lines and seasonal filename aliases."""
+    counts = Counter()
+    seasonal_models = set(aliases.values())
+
+    @cache
+    def model(filename):
+        """Resolve a local placement model and its chosen season once per source filename."""
+        path = (folder / filename.replace('\\', '/')).resolve()
+        if path in aliases:
+            return aliases[path], aliases[path].name
+        if path.suffix.lower() == '.bin' and path.is_relative_to(folder) and path.is_file():
+            return path, filename
+        return None, filename
+
+    @cache
+    def batch_prefix(path):
+        """A stable cache identity for copies of this model, including custom models replaced in place."""
+        if path in seasonal_models:
+            return path.stem
+        digest = hashlib.sha256(path.relative_to(folder).as_posix().encode() + b'\0')
+        digest.update(path.read_bytes())
+        return 'm2l_runtime_batch_' + digest.hexdigest()
+
+    @cache
+    def batch(path, index):
+        """Publish a complete copy before referencing it and retain any bake CSP has already added."""
+        target = folder / f'{batch_prefix(path)}_g{index}.bin'
+        if not target.exists():
+            _replace(target, path.read_bytes())
+        return target.name
+
     lines = []
     for line in source.splitlines(keepends=True):
         if line.lstrip().startswith('tree:'):
             head, sep, tail = line.partition(';')
             prefix, _, filename = head.partition(':')
-            if filename.strip() in aliases:
-                line = prefix + ': ' + aliases[filename.strip()] + sep + tail
+            filename = filename.strip()
+            path, name = model(filename)
+            if path is not None:
+                # Count the resolved model: generator trees and library snapshots can share one seasonal bake.
+                index = counts[path] // TREE_BATCH_SIZE
+                counts[path] += 1
+                if index:
+                    name = batch(path, index)
+                if name != filename:
+                    line = prefix + ': ' + name + sep + tail
         lines.append(line)
     return ''.join(lines)
+
+
+def _replace(path, raw):
+    """Publish raw bytes atomically so an interrupted Play cannot leave a partial model or list."""
+    with NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+    try:
+        temporary.write_bytes(raw)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _write(ini, raw):
     """Write a generated session file only when its contents change."""
     if not ini.exists() or ini.read_bytes() != raw:
-        ini.write_bytes(raw)
+        _replace(ini, raw)

@@ -379,7 +379,11 @@ the log gives the reason and, for a surface failure, the route metre. Play keeps
   atlases; snow weather uses winter. Native CSP autumn tint stays zero so evergreen needles remain green. Library
   snapshots and object identities stay unchanged.
 - CSP caches TreeFX models and atlases by filename. Runtime names contain species, format, season and content hash;
-  `trees_seasonal.txt` changes references while `trees.txt` remains stable. Foreign models keep their files.
+  `trees_seasonal.txt` changes references while `trees.txt` remains stable. Build, Save and Play give each
+  runtime filename at most 1,000 placements, counting library and generated trees together after seasonal
+  selection. Further groups use separately named copies of the same model with the same LOD distances.
+  CSP 0.2.11 uploads 1,000 instances at a time but draws the entire visible count for each upload. On dense
+  slopes a partial upload can then draw shrub leaves at the position and size of a previous tree.
 - The terrain casts shadows only at a low sun, through CSP (`CAST_SHADOWS = TERRAIN` in `ext_config.ini`): all day it shadowed
   itself, rings around the camera on the asphalt. Without CSP it casts none.
 - Street lamps shine at night through CSP: the glass of each head has its own material (`lamp_glass`, meshes `nocol_props_glass_`),

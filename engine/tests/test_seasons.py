@@ -17,6 +17,54 @@ from scenery import treebranches, treefx
 
 
 class SeasonTest(unittest.TestCase):
+    def test_play_caps_each_draw_model_after_resolving_library_and_season_aliases(self):
+        from collections import Counter
+
+        with tempfile.TemporaryDirectory() as folder:
+            track = Path(folder)
+            trees = track / 'extension/trees'
+            trees.mkdir(parents=True)
+            snapshot = 'm2l_tree_' + 'a' * 64
+            for name in ('shrub', snapshot):
+                treefx.write_bin(trees / (name + '.bin'), 'shrub')
+            foreign = trees / 'custom.bin'
+            foreign.write_bytes(b'custom model v1')
+            source = '; keep the editor list and all extra CSP fields\n' + ''.join(
+                f'tree: {name}.bin; pos={i}, 2, 3; angle=17; width=0.8; custom=keep\n'
+                for i in range(2001) for name in (('shrub', snapshot)[i % 2], 'custom'))
+            (trees / 'trees.txt').write_text(source)
+
+            def prepared(season):
+                seasons.install(track, season)
+                lines = (trees / 'trees_seasonal.txt').read_text().splitlines()
+                self.assertEqual(lines[0], source.splitlines()[0])
+                self.assertEqual([s.partition(';')[2] for s in lines[1:]],
+                                 [s.partition(';')[2] for s in source.splitlines()[1:]])
+                models = [treefx.parse(line)['model'] + '.bin' for line in lines[1:]]
+                self.assertLessEqual(max(Counter(models).values()), 1000)
+                self.assertEqual(sorted(Counter(models).values()), [1, 1, 1000, 1000, 1000, 1000])
+                self.assertEqual((trees / 'trees.txt').read_text(), source)
+                return models[::2], models[1::2]
+
+            summer, custom = prepared('summer')
+            self.assertEqual(custom[0], foreign.name)
+            for name in set(summer):
+                self.assertEqual((trees / name).read_bytes(), treefx.bin_bytes('shrub'))
+            for name in set(custom):
+                self.assertEqual((trees / name).read_bytes(), foreign.read_bytes())
+            winter, winter_custom = prepared('winter')
+            self.assertTrue(set(winter).isdisjoint(summer))
+            self.assertEqual(winter_custom, custom)
+            # CSP can add baked AO to each named model. A replay of this season retains the bake.
+            baked = trees / summer[1000]
+            baked.write_bytes(baked.read_bytes() + b'csp bake')
+            self.assertEqual(prepared('summer'), (summer, custom))
+            self.assertTrue(baked.read_bytes().endswith(b'csp bake'))
+            foreign.write_bytes(b'custom model v2')
+            _, updated = prepared('summer')
+            self.assertNotEqual(updated[1000], custom[1000])
+            self.assertEqual((trees / updated[1000]).read_bytes(), foreign.read_bytes())
+
     def test_play_replaces_dimmed_format_12_and_uses_a_new_cache_identity(self):
         import zipfile
         with tempfile.TemporaryDirectory() as folder:
