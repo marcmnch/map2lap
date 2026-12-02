@@ -50,12 +50,22 @@ slab is laid with the rest, and the strip closes the side. Cut at the headroom, 
 under it: a 4.9 m slot to the sky beside a deck in a notch (Gorges de Daluis).
 A laid cut keeps the slab's depth at an end row; the join is the row's side and its snapped points. A tunnel's floor and
 vault still remove the ground inside them. At a portal the ground parts along the end row: the approach's side at the
-floor, the bore's side at the ground over it, but no higher than the portal face standing there
-(`roadmesh.portal_outline`, shared by the face and `structurecut.portal_edges`). Up to the ground, the opening rose
-to 20 m over a face of 12.8 m (`TUNNEL_H` + `PORTAL_FRAME`) and the sky showed over the face (Gorges de Daluis).
+floor, the bore's side at the ground over it, but no higher than the portal face standing there and no lower than the
+tube's arch, where the face begins (`roadmesh.portal_outline`, shared by the face and `structurecut.portal_edges`, split
+at the arch's knots). Up to the ground, the opening rose to 20 m over a face of 12.8 m (`TUNNEL_H` + `PORTAL_FRAME`) and
+the sky showed over the face; down to it, where the elevation holds the real portal's cutting up to its face (1-2 m
+over the floor on the row, 6 m higher a metre in), a wedge of ground stood in the opening (both Gorges de Daluis).
+Nothing of the ground stands in the opening: subtracting the vault keeps steep pieces on the row (within millimetres of
+it) where the ground over the bore falls from the rim into that cutting under the vault; between the floor and the rim
+they stood as needles over the road, and the cut drops them (`structurecut.in_openings`).
 At bridge abutments and tunnel portals, the approach's asphalt paint ends on the structure's end row.
 Each approach is clipped before its paint is combined with crossing roads. This keeps asphalt off the
-embankment or rock face while preserving the road colour on a lower crossing.
+embankment or rock face while preserving the road colour on a lower crossing. Its draped marks and gravel edges end on a
+tunnel's row too (`roadmesh.ends_at_row`): ending square to a road meeting the tube at 19.5 degrees, they ran 1.6 m into
+the bore and lay on the hill over it, 15 m over the road. Draped marks hold to the road's level in a lattice cell
+holding a step (`FOLLOW_STEP_M`, `FOLLOW_MAX_UP`); a point on a cell's line is held in the cell of the piece it closes,
+not the next one (`earthfast.follow_tris`): an edge line's last points on the line 5 cm past a portal row took the hill
+over the bore, a white tent 3.4 m high.
 
 Spline samples have at most 5 mm chord error. Render simplification keeps a 1 cm tolerance and ribbon sampling
 retains the resulting knots; a coarse two-metre sampling lattice alone would shortcut the curve again. This

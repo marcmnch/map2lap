@@ -4225,16 +4225,25 @@ fn follow_tris<'py>(py: Python<'py>, pts: PyReadonlyArray2<'py, f64>, uv: PyRead
             }
             // the triangle's own plane (own heights at its corners): the cap over it
             // in a terrain cell holding a step (corners more than step_m apart: a cutting's wall drawn by the lattice as
-            // teeth) no point over its lowest corner + max_up
-            let cap = |x: f64, y: f64| -> f64 {
-                if !step_m.is_finite() { return f64::INFINITY; }
-                let (gx, gy) = (x / cell - i0 as f64, y / cell - j0 as f64);
+            // teeth) no point over its lowest corner + max_up. A point on a cell's line is capped by every cell it
+            // touches, one height in both pieces: by the cell past the line alone, an edge line's last points 5 cm past
+            // a portal row took the hill over the bore, 3.4 m over the road (Gorges de Daluis); by its own piece's
+            // cell alone, the pieces on a bank beside a step rose onto it (a lower road's verge 7 m up, SH16 Auckland).
+            let cap_in = |i: i64, j: i64| -> f64 {
                 let (ny, nx) = (gv.shape()[0] as i64, gv.shape()[1] as i64);
-                let li = (gx.floor() as i64).clamp(0, nx - 2) as usize;
-                let lj = (gy.floor() as i64).clamp(0, ny - 2) as usize;
+                let (li, lj) = ((i - i0).clamp(0, nx - 2) as usize, (j - j0).clamp(0, ny - 2) as usize);
                 let c = [gv[[lj, li]], gv[[lj, li + 1]], gv[[lj + 1, li]], gv[[lj + 1, li + 1]]];
                 let (lo, hi) = c.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, &v| (a.0.min(v), a.1.max(v)));
                 if hi - lo > step_m { lo + max_up } else { f64::INFINITY }
+            };
+            let cap = |x: f64, y: f64| -> f64 {
+                if !step_m.is_finite() { return f64::INFINITY; }
+                let cells = |g: f64| -> [i64; 2] {
+                    let k = g.round();
+                    if (g - k).abs() > 1e-9 { [g.floor() as i64; 2] } else { [k as i64 - 1, k as i64] }
+                };
+                let (is, js) = (cells(x / cell), cells(y / cell));
+                is.iter().flat_map(|&i| js.iter().map(move |&j| (i, j))).map(|(i, j)| cap_in(i, j)).fold(f64::INFINITY, f64::min)
             };
             if !split {
                 let base = p_out.len() as i64;
@@ -5152,7 +5161,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 131)?;            // A cut knot keeps its height across the lattice edge.
+    m.add("VERSION", 132)?;            // A draped point on a lattice line is capped in its piece's cell.
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;

@@ -450,6 +450,45 @@ class LaidGroundTest(unittest.TestCase):
         on_rim = lambda k: abs(k[1] - .3) < 1e-6 and -3.1 - 1e-6 <= k[0] <= 2.9 + 1e-6     # noqa: E731
         self.assertEqual({}, {k: v for k, v in heights.items() if len(v) > 1 and not on_rim(k)})
 
+    def test_no_ground_stands_in_a_portal_s_opening(self):
+        # Gorges de Daluis (4077 m, the cut's own inputs there: fixtures/daluis_portal_4077.md): over the bore the
+        # elevation falls from the rim into the real portal's cutting, under the vault. Subtracting the vault kept pieces
+        # with no area in plan on the portal row, their points between the floor and the rim: ground standing in the
+        # opening, a needle in the air over the road. Nothing of the ground stands between a rim's floor and its top.
+        from pathlib import Path
+        from scenery import structurecut
+        d = np.load(Path(__file__).resolve().parent / "fixtures" / "daluis_portal_4077.npz")
+        pos, tris, _ = structurecut.cut(d["p"], d["faces"], d["floors"], d["headroom"], depths=d["depths"],
+                                        lays=d["lays"], openings=d["openings"], approaches=d["approaches"])
+        self.assertGreater(len(tris), 50)
+        tri = pos[tris]
+        # (seen: over 5 cm2 and a corner over 5 cm from the floor and the rim; pieces along the rim within a few cm are
+        # the rim's own, its height read linearly between its samples)
+        area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+        standing = np.zeros(len(tri), bool)
+        for a, b in d["openings"].reshape(-1, 2, 4):
+            ab = b[:2] - a[:2]
+            t = ((tri[:, :, :2] - a[:2]) @ ab) / (ab @ ab)
+            on = (np.hypot(*(tri[:, :, :2] - a[:2] - t[..., None] * ab).transpose(2, 0, 1)) < 1e-3) & (abs(t - .5) <= .5)
+            under = (tri[:, :, 2] > a[2] + t * (b[2] - a[2]) + .05) & (tri[:, :, 2] < a[3] + t * (b[3] - a[3]) - .05)
+            standing |= on.all(1) & (on & under).any(1) & (area > 5e-4)
+        self.assertEqual(0, standing.sum(), tri[standing][:3])
+
+    def test_a_piece_at_a_rim_s_end_or_beside_it_stands_in_the_opening(self):
+        # Gorges de Daluis (4804 m): pieces at the tube's wall, their corners on the rim's end at float32 rounding,
+        # 0.01 mm past it, stood in the opening beside the road. The Weblinger Gürtel's underpass: a piece cut on the
+        # vault's side, 1-2 mm off the rim, stood in its middle.
+        from scenery import structurecut
+        openings = np.array([[0., 0., 0., 6.], [4.7, 0., 0., 5.]])
+        face = np.array([[0, 1, 2]])
+        at_end = np.array([[4.7 + 1e-5, 0., 1.], [4.34, 0., 2.], [4.7 + 1e-5, 0., 2.5]])
+        beside = np.array([[1.0, -.0008, .4], [1.0, -.0019, .8], [1.05, -.0012, 1.3]])
+        for points in (at_end, beside):
+            self.assertTrue(structurecut.in_openings(points, face, openings)[0], points)
+        self.assertFalse(structurecut.in_openings(at_end + [0., 0., 4.], face, openings)[0])     # over the rim
+        flat = np.array([[1.0, 0., .3], [2.0, 0., .3], [1.5, -.004, .3]])                       # lying, not standing
+        self.assertFalse(structurecut.in_openings(flat, face, openings)[0])
+
     def test_ground_over_a_slab_s_headroom_stays_over_it(self):
         # a road on the ground over a deck in a cutting: the ground over the deck's middle is the road over the underpass
         from scenery import structurecut

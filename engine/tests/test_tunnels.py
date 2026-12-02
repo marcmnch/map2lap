@@ -23,14 +23,15 @@ def line(x0, x1, step=4.0, y=0.0):
     return np.c_[xs, np.full(len(xs), y)]
 
 
-def face_top(face, y):
-    """The highest point of the triangles `face` (n, 3, 3), all in one plane x = const, over lateral offset y. Pure."""
+def face_top(face, y, over=None):
+    """The highest point of the triangles `face` (n, 3, 3), all in one plane x = const, over lateral offset y; over: the
+    lowest point higher than over instead (the face's inner edge over the floor, not its foot beside it). Pure."""
     zs = []
     for tri in face:
         for p, q in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
             if p[1] != q[1] and (p[1] - y) * (q[1] - y) <= 0.0:
                 zs.append(p[2] + (y - p[1]) / (q[1] - p[1]) * (q[2] - p[2]))
-    return max(zs)
+    return max(zs) if over is None else min(z for z in zs if z > over)
 
 
 def hill(xy):
@@ -141,23 +142,44 @@ class Mesh(unittest.TestCase):
         to_axis = np.c_[np.zeros(len(cen)), -cen[:, 1], 5.0 + roadmesh.TUNNEL_H / 2 - cen[:, 2]]
         self.assertTrue(((nrm * to_axis).sum(1) > -1e-9).all())
 
-    def test_a_portal_opening_reaches_no_higher_than_its_face(self):
-        # Gorges de Daluis: the ground over the bore stood up to 20 m over a face of TUNNEL_H + PORTAL_FRAME at the
-        # portal line, and the ground's opening rose with it: the sky showed over the face's top beside its crown.
-        from scenery import structurecut
+    def portal(self):
+        """A tube from x 0 on a floor at 5 m with its portal face at x 0: (the chunk, the face's triangles). Pure."""
         pts = np.c_[line(0, 40), np.full(11, 5.0)]
         ch = roads._chunk({**roads.TUNNEL, "deck": True, "tunnel": True}, 7.0, pts)
         ch.update(fixed=True, deck=True, tunnel=True, portal=[True, False], ground_ends=[True, False],
                   end_rows=[[[0.0, 3.5, 5.0], [0.0, -3.5, 5.0]], None])
         P, T, _UV, _mats, _M = roadmesh.tunnel([ch], (0.0, 0.0, 0.0))
-        face = P[T][(np.abs(P[T][:, :, 0]) < 1e-6).all(1)]                  # the portal face: in the plane x = 0
+        return ch, P[T][(np.abs(P[T][:, :, 0]) < 1e-6).all(1)]               # the portal face: in the plane x = 0
+
+    def test_a_portal_opening_reaches_no_higher_than_its_face(self):
+        # Gorges de Daluis: the ground over the bore stood up to 20 m over a face of TUNNEL_H + PORTAL_FRAME at the
+        # portal line, and the ground's opening rose with it: the sky showed over the face's top beside its crown.
+        from scenery import structurecut
+        ch, face = self.portal()
         edges = structurecut.portal_edges([ch], (0.0, 0.0, 0.0))
-        for ground in (100.0, 8.0):                                         # a cliff over the portal, a low bank
+        openings = structurecut.opening_heights(edges, 2.0, lambda xy: np.full(len(xy), 100.0))   # a cliff over it
+        self.assertTrue(len(openings))
+        for _x, y, _z, upper in openings:
+            self.assertLessEqual(upper, face_top(face, y) + 1e-6, y)
+            self.assertGreater(upper, face_top(face, y) - 0.3, y)
+
+    def test_a_portal_opening_reaches_no_lower_than_its_arch(self):
+        # Gorges de Daluis (2693 m): the elevation holds the real portal's cutting up to its face, the ground on the
+        # portal line 1-2 m over the floor and 6 m higher one metre into the bore. The bore side's rim at that ground
+        # stood across the opening under the arch: a wedge of ground in the air over the road. The opening is the
+        # tube's: its rim no lower than the arch, where the face begins.
+        from scenery import structurecut
+        ch, face = self.portal()
+        edges = structurecut.portal_edges([ch], (0.0, 0.0, 0.0))
+        side = 3.5 + roadmesh.TUNNEL_SHOULDER
+        for ground in (6.0, 8.0):                                           # a cutting to the face, a low bank
             openings = structurecut.opening_heights(edges, 2.0, lambda xy: np.full(len(xy), ground))
             self.assertTrue(len(openings))
             for _x, y, _z, upper in openings:
-                self.assertLessEqual(upper, min(ground, face_top(face, y)) + 1e-6, y)
-                self.assertGreater(upper, min(ground, face_top(face, y)) - 0.3, y)
+                if abs(y) < side - 0.05:                                    # (at the wall the arch meets the floor)
+                    arch = face_top(face, y, over=5.1)
+                    self.assertGreater(upper, max(ground, arch) - 0.02, y)
+                    self.assertLessEqual(upper, max(ground, arch) + 1e-6, y)
 
     def test_no_tunnel_no_mesh(self):
         ch = roads._chunk(roads.DECK, 7.0, np.c_[line(0, 40), np.full(11, 5.0)])

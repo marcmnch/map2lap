@@ -85,7 +85,8 @@ FACE_PLANE_M = 1.0     # m an opening's point may lie off a portal face's plane 
 
 def portal_faces(chunks):
     """Each tube's portal face: (the centre of its end row (x, y, z), unit vector across it to the left, its bank,
-    roadmesh.portal_outline). Pure."""
+    roadmesh.portal_outline, its opening's arch: the tube's section over the floor (lateral offset, height over the
+    centre) from wall top to wall top, sorted across). Pure."""
     faces = []
     tubes = [c for c in chunks if c.get("tunnel") and not c.get("no_tube") and any(c.get("portal", ()))]
     for (left, right, _, _, _, z), c in roadmesh.ribbon_pairs(tubes):
@@ -93,30 +94,65 @@ def portal_faces(chunks):
         for end, (mouth, up) in enumerate(zip(c["portal"], c.get("portal_up") or (None, None))):
             if mouth:
                 at = -1 if end else 0
-                sec = sections[:, at] if sections.ndim == 3 else sections
+                sec = np.asarray(sections[:, at] if sections.ndim == 3 else sections, np.float64)
+                arch = sec[sec[:, 1] > 0.0]                                 # (the walls' feet left out)
                 faces.append((np.r_[mid[at], z[at]], u[at], 0. if bank is None else float(bank[at]),
-                              roadmesh.portal_outline(sec, th, low, up)))
+                              roadmesh.portal_outline(sec, th, low, up), arch[np.argsort(arch[:, 0], kind="stable")]))
     return faces
 
 
-def face_tops(faces, points):
-    """The top of the portal face (portal_faces) standing at each point (n, >= 2), inf where none does. Pure."""
-    tops = np.full(len(points), np.inf)
+def face_at(faces, points):
+    """The portal face (portal_faces) standing at each point (n, >= 2): its index, -1 where none does, and the point's
+    offset across it. Pure."""
+    index = np.full(len(points), -1)
+    offset = np.zeros(len(points))
     off = np.full(len(points), np.inf)
-    for centre, u, bank, outline in faces:
+    for k, (centre, u, _bank, outline, _arch) in enumerate(faces):
         d = np.asarray(points, np.float64)[:, :2] - centre[:2]
         across, along = d @ u, np.abs(d @ [u[1], -u[0]])
+        on = ((along <= FACE_PLANE_M) & (along < off) & (across >= outline[:, 0].min())
+              & (across <= outline[:, 0].max()))
+        index[on], offset[on], off[on] = k, across[on], along[on]
+    return index, offset
+
+
+def face_heights(faces, points):
+    """At each point (n, >= 2) of the portal face (portal_faces) standing there: the arch of its opening (-inf beside
+    the arch or where no face stands) and the face's top (inf where none stands). Pure."""
+    arches, tops = np.full(len(points), -np.inf), np.full(len(points), np.inf)
+    index, across = face_at(faces, points)
+    for k, (centre, _u, bank, outline, arch) in enumerate(faces):
+        on = index == k
         rim = outline[outline[:, 1] > outline[:, 1].min()]              # (its foot under the ground left out)
         rim = rim[np.argsort(rim[:, 0], kind="stable")]
-        on = (along <= FACE_PLANE_M) & (along < off) & (across >= rim[0, 0]) & (across <= rim[-1, 0])
         tops[on] = centre[2] + np.interp(across[on], rim[:, 0], rim[:, 1] + bank * rim[:, 0])
-        off[on] = along[on]
-    return tops
+        under = on & (across >= arch[0, 0]) & (across <= arch[-1, 0])
+        arches[under] = centre[2] + np.interp(across[under], arch[:, 0], arch[:, 1] + bank * arch[:, 0])
+    return arches, tops
+
+
+def _at_arch_knots(edges, faces):
+    """The directed edges (n, 2, 3) split where the arch of the face standing there (portal_faces) bends: between two
+    knots the faceted vault is straight, so a height read linearly along a piece is the vault's. Pure."""
+    index, across = face_at(faces, edges.mean(axis=1))
+    out = []
+    for (a, b), k in zip(edges, index):
+        points = [a, b]
+        if k >= 0:
+            centre, u = faces[k][0], faces[k][1]
+            ta, tb = (a[:2] - centre[:2]) @ u, (b[:2] - centre[:2]) @ u
+            knots = faces[k][4][:, 0]
+            inner = knots[(knots > min(ta, tb) + 1e-6) & (knots < max(ta, tb) - 1e-6)]
+            if len(inner) and tb != ta:
+                points = [a] + [a + f * (b - a) for f in np.sort((inner - ta) / (tb - ta))] + [b]
+        out.extend(zip(points, points[1:]))
+    return np.asarray(out, np.float64).reshape(-1, 2, 3)
 
 
 def portal_edges(chunks, origin, terminals=None):
-    """Directed, banked floor and shoulder edges at actual terminals, in exported coordinates, each end with the top of
-    the portal face standing there (face_tops; inf where none does) as its fourth value: (n, 2, 4). Pure."""
+    """Directed, banked floor and shoulder edges at actual terminals, in exported coordinates, split at the arch's
+    knots of the portal face standing there, each end with that face's top (inf where none stands) and its opening's
+    arch (-inf beside it or where none stands) as its fourth and fifth values: (n, 2, 5). Pure."""
     edges = []
 
     def add(row, inside):
@@ -150,9 +186,10 @@ def portal_edges(chunks, origin, terminals=None):
                 # Include the shoulders out to the side walls. A common roof may begin
                 # beyond one lane's terminal, where the other lane is still an open floor.
                 add(rows[[1, -2], at], mid[-2 if end else 1] - mid[at])
-    edges = np.asarray(edges, np.float64).reshape(-1, 2, 3)
-    tops = face_tops(portal_faces(chunks), edges.reshape(-1, 3)).reshape(-1, 2, 1)
-    return np.concatenate([edges, tops], axis=2)
+    faces = portal_faces(chunks)
+    edges = _at_arch_knots(np.asarray(edges, np.float64).reshape(-1, 2, 3), faces)
+    arches, tops = face_heights(faces, edges.reshape(-1, 3))
+    return np.concatenate([edges, tops.reshape(-1, 2, 1), arches.reshape(-1, 2, 1)], axis=2)
 
 
 def approach_faces(rows, plans, cell, terrain, keys=None):
@@ -218,22 +255,63 @@ def approach_faces(rows, plans, cell, terrain, keys=None):
 
 def opening_heights(edges, cell, upper):
     """Lower and upper heights along each directed rim (portal_edges), at terrain sampling density: the upper one
-    upper(xy) over the bore, but no higher than the portal face standing there. The face covers the opening: in the
-    Gorges de Daluis the ground over a bore stood up to 20 m over a face 12.8 m high (TUNNEL_H + PORTAL_FRAME), and the
-    opening up to the ground showed the sky over the face beside its crown."""
+    upper(xy) over the bore, but no higher than the portal face standing there and no lower than its opening's arch.
+    The face covers the opening: in the Gorges de Daluis the ground over a bore stood up to 20 m over a face 12.8 m high
+    (TUNNEL_H + PORTAL_FRAME), and the opening up to the ground showed the sky over the face beside its crown. The
+    opening is the tube's: where the elevation holds the real portal's cutting up to its face (the ground on the portal
+    line 1-2 m over the floor, 6 m higher one metre into the bore, Gorges de Daluis), the rim at the ground stood across
+    the opening under the arch, a wedge of ground in the air over the road."""
     rows = []
     for a, b in edges:
         count = max(1, int(np.ceil(np.linalg.norm(b[:2]-a[:2]) / cell)))
         t = np.linspace(0., 1., count+1)[:, None]
         points = a[:3] + t * (b[:3] - a[:3])
         top = a[3] + t * (b[3] - a[3]) if np.isfinite(a[3]) and np.isfinite(b[3]) else np.full_like(t, np.inf)
-        points = np.column_stack([points, top])
+        arch = a[4] + t * (b[4] - a[4]) if np.isfinite(a[4]) and np.isfinite(b[4]) else np.full_like(t, -np.inf)
+        points = np.column_stack([points, top, arch])
         rows.append(np.stack([points[:-1], points[1:]], axis=1))
     if not rows:
         return np.empty((0, 4))
-    points = np.concatenate(rows).reshape(-1, 4)
+    points = np.concatenate(rows).reshape(-1, 5)
     xy, inverse = np.unique(points[:, :2], axis=0, return_inverse=True)
-    return np.column_stack([points[:, :3], np.minimum(upper(xy)[inverse], points[:, 3])])
+    rim = np.minimum(np.maximum(upper(xy)[inverse], points[:, 4]), points[:, 3])
+    return np.column_stack([points[:, :3], rim])
+
+
+RIM_ON_M = 5e-3        # m a point may lie off a portal's rim and still be on it: the vault cuts its pieces on its own
+                       # side, the same row rounded apart (float32 tiles): up to 2 mm off the rim at the Weblinger
+                       # Gürtel's underpass
+RIM_STEEP = 0.1        # a face standing on a rim: its area in plan under this share of its area (steeper than 84 deg)
+
+
+def in_openings(points, faces, openings):
+    """Which faces (m, 3) over points (n, 3) stand in a portal's opening: steep (RIM_STEEP), every corner on a rim of
+    openings (opening_heights: pairs of x, y, lower, upper) and the middle between the rim's lower and upper height.
+    Subtracting the vault keeps such pieces where the ground over the bore falls from the rim into the real portal's
+    cutting under the vault: ground standing in the opening, a needle in the air over the road (Gorges de Daluis). Pure."""
+    tri = np.asarray(points, np.float64)[np.asarray(faces, np.int64)]
+    standing = np.zeros(len(tri), bool)
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    cand = np.flatnonzero(np.abs(n[:, 2]) <= RIM_STEEP * np.linalg.norm(n, axis=1))
+    if openings is None or not len(openings) or not len(cand):
+        return standing
+    corners, mid = tri[cand], tri[cand].mean(axis=1)
+    on, under = np.zeros((len(cand), 3), bool), np.zeros(len(cand), bool)
+    for a, b in np.asarray(openings, np.float64).reshape(-1, 2, 4):
+        ab = b[:2] - a[:2]
+        if ab @ ab <= 1e-12:
+            continue
+
+        def along(q):
+            t = ((q[..., :2] - a[:2]) @ ab) / (ab @ ab)
+            near = np.linalg.norm(q[..., :2] - a[:2] - t[..., None] * ab, axis=-1) < RIM_ON_M
+            reach = RIM_ON_M / np.sqrt(ab @ ab)         # (its ends as well: a corner at the wall, float32 apart)
+            return t, near & (t >= -reach) & (t <= 1. + reach)
+        on |= along(corners)[1]
+        t, hit = along(mid)
+        under |= hit & (mid[:, 2] > a[2] + t * (b[2] - a[2]) + .01) & (mid[:, 2] < a[3] + t * (b[3] - a[3]) - .01)
+    standing[cand] = on.all(axis=1) & under
+    return standing
 
 
 def border_faces(p, faces, axis, at):
@@ -311,4 +389,8 @@ def cut(p, t, floors, headroom, joins=(), borders=(), depths=None, lays=None, *,
     if owned < len(t):
         keep = source < owned
         faces, source = faces[keep], source[keep]
-    return np.concatenate([p, extra]), faces, source
+    points = np.concatenate([p, extra])
+    if openings is not None and len(faces):
+        keep = ~in_openings(points, faces, openings)
+        faces, source = faces[keep], source[keep]
+    return points, faces, source

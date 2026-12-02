@@ -469,7 +469,7 @@ def follow_ground(P, UV, T, grid, i0, j0, tol=None, cell=GRID_M):
     P = np.ascontiguousarray(np.asarray(P, np.float64)[:, :2])
     UV = np.ascontiguousarray(UV, np.float64)
     T = np.ascontiguousarray(T, np.int64)
-    fast.require(52, "follow_tris")
+    fast.require(132, "follow_tris capping a point on a lattice line in its piece's cell")
     a, b, c, d = fast._ef.follow_tris(P, UV, T, float(cell), np.ascontiguousarray(grid, np.float64), int(i0), int(j0),
                                       float(tol), FOLLOW_STEP_M * float(cell) / 2.0, FOLLOW_MAX_UP)
     return np.asarray(a), np.asarray(b), np.asarray(c), np.asarray(d)
@@ -591,6 +591,89 @@ def off_level(draped, plans, tunnels):
     return held
 
 
+# An approach's marks end on its tunnel's end row. Ending square to a road that meets the tube at an angle, they ran
+# past the row into the bore, draped on the hill over it (Gorges de Daluis: 1.6 m past the row at 19.5 degrees, 15 m
+# over the road). A draped chunk is the approach's where it ends near a terminal row, heading into the bore:
+PORTAL_MARK_SIDE_M = 2.0    # m past the row's ends across: a gravel edge (1.6 m wide) beside the carriageway's edge
+PORTAL_MARK_REACH_M = 4.0   # m before or past the row: a mark's end at the edge of a road meeting the row at up to
+                            # ~33 degrees (an 8 m road: (4 + 2) m x tan 33); a sharper bend keeps its marks whole
+PORTAL_MARK_COS = 0.5       # heading into the bore within 60 degrees of the tube's axis ...
+PORTAL_MARK_HEADING_M = 3.0  # ... over its last metres: a line's last 0.3 m came back out of the bore onto the row (a
+                            # hook at its end, Gorges de Daluis 2500 m); a road crossing over the portal heads across
+_FAR_M = 1e4                # m: the half-plane's extent as a convex polygon
+
+
+def _heading(p, end):
+    """The direction (2,) polyline p (k, 2) arrives at its end (0: its first point, -1: its last) from the point
+    PORTAL_MARK_HEADING_M back along it (its other end, where shorter). Pure."""
+    q = p if end else p[::-1]
+    s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(q[::-1], axis=0), axis=1))]
+    back = q[::-1][min(int(np.searchsorted(s, PORTAL_MARK_HEADING_M)), len(q) - 1)]
+    return q[-1] - back
+
+
+def portal_rows(tunnels):
+    """The terminal end rows of tunnel chunks (ground_ends): [(a (2,), b (2,), unit vector into the bore)]. Pure."""
+    rows = []
+    for c in tunnels:
+        ends = c.get("end_rows") or (None, None)
+        for end, terminal in enumerate(c.get("ground_ends") or ()):
+            if not terminal or ends[end] is None or len(c.get("n", ())) < 2:
+                continue
+            n = np.asarray(c["n"], np.float64)[:, :2]
+            inward = n[-2] - n[-1] if end else n[1] - n[0]
+            a, b = np.asarray(ends[end], np.float64)[:, :2]
+            if np.linalg.norm(inward) > 0. and np.linalg.norm(b - a) > 0.:
+                rows.append((a, b, inward / np.linalg.norm(inward)))
+    return rows
+
+
+def ends_at_row(line, row):
+    """Whether polyline line (k >= 2, >= 2) ends at the portal row (portal_rows): an end at most PORTAL_MARK_SIDE_M
+    past the row's ends across and PORTAL_MARK_REACH_M before or past it, heading into the bore (_heading). Pure."""
+    a, b, inward = row
+    p = np.asarray(line, np.float64)[:, :2]
+    half = np.linalg.norm(b - a) / 2
+    across = (b - a) / (2 * half)
+    for end, at in ((p[0], 0), (p[-1], -1)):
+        heading = _heading(p, at)
+        length = np.linalg.norm(heading)
+        if (length > 0. and heading @ inward >= PORTAL_MARK_COS * length
+                and abs((end - (a + b) / 2) @ across) <= half + PORTAL_MARK_SIDE_M
+                and abs((end - a) @ inward) <= PORTAL_MARK_REACH_M):
+            return True
+    return False
+
+
+def _end_at_rows(P, UV, T, per_face, owner, lines, rows):
+    """The triangles T over P of the draped ribbons that end at a portal row (lines: per ribbon its chunk's polyline,
+    None when fixed; owner: per triangle its ribbon, -1 none) cut near the row to its approach side, with the
+    per-triangle arrays per_face carried along: (P, UV, T, per_face). Pure."""
+    import fast
+    for row in rows:
+        mine = [k for k, line in enumerate(lines) if line is not None and len(line) >= 2 and ends_at_row(line, row)]
+        if not mine:
+            continue
+        a, b, inward = row
+        half = np.linalg.norm(b - a) / 2
+        across = (b - a) / (2 * half)
+        c = P[T][:, :, :2].mean(axis=1)
+        sel = (np.isin(owner, mine) & (np.abs((c - (a + b) / 2) @ across) <= half + PORTAL_MARK_SIDE_M + DRAPE_STEP)
+               & (np.abs((c - a) @ inward) <= PORTAL_MARK_REACH_M + DRAPE_STEP))
+        if not sel.any():
+            continue
+        fast.require(104, "clip_tris_convex")
+        keep = np.array([a + _FAR_M * across, a - _FAR_M * across, a - _FAR_M * (across + inward),
+                         a + _FAR_M * (across - inward)])
+        P, UV, cut, src = fast._ef.clip_tris_convex(np.ascontiguousarray(P[:, :3], np.float64),
+                                                    np.ascontiguousarray(UV, np.float64),
+                                                    np.ascontiguousarray(T[sel], np.int64), keep)
+        T = np.concatenate([T[~sel], cut])
+        per_face = tuple(np.concatenate([v[~sel], v[sel][src]]) for v in per_face)
+        owner = np.concatenate([owner[~sel], owner[sel][src]])
+    return P, UV, T, per_face
+
+
 def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None, drawn=None, context=(),
           clip_poly=None, face_owners=None):
     """The road mesh of a tile (render only; fixed markings follow deck()'s top): (positions
@@ -627,7 +710,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     mats = []
     P, UV, T, M = [], [], [], []
     TL = []                                     # per triangle: its layer's lift over the ground (None: on a deck)
-    groups, skin_lifts = [], []
+    groups, skin_lifts, owners = [], [], []     # (owners: per triangle its draped ribbon, -1 none)
     k0 = nverts = 0
     for n_rb, (left, right, v, m, layer, fz) in enumerate(rb):
         k = len(left)
@@ -661,6 +744,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         skin_lifts.append(np.full(int(keep.sum()), LIFT[layer]))
         M.append(np.full(int(keep.sum()), mi))
         TL.append(np.full(int(keep.sum()), np.nan if fz is not None else LIFT[layer] + lift))
+        owners.append(np.full(int(keep.sum()), n_rb if fz is None else -1))
         nverts += 2 * k
     for c in polys:                             # filled polygons (corner asphalt): a fan from vertex 0
         pq = np.asarray(c["poly"], np.float64)
@@ -682,11 +766,15 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         skin_lifts.append(np.zeros(len(fan)))
         M.append(np.full(len(fan), mats.index(c["m"])))
         TL.append(np.full(len(fan), LIFT[layer_of(c)] + lift))
+        owners.append(np.full(len(fan), -1))
         nverts += k
     P, T, UV, M = np.concatenate(P), np.concatenate(T), np.concatenate(UV), np.concatenate(M)
     TL = np.concatenate(TL)
-    P, T, UV, M, TL, groups = _deck_skins(P, T, UV, M, TL, np.concatenate(groups),
-                                         np.concatenate(skin_lifts), decks, context)
+    lines = [src["n"] if r[5] is None else None for r, src in zip(rb, rb_sources)]
+    P, UV, T, (M, TL, groups, skin_lifts) = _end_at_rows(
+        P, UV, T, (M, TL, np.concatenate(groups), np.concatenate(skin_lifts)), np.concatenate(owners), lines,
+        portal_rows(tunnels))
+    P, T, UV, M, TL, groups = _deck_skins(P, T, UV, M, TL, groups, skin_lifts, decks, context)
     tid = np.arange(len(T))
     if clip_poly is not None:
         import fast

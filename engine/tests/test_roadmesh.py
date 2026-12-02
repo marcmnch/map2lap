@@ -67,6 +67,32 @@ class RoadMeshTest(unittest.TestCase):
         self.assertIsNone(roadmesh.build(FRAME, [], lambda la, lo: la, (0, 0, 0)))
 
 
+    def test_an_approach_s_marks_end_on_the_portal_row(self):
+        # Gorges de Daluis (2778 m): the approach meets the tube at 19.5 degrees. Its edge lines and gravel edges end
+        # square to it and ran up to 1.6 m past the tube's square end row into the bore, draped on the hill over it:
+        # 15 m over the road. An approach's marks end on the row; a road's marks over the bore stay.
+        def hill(la, lo):
+            e, _, _ = FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), 0.0)
+            return 5.0 + 10.0 * np.maximum(e, 0.0)
+        tube = chunk("road_asphalt_2lane", 8.0, [(0, 0, 5), (30, 0, 5)])
+        tube.update(tunnel=True, deck=True, fixed=True, tunnel_h=6.8, portal=[True, False], ground_ends=[True, False],
+                    end_rows=[[[0.0, 4.0, 5.0], [0.0, -4.0, 5.0]], None])
+        a = np.radians(20.0)
+        d, n = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+        marks = [chunk(m, w, [(*(-30.0 * d + off * n), 5.0), (*(off * n), 5.0)])
+                 for m, w, off in (("line_white", 0.15, 3.85), ("line_white", 0.15, -3.85),
+                                   ("ECA_road_edge_dirt", 1.6, 4.4), ("ECA_road_edge_dirt", 1.6, -4.4))]
+        # (2500 m: a line whose last 0.3 m come back out of the bore onto the row, a hook at its end)
+        marks.append(chunk("line_white", 0.15, [(-30.0, 2.0, 5.0), (0.3, 2.0, 5.0), (0.0, 2.05, 5.0)]))
+        over = chunk("line_white", 0.15, [(5.0, -20.0, 55.0), (5.0, 20.0, 55.0)])      # a road over the bore
+        P, T, UV, mats, M = roadmesh.build(FRAME, [tube] + marks + [over], hill, (0., 0., 0.), follow=True,
+                                           q=1 / 32, drawn=hill)
+        used = P[np.unique(T)]
+        past = used[(used[:, 0] > 1e-6) & (np.abs(used[:, 0] - 5.0) > 0.1)]
+        self.assertEqual(len(past), 0, past[:5])
+        self.assertTrue((np.abs(used[:, 0] - 5.0) <= 0.1).any(), "the road's marks over the bore stay")
+        self.assertLess(used[used[:, 0] < 1e-6, 2].max(), 5.0 + 0.1)
+
     def test_clipped_to_the_tile(self):
         """Two tiles' ribbons each reach roads.OVERLAP past their edge; overlapping at one height they flickered along
         every seam: each is cut exactly at its tile's edge, the two together cover the road
@@ -220,6 +246,30 @@ class FollowTest(unittest.TestCase):
                 self.assertLessEqual(Q[step, 2].max(), 0.4 + roadmesh.FOLLOW_MAX_UP + 1e-9, "held down at the step")
                 flat = Q[:, 0] < 3.95 * cell
                 self.assertGreater(Q[flat, 2].max(), 0.25, "the slope before it followed")
+
+    def test_a_point_on_a_cell_line_is_held_by_both_cells(self):
+        # Gorges de Daluis (2501 m): an edge line ending at a portal, its last points on the lattice line 5 cm past the
+        # portal row. The cell past that line, all on the hill over the bore, holds no step: those points took its
+        # height, 3.4 m over the road, a white tent at the portal. Held by its own piece's cell alone, the piece on the
+        # bank beside it rose onto the bank instead (SH16, Auckland: a lower road's verge 7 m up). A point on a cell's
+        # line is held by every cell it touches: one height in both pieces, at the road's level.
+        T, UV = np.array([[0, 1, 2], [3, 4, 5]]), np.zeros((6, 2))
+        for axis in (0, 1):
+            for cell in (1.0, 2.0):
+                with self.subTest(axis=axis, cell=cell):
+                    grid = np.zeros((10, 10))
+                    # a piece in the step's cell, its last point on the line y = 5, and one on the bank past it
+                    pieces = np.array([[1.2, 4.5], [1.6, 4.5], [1.6, 5.0], [1.6, 5.0], [1.6, 5.5], [1.2, 5.5]])
+                    if axis:
+                        grid[5:, :] = 4.0                                        # the bank from the sixth row
+                    else:
+                        grid[:, 5:] = 4.0                                        # ... from the sixth column
+                        pieces = pieces[:, ::-1]
+                    Q, _, U, src = roadmesh.follow_ground(pieces * cell, UV, T, grid, 0, 0, cell=cell)
+                    self.assertLessEqual(Q[np.unique(U[src == 0]), 2].max(), roadmesh.FOLLOW_MAX_UP + 1e-9)
+                    on = np.abs(Q[:, axis] - 5.0 * cell) < 1e-9
+                    self.assertTrue(on.any())
+                    self.assertLessEqual(Q[on, 2].max(), roadmesh.FOLLOW_MAX_UP + 1e-9, "one height in both pieces")
 
 
 class TrimOverlapsTest(unittest.TestCase):
