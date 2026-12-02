@@ -726,6 +726,20 @@ class TwinTunnels(unittest.TestCase):
                 slopes = [(row[0, 2] - row[1, 2]) / half[0], (row[1, 2] - row[2, 2]) / half[1]]
                 self.assertAlmostEqual(*slopes, delta=0.0002, msg=c["fid"])
 
+    def test_ends_centimetres_apart_leave_no_open_floor(self):
+        # Grafenstein's A2 at 900 m: ends 3 cm apart, the seam's sideways step left a sliver of open floor 1 m wide at
+        # the front; the terrain cut took the hill over it to the sky, a 5 m needle standing in the mouth
+        for stagger in (0.03, 0.3):
+            parts = self.parts(length=100.)
+            parts[1][2][-1, 0] = -stagger
+            plan, = roads.twin_tunnels(parts)
+            self.assertTrue(all(t is None for tails in plan.tails for t in tails), stagger)
+        parts = self.parts(length=100.)
+        parts[1][2][-1, 0] = -3.0
+        plan, = roads.twin_tunnels(parts)
+        b = [parts[i][0] for i in plan.indices].index("b")
+        self.assertTrue(any(t is not None for t in plan.tails[b]), "metres: an open floor")
+
     def test_three_parallel_carriageways_have_one_vault_and_two_seams(self):
         parts = self.parts()
         f, sp, xy, z, lon = parts[0]
