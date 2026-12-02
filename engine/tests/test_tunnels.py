@@ -866,18 +866,19 @@ class TwinFrontTest(unittest.TestCase):
 
     def layout(self, stagger, gap=10.4):
         from test_roads import features, LAT, LON, M_LAT, M_LON
-        # a northbound at x 0 and b southbound at x gap; b's tunnel mapped from y = stagger
+        # a northbound at x 0 and b southbound at x gap; b's tunnel mapped from y = stagger, its approach turning 6
+        # degrees off at the mapped end (the map's vertices on a curve: 6 degrees at Grafenstein's 545 m)
         f = features([[(0, 0), (0, 200)], [(gap, 200), (gap, stagger)],
-                      [(0, -60), (0, 0)], [(gap, stagger), (gap, -60)]], ["motorway"] * 4,
-                     flags=[(0, "is_tunnel"), (1, "is_tunnel")])
+                      [(0, -60), (0, 0)], [(gap, stagger), (gap + 0.63, stagger - 6.0), (gap + 3.0, -60)]],
+                     ["motorway"] * 4, flags=[(0, "is_tunnel"), (1, "is_tunnel")])
         return f, lambda p: ((p[0] - LON) * M_LON, (p[1] - LAT) * M_LAT)
 
     def test_the_shorter_tube_reaches_the_other_s_end(self):
         f, m = self.layout(4.4)
         b, = roads.tunnel_parts(f, 1)
         approach, = roads.ground_parts(f, 3)
-        self.assertAlmostEqual(m(b[-1])[1], 0.0, delta=0.05)
-        self.assertAlmostEqual(m(b[-1])[0], 10.4, delta=1e-6, msg="straight on along its approach")
+        self.assertAlmostEqual(m(b[-1])[1], 0.0, delta=0.02)
+        self.assertAlmostEqual(m(b[-1])[0], 10.4, delta=1e-6, msg="straight on along its tube: its end row as the other's")
         np.testing.assert_array_equal(approach[0], b[-1])
         a, = roads.tunnel_parts(f, 0)
         self.assertAlmostEqual(m(a[0])[1], 0.0, delta=1e-6, msg="the earlier one stays")
@@ -885,10 +886,32 @@ class TwinFrontTest(unittest.TestCase):
         specs = roads.tunnel_specs(f)
         twin, = roads.twin_tunnels([(str(n), specs[n], np.array([m(p) for p in ring]), np.zeros(len(ring)), 0.0)
                                     for n, ring in ((0, a), (1, b))])
-        for tails in twin.tails:
-            for tail in tails:
-                self.assertTrue(tail is None or np.hypot(*np.diff(tail[:, 1, :2], axis=0).T).sum() < 0.05,
-                                "the shared vault starts with both floors")
+        self.assertLess(self.longest_tail(twin), 0.05, "the shared vault starts with both floors")
+
+    def test_both_end_rows_on_one_line_however_the_map_s_last_points_turn(self):
+        # Grafenstein's A2 at 900 m: a's mapped end a cluster of points 0.13 m apart turning 3 degrees, the floor's
+        # end leg running to the first point 0.5 m on (BridgeProfiles: decks._dedupe); b's end leg 3 degrees off a's
+        from test_roads import features, LAT, LON, M_LAT, M_LON
+        gap, stagger = 10.4, 4.4
+        f = features([[(0, 0), (0.007, 0.13), (0.01, 0.23), (0, 200)],
+                      [(gap, 200), (gap + 0.32, stagger + 6.0), (gap, stagger)],
+                      [(0, -60), (0, 0)], [(gap, stagger), (gap + 0.63, stagger - 6.0), (gap + 3.0, -60)]],
+                     ["motorway"] * 4, flags=[(0, "is_tunnel"), (1, "is_tunnel")])
+        m = lambda p: ((p[0] - LON) * M_LON, (p[1] - LAT) * M_LAT)     # noqa: E731
+        specs = roads.tunnel_specs(f)
+        parts = [(str(n), specs[n], roads.densify(roads.decks._dedupe(np.array([m(p) for p in ring])), 4.0),
+                  None, 0.0) for n in (0, 1) for ring in roads.tunnel_parts(f, n)]
+        parts = [(fid, sp, xy, np.zeros(len(xy)), lon) for fid, sp, xy, _, lon in parts]
+        twin, = roads.twin_tunnels(parts)
+        self.assertLess(self.longest_tail(twin), 0.05)
+
+    @staticmethod
+    def longest_tail(twin):
+        """The longest open floor before the shared vault, along the road, of any lane, end and column (m). Pure."""
+        along = twin.rows[1, :, 1, :2] - twin.rows[0, :, 1, :2]
+        along /= np.linalg.norm(along, axis=1)[:, None]
+        return max([0.0] + [float(np.abs((tail[-1, :, :2] - tail[0, :, :2]) @ along[lane]).max())
+                            for lane, tails in enumerate(twin.tails) for tail in tails if tail is not None])
 
     def test_apart_or_too_far_short_they_stay(self):
         for stagger, gap in ((4.4, 40.0), (roads.PORTAL_EXTEND_MAX_M + 5.0, 10.4)):

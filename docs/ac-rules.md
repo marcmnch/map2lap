@@ -206,10 +206,12 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
 Adjacent tunnel carriageways whose individual bores overlap can share a vault. The cross sections in
 `engine/roads/sharedtube.py` keep each mapped road axis and its banked outer edge. The opening starts where its
 whole width clears the mapped end rows. Where one carriageway's mapped tunnel ends short of the other's, its tube is
-carried on along its approach to that end first (up to 25 m, `roads.levels._twin_fronts`), so the opening starts with
-both floors: an earlier floor left in the open stood beside the other's approach at its height and against the cut
-hill, open to the sky at Grafenstein's A2. Only a longer stagger, a fork on the approach or a twin in another map cell
-leaves an earlier floor extending into the open approach. The inner edges meet at one 3D seam, with each adjoining
+carried on first, over its approach and straight along the other's end leg to the other's end row (up to 25 m,
+`roads.levels._twin_fronts`; the end legs as the floors take them, after BridgeProfiles' 0.5 m dedupe), so both end
+rows lie on one line and the opening starts with both floors: an earlier floor left in the open stood beside the
+other's approach at its height and against the cut hill, open to the sky at Grafenstein's A2. Only a longer
+stagger, a fork on the approach or a twin in another map cell leaves an earlier floor extending into the open
+approach. The inner edges meet at one 3D seam, with each adjoining
 strip owned by its road. Both approaches reach each end of the bore on one cross slope, the plane through the
 carriageway axes there (at most 8 %, `grading.tunnels.front_slope`), run out over the approach like a bank: each
 floor takes its approach's cross slope, so the seam then bends no inner edge at the front (Grafenstein's A2:

@@ -813,11 +813,14 @@ TWIN_FRONT_STEP_M = 0.02    # m: how near a carried-on mouth comes to its twin's
 
 def _twin_fronts(feats, tunnels, rs, nodes, cuts):
     """tunnels (feature -> its tunnel rings, lon/lat) with, of two carriageways in one bore (_twin_bores), the one whose
-    mapped end lies short of the other's carried on along its approach to the other's end, up to PORTAL_EXTEND_MAX_M
-    (_extend_on_approach: the approach it runs over goes to cuts). The shared vault starts where its whole width is
-    covered (sharedtube): at Grafenstein's A2 the earlier carriageway's floor stood 4.4 m in the open before it, 15 cm
-    over the other's approach beside it and with the cut hill 1.85 m over its outer edge, open to the sky. A fork on
-    the approach, or a twin in another map cell, leaves the end as mapped. Changes tunnels, nodes and cuts."""
+    mapped end lies short of the other's carried on straight to the other's end row, up to PORTAL_EXTEND_MAX_M; its
+    approach, cut where it crosses that row (_extend_on_approach: the rest goes to cuts), ends at the new mouth. The
+    shared vault starts where its whole width is covered (sharedtube): at Grafenstein's A2 the earlier carriageway's
+    floor stood 4.4 m in the open before it, 15 cm over the other's approach beside it and with the cut hill 1.85 m over
+    its outer edge, open to the sky. Straight, as its own end leg: the map's vertices turned 6 degrees there at the
+    mapped end, and an end row along the approach's leg left the vault's front skewed, a corner of floor (1.8 m) in the
+    open. A fork on the approach, or a twin in another map cell, leaves the end as mapped. Changes tunnels, nodes and
+    cuts."""
     ts = tunnel_specs(feats)
     rings = [(i, k) for i in sorted(tunnels) for k in range(len(tunnels[i]))]
     for n, (i, k) in enumerate(rings):
@@ -832,32 +835,45 @@ def _twin_fronts(feats, tunnels, rs, nodes, cuts):
             for at_a in (0, -1):
                 a, b = m(tunnels[i][k]), m(tunnels[j][l])
                 at_b = 0 if np.hypot(*(b[0] - a[at_a])) <= np.hypot(*(b[-1] - a[at_a])) else -1
-                da, db = _outward(a, at_a), _outward(b, at_b)
+                da, db = _end_out(a, at_a), _end_out(b, at_b)
                 if da is None or db is None or da @ db <= 0.:
                     continue
-                d = (da + db) / np.hypot(*(da + db))
-                ahead = float((b[at_b] - a[at_a]) @ d)     # how far b's end lies out past a's
-                if not TWIN_FRONT_STEP_M <= abs(ahead) <= PORTAL_EXTEND_MAX_M:
+                if (b[at_b] - a[at_a]) @ (da + db) > 0:        # b's end lies out past a's: a is carried on
+                    (f, r), at, short, end, row = (i, k), at_a, a[at_a], b[at_b], db
+                else:
+                    (f, r), at, short, end, row = (j, l), at_b, b[at_b], a[at_a], da
+                run = float((end - short) @ row)                # on along the other's end leg to its end row
+                if not TWIN_FRONT_STEP_M <= run <= PORTAL_EXTEND_MAX_M:
                     continue
-                (f, r), at, out = ((i, k), at_a, da) if ahead > 0 else ((j, l), at_b, db)
-                _ground_nodes(feats, rs, nodes)
                 ring = np.asarray(tunnels[f][r], np.float64)
-                traced = _extend_on_approach(nodes, cuts, ring[at], scale, out,
-                                             lambda c, _normal: c @ d >= abs(ahead), TWIN_FRONT_STEP_M)
+                mouth = ring[at].copy()
+                mouth[:2] = ring[at, :2] + row * run / scale
+                _ground_nodes(feats, rs, nodes)
+                traced = _extend_on_approach(nodes, cuts, ring[at], scale, row,
+                                             lambda c, _normal: (short + c - end) @ row >= 0.,
+                                             TWIN_FRONT_STEP_M, lambda _point: mouth[:2])
                 if traced:
-                    traced = np.asarray(traced, np.float64)[:, :ring.shape[1]]
-                    tunnels[f][r] = np.vstack([traced[::-1], ring]) if at == 0 else np.vstack([ring, traced])
+                    # (a run shorter than FLOOR_LEG_M moves the end: kept beside it, the old end turned the floor's leg)
+                    kept = ring[1:] if at == 0 and run < FLOOR_LEG_M else ring[:-1] if run < FLOOR_LEG_M else ring
+                    tunnels[f][r] = np.vstack([mouth, kept]) if at == 0 else np.vstack([kept, mouth])
 
 
-def _outward(line, at):
-    """The unit direction (2,) out of the polyline line (k, 2) m past its end at (0 or -1), over its last 3 m (as
-    _clear_end), or None under a metre long. Pure."""
-    tail = line if at == 0 else line[::-1]
-    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(tail, axis=0).T))]
-    if s[-1] < 1.0:
+FLOOR_LEG_M = 0.5   # m: BridgeProfiles keeps no point this near the one before (decks._dedupe); a floor's end row lies
+                    # across the leg to the first point this far from its end (roadmesh._normals)
+
+
+def _end_out(line, at):
+    """The unit direction (2,) out of the polyline line (k, 2) m past its end at (0 or -1), as the floor's end row
+    will take it: along the end leg left by BridgeProfiles' dedupe (FLOOR_LEG_M; the map's ends are clusters of points
+    0.13 m apart turning 3 degrees at Grafenstein's 900 m), or None. Pure."""
+    import fast
+    fast.require(66, "dedupe_polyline")
+    kept = line[fast._ef.dedupe_polyline(np.ascontiguousarray(line, np.float64), float(FLOOR_LEG_M))]
+    if len(kept) < 2:
         return None
-    d = tail[0] - tail[min(np.searchsorted(s, 3.0), len(tail) - 1)]
-    return d / max(float(np.hypot(*d)), 1e-9)
+    d = kept[at] - kept[1 if at == 0 else -2]
+    length = float(np.hypot(*d))
+    return d / length if length > 1e-9 else None
 
 
 def _twin_bores(a, b, wa, wb):
@@ -998,8 +1014,9 @@ def _ground_nodes(feats, rs, nodes):
                 nodes.setdefault(tuple(g[at, :2].round(10)), []).append(((j, k), end, g))
 
 
-def _extend_on_approach(nodes, cuts, start, scale, outward, clear, step=1.0):
-    """Follow connected ground pieces from a mapped portal until its full row clears the crossing, tried every step m.
+def _extend_on_approach(nodes, cuts, start, scale, outward, clear, step=1.0, moved=None):
+    """Follow connected ground pieces from a mapped portal until its full row clears the crossing, tried every step m;
+    the approach then ends at moved(that point) (lon/lat) if given.
 
     Commit the consumed intervals only after finding the new mouth. At a fork the remaining
     road is ambiguous. An isolated tube without a mapped approach uses its own tangent.
@@ -1030,6 +1047,7 @@ def _extend_on_approach(nodes, cuts, start, scale, outward, clear, step=1.0):
                 fraction = distance/length
                 point = b if distance == length else a + fraction*(b-a)
                 if clear((point[:2]-start[:2])*scale, normal):
+                    point = point if moved is None else moved(point)
                     trims.append((key, end, source, j+fraction, point))
                     for part, last, ring, index, tip in trims:
                         bounds = cuts.setdefault(part, [(0., ring[0]), (len(ring)-1., ring[-1])])
