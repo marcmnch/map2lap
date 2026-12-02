@@ -206,8 +206,11 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
 Adjacent tunnel carriageways whose individual bores overlap can share a vault. The cross sections in
 `engine/roads/sharedtube.py` keep each mapped road axis and its banked outer edge. The opening starts where its
 whole width clears the mapped end rows. An earlier floor extends into the open approach. The inner edges meet at
-one 3D seam, with each adjoining strip owned by its road. The outside shoulders start at the actual floor edges
-and extend 1.20 m to the walls. The vault, both floors and their seam cross tile boundaries together. Shared
+one 3D seam, with each adjoining strip owned by its road. Both approaches reach each end of the bore on one cross
+slope, the plane through the carriageway axes there (at most 8 %, `grading.tunnels.front_slope`), run out over
+the approach like a bank: each floor takes its approach's cross slope, so the seam then bends no inner edge at the
+front (Grafenstein's A2: approaches at 6.6 % and 3.3 % made a 20 cm seam correction within the front row). The
+outside shoulders start at the actual floor edges and extend 1.20 m to the walls. The vault, both floors and their seam cross tile boundaries together. Shared
 shell vertices use the deck's float32 precision through OBJ export so a common edge stays coincident in KN5.
 
 The median barrier follows this seam at floor height, using the country's barrier models and their

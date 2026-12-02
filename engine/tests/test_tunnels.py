@@ -698,6 +698,34 @@ class TwinTunnels(unittest.TestCase):
                 t = cross(v,d)/np.where(abs(det)>1e-9,det,1.)
                 self.assertEqual(((abs(det)>1e-9)&(u>=0)&(t>=0)&(u+t<=1)).sum(),1,(x,y))
 
+    def test_the_front_row_is_straight_across_each_floor_when_its_approaches_arrive_bound(self):
+        # Grafenstein's A2 at 545 m: approaches at 6.6 % and 3.3 %; the seam bent each inner edge 10 cm in the front row
+        import grading
+        spec = Spec(11.6, "paved", False, "motorway", True)
+        parts = [("a.0#0", spec, np.array([[0.0, 0.0], [100.0, 0.0]]), np.array([100.37, 100.9]), 0.0),
+                 ("b.0#0", spec, np.array([[100.0, 10.4], [0.0, 10.4]]), np.array([100.6, 100.0]), 0.0)]
+        x = np.arange(-80.0, 0.1, 2.0)
+        a = grading.Plan(np.c_[x, np.zeros(len(x))], np.full(len(x), 100.37), 4.95, (False, False))
+        b = grading.Plan(np.c_[x[::-1], np.full(len(x), 10.4)], np.full(len(x), 100.0), 4.95, (False, False))
+        a.bank, b.bank = np.full(len(x), -0.066), np.full(len(x), 0.033)
+        ends, _ = grading.tunnels.tunnel_boundaries([(f, sp, xy, z, 1) for f, sp, xy, z, _ in parts])
+        for fid, plan in (("a", a), ("b", b)):
+            grading.tunnels.connect_floor(plan, fid, ends, None)
+
+        class Profiles:
+            def parts(self, cells, exact):
+                return parts
+
+            def plans_at(self, xy):
+                return [a, b]
+        chunks = roads._tunnel_chunks(Profiles(), [], (-50.0, -50.0, 150.0, 60.0))
+        for c in chunks:
+            if c.get("shared_floor"):
+                row = np.asarray(c["floor_rows"])[0]
+                half = np.linalg.norm(row[[0, 2], :2] - row[1, :2], axis=1)
+                slopes = [(row[0, 2] - row[1, 2]) / half[0], (row[1, 2] - row[2, 2]) / half[1]]
+                self.assertAlmostEqual(*slopes, delta=0.0002, msg=c["fid"])
+
     def test_three_parallel_carriageways_have_one_vault_and_two_seams(self):
         parts = self.parts()
         f, sp, xy, z, lon = parts[0]
