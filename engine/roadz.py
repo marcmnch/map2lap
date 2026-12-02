@@ -432,6 +432,37 @@ def _end_height(lines, line_of, vertex):
     return float(np.median(lines.z[same])) if same.any() else np.nan
 
 
+def _crossed_mouth(xy, direction, reach, lines, vertices, tips, ids, tangent):
+    """Surveyed mouths actually traversed outward from a point inside their tube. Pure."""
+    crossed = []
+    for end in np.flatnonzero(lines.level[ids] < 0):
+        tip = vertices[tips[end]]
+        at = np.argmin(np.linalg.norm(xy - tip, axis=1))
+        inward = tangent[end]
+        if (np.linalg.norm(xy[at] - tip) > reach or
+                (xy[0] - tip) @ inward <= 0. or (xy[-1] - tip) @ inward >= 0. or
+                direction[at] @ inward >= -MATCH_COS):
+            continue
+        # A nearby parallel tube must not supply a height. The mapped mouth
+        # itself projects onto the bore and its approach runs along the axis
+        # towards this exit, within the usual lateral matching reach throughout.
+        owner = ids[end]
+        bore = vertices[lines.off[owner]:lines.off[owner+1]]
+        if tips[end] == lines.off[owner]:
+            bore = bore[::-1]
+        delta = np.diff(bore, axis=0)
+        length = np.maximum(np.linalg.norm(delta, axis=1), 1e-9)
+        before = xy[:at+1, None] - bore[:-1]
+        t = np.clip((before * delta).sum(2) / length**2, 0., 1.)
+        gap = np.linalg.norm(before - t[..., None]*delta, axis=2)
+        nearest = np.argmin(gap, axis=1)
+        k = nearest[0]
+        if (gap.min(axis=1).max() <= reach and direction[0] @ delta[k] > MATCH_COS * length[k] and
+                (k > 0 or t[0,k] > 0.) and (k < len(delta)-1 or t[0,k] < 1.)):
+            crossed.append(end)
+    return crossed
+
+
 def _along_bore(z, xy, reach, lines, vertices, mouth, bore, inner):
     """z (k,) at the points xy (k, 2) of a map approach, those inside the survey's tube on the straight line between its
     ends' heights (_end_height; its tunnel lines followed while one goes on alone): a point projecting onto the tube
@@ -1075,12 +1106,21 @@ class RoadZ:
         # At a unique mouth the outward road sharing its node determines the
         # connection below. The last segment underground can bend at that node.
         # Keep the tunnel heading check when several ends are within reach.
+        projected = len(tunnel) == 0
         if len(tunnel) > 1:
             tunnel = tunnel[tangent[tunnel] @ direction[0] < -MATCH_COS]
+        elif projected:
+            tunnel = _crossed_mouth(xy, direction, half + MATCH_REACH_M, lines, vertices, tips, ids, tangent)
         if len(tunnel) != 1:
             return None
-        node = tips[tunnel[0]]
-        mouth = (node, ids[tunnel[0]], other[tunnel[0]])
+        end = tunnel[0]
+        bore = ids[end]
+        if projected and np.isfinite(lines.z[starts[bore]:ends[bore]+1]).any():
+            # A surveyed underground profile (including a partial survey) owns
+            # this bore. An outside-road estimate would tilt just its first row.
+            return None
+        node = tips[end]
+        mouth = (node, bore, other[end])
         chosen = np.zeros(len(lines), bool)
         along = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
         travelled = 0.
@@ -1101,9 +1141,11 @@ class RoadZ:
             return None
         z, _ = fast._ef.roadz_match(np.ascontiguousarray(xy), np.ascontiguousarray(direction), seg, segz,
                                     chosen[owners].astype(np.uint8), half + MATCH_REACH_M, MATCH_COS)
-        if not np.isfinite(z[0]):
+        if not projected and not np.isfinite(z[0]):
             return None
         z = _along_bore(z, xy, half + MATCH_REACH_M, lines, vertices, *mouth)
+        if not np.isfinite(z[0]):
+            return None
         offset = self._local_offset("ign", [(key, lines, vertices)], xy, frame)
         return z - offset if offset is not None else None
 

@@ -305,6 +305,34 @@ class ObservedTest(unittest.TestCase):
         rz._local_offset = lambda *args: 0.
         np.testing.assert_allclose(rz.ign_approach(FRAME, q, 4.)[:3], 103.4, atol=1e-3)
 
+    def test_approach_traverses_a_surveyed_mouth_beyond_its_lateral_matching_radius(self):
+        tube = self.src_line([-34, 12], [0, 0], [np.nan, np.nan], -1)
+        west = self.src_line([-60, -34], [0, 0], [102.6, 102.6], 0)
+        east = self.src_line([12, 40], [0, 0], [100., 100.7], 0)
+        q = np.c_[np.arange(0., 33., 2.), np.zeros(17)]
+        for label, query, extra, match in (
+                ("both surveyed ends", q, [], True),
+                ("parallel outside the carriageway", q + [0., 12.], [], False),
+                ("never reaches the surveyed exit", q[:4], [], False),
+                ("second aligned tube", q, [self.src_line([-34, 12], [3, 3], [np.nan, np.nan], -1)], False)):
+            with self.subTest(label=label):
+                rz = provider_with(roadz.Lines.build([tube, west, east, *extra]))
+                rz._local_offset = lambda *args: -2.
+                z = rz.ign_approach(FRAME, query, 3.5)
+                if match:
+                    self.assertIsNotNone(z)
+                    self.assertAlmostEqual(z[0], 102. + 2.6 * 12. / 46., places=3)
+                    self.assertAlmostEqual(z[-1], 102.5, places=3)
+                else:
+                    self.assertIsNone(z)
+
+        # A partial height survey underground owns the bore. An inferred line
+        # between the outside roads would move only the first row and kink it.
+        surveyed = self.src_line([-34, 12], [0, 0], [np.nan, 101.9], -1)
+        rz = provider_with(roadz.Lines.build([surveyed, west, east]))
+        rz._local_offset = lambda *args: -2.
+        self.assertIsNone(rz.ign_approach(FRAME, q, 3.5))
+
     def test_off(self):
         bridge = self.src_line(np.linspace(-35, 35, 15), np.zeros(15), np.full(15, 20.0), 1)
         rz = provider_with(roadz.Lines.build([bridge]))

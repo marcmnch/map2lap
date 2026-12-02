@@ -1258,7 +1258,7 @@ fn bank_profile<'py>(py: Python<'py>, xy: PyReadonlyArray2<'py, f64>, e_max: f64
 #[pyo3(signature = (px, pyy, base, a, b, za, zb, h, rh, rid, abut, cut, ba, bb, lift, slope_run, t_min, t_max, blend_r,
                     bucket, wall_cut, wall_t, wall_flat, wall_ahead, sep, sep_from, sep_full, core_fade, side_fade,
                     sharp_step, yl=None, yield_fade=8.0, bw=None, beside_wider=0.5, beside_from=0.5,
-                    beside_to=1.0, tun=None, past=None, portals=None, upper=false, covered=None))]
+                    beside_to=1.0, tun=None, past=None, portals=None, upper=false, covered=None, forks=None))]
 #[allow(clippy::too_many_arguments)]
 fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyReadonlyArray1<'py, f64>,
                      base: PyReadonlyArray1<'py, f64>, a: PyReadonlyArray2<'py, f64>, b: PyReadonlyArray2<'py, f64>,
@@ -1271,7 +1271,8 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                      yl: Option<PyReadonlyArray1<'py, u8>>, yield_fade: f64,
                      bw: Option<PyReadonlyArray1<'py, u8>>, beside_wider: f64, beside_from: f64, beside_to: f64,
                      tun: Option<PyReadonlyArray1<'py, u8>>, past: Option<PyReadonlyArray1<'py, f64>>,
-                     portals: Option<PyReadonlyArray2<'py, f64>>, upper: bool, covered: Option<PyReadonlyArray1<'py, bool>>)
+                     portals: Option<PyReadonlyArray2<'py, f64>>, upper: bool, covered: Option<PyReadonlyArray1<'py, bool>>,
+                     forks: Option<PyReadonlyArray2<'py, f64>>)
                      -> PyResult<Bound<'py, PyArray1<f64>>> {
     let past: Vec<f64> = match past { Some(v) => v.as_array().to_vec(), None => vec![f64::NAN; h.as_array().len()] };
     let yl: Vec<u8> = match yl { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
@@ -1279,7 +1280,9 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     let tun: Vec<u8> = match tun { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
     let covered = covered.as_ref().map(|p| p.as_array());
     let portals = portals.as_ref().map(|p| p.as_array());
+    let forks = forks.as_ref().map(|p| p.as_array());
     if portals.as_ref().is_some_and(|p| p.dim() != (h.as_array().len(), 8))
+        || forks.as_ref().is_some_and(|p| p.ncols() != 10)
         || covered.as_ref().is_some_and(|p| p.len() != px.as_array().len()) {
         return Err(pyo3::exceptions::PyValueError::new_err("grade_points: invalid portal geometry"));
     }
@@ -1357,6 +1360,36 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     let mut lower_owner = vec![-1i64; if portals.is_some() { n } else { 0 }];
     let mut lower_dist = vec![f64::INFINITY; lower_owner.len()];
     let mut on_surface = vec![false; lower_owner.len()];
+    let mut surface_owner = vec![(-1i64, f64::INFINITY); if forks.is_some() { n } else { 0 }];
+    // Coverage belongs to the whole carriageway, including its neighbouring
+    // segments. Per-segment cutoffs jump when a wheel crosses the edge of a
+    // fork's protected approach. Only keep roads of forks near these points.
+    let mut fork_ids = Vec::new();
+    if let Some(rows) = forks.as_ref() {
+        for r in rows.rows() {
+            let radius = r[9] + 2. * r[8];
+            if r[2] + radius >= x0 && r[2] - radius <= x1 && r[3] + radius >= y0 && r[3] - radius <= y1 {
+                fork_ids.extend([r[0] as i64, r[1] as i64]);
+            }
+        }
+        fork_ids.sort_unstable();
+        fork_ids.dedup();
+    }
+    let mut road_distance = vec![vec![f64::INFINITY; n]; fork_ids.len()];
+    // Overture roads sharing the approach's outside connector have continuous
+    // pavement through the fork. The floor keeps its own cross section at its row.
+    let fork_weight = |owner: i64, peer: i64, x: f64, y: f64| -> f64 {
+        let Some(rows) = forks.as_ref() else { return 0.; };
+        let mut weight: f64 = 0.;
+        for r in rows.rows() {
+            if r[0] as i64 != owner || r[1] as i64 != peer { continue; }
+            let width = (2. * r[8]).max(1e-6);
+            let distance = (x - r[2]).hypot(y - r[3]);
+            let front = (r[4] - x) * r[6] + (r[5] - y) * r[7];
+            weight = weight.max(smooth(front / width) * smooth((r[9] + width - distance) / width));
+        }
+        weight
+    };
     for pass in (if portals.is_some() { -1 } else { 0 })..2 {
         if pass == 1 && sharp {
             for i in 0..n {
@@ -1375,8 +1408,9 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                 reach = reach.max(rh[s] + yield_fade);      // (the carriageways' fade)
             }
             let (ax, ay, bx, by) = (a[[s, 0]], a[[s, 1]], b[[s, 0]], b[[s, 1]]);
+            let fork_road = fork_ids.binary_search(&rid[s]).ok();
             if pass < 0 {
-                reach = rh[s];
+                reach = if fork_road.is_some() { 2. * rh[s] } else { rh[s] };
             }
             let planes = portals.as_ref().map(|p| [0, 4].map(|k|
                 [p[[s,k]], p[[s,k+1]], p[[s,k+2]], p[[s,k+3]]]));
@@ -1410,6 +1444,9 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                         continue;
                     }
                     if pass < 0 {
+                        if let Some(i) = fork_road {
+                            road_distance[i][idx] = road_distance[i][idx].min(d / rh[s].max(1e-6));
+                        }
                         if d <= rh[s] {
                             if approach {
                                 if d < lower_dist[idx] {
@@ -1418,16 +1455,64 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                                 }
                             } else {
                                 on_surface[idx] = true;
+                                if forks.is_some() && d < surface_owner[idx].1 {
+                                    surface_owner[idx] = (rid[s], d);
+                                }
                             }
                         }
                         continue;
                     }
+                    let mut share = 1.;
+                    let mut borrowed = false;
                     if portals.is_some() {
                         if lower_owner[idx] >= 0 {
-                            if rid[s] != lower_owner[idx] { continue; }
+                            if rid[s] != lower_owner[idx] {
+                                share = fork_weight(lower_owner[idx], rid[s], xs[idx], ys[idx]);
+                                borrowed = true;
+                            }
                         } else if approach && on_surface[idx] {
-                            continue;
+                            share = if forks.is_some() { fork_weight(rid[s], surface_owner[idx].0, xs[idx], ys[idx]) }
+                                    else { 0. };
+                            borrowed = true;
                         }
+                        if borrowed && share > 0. {
+                            // A fork joins pavement. Once the wheel is clear of the peer's
+                            // carriageway, fade its contribution across half its width.
+                            // Its retaining walls and embankment never own the other arm.
+                            share *= fork_road.map_or(0., |i| 1. - smooth(road_distance[i][idx] - 1.));
+                            if pass == 0 { continue; }
+                        }
+                        if let Some(i) = fork_road {
+                            let mine = road_distance[i][idx];
+                            // Across joined pavement the two road axes constrain its
+                            // cross section. Preserve the nearer centreline's own
+                            // grade, blending towards the other along the seam.
+                            if share > 0. && mine > 1e-6 {
+                                let mut preference = 1.0f64;
+                                for r in forks.as_ref().unwrap().rows() {
+                                    let (owner, peer) = (r[0] as i64, r[1] as i64);
+                                    let other = if rid[s] == owner { peer } else if rid[s] == peer { owner } else { continue; };
+                                    let Ok(j) = fork_ids.binary_search(&other) else { continue; };
+                                    let near = road_distance[j][idx];
+                                    if near >= mine || near >= 2. { continue; }
+                                    let own = lower_owner[idx];
+                                    let surface = surface_owner[idx].0;
+                                    if own >= 0 && own != owner && own != peer { continue; }
+                                    if own < 0 && surface != owner && surface != peer { continue; }
+                                    // The axes meet at the map node: its common
+                                    // junction surface spans the width of the road.
+                                    // Choosing between nearly coincident axes there
+                                    // would introduce a new step over a few cm.
+                                    let distance = (xs[idx]-r[2]).hypot(ys[idx]-r[3]);
+                                    let half = r[8].max(1e-6);
+                                    let blend = fork_weight(owner, peer, xs[idx], ys[idx])
+                                        * smooth((distance - half) / (2. * half));
+                                    preference = preference.min(1. - blend * (1. - (near / mine).powi(2)));
+                                }
+                                share *= preference;
+                            }
+                        }
+                        if share <= 0. { continue; }
                     }
                     let mut target = za[s] + (zb[s] - za[s]) * t;
                     if banked[s] && l2 > 1e-12 {    // (a banked curve: tilted across the carriageway, its edge height past)
@@ -1576,7 +1661,7 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                     }
                     if w > 0.0 && yf > 0.0 && !drop && !yields && !(d > hs && ahead < side && target < top[idx] - wall_cut) {
                         let r = d / blend_r;
-                        let mut wb = yf * w / (1.0 + r * r);
+                        let mut wb = share * yf * w / (1.0 + r * r);
                         if sep {
                             let rf = cz[idx] / csum[idx].max(1e-12);
                             let f = cmax[idx] * smooth(((target - rf).abs() - sep_from) / (sep_full - sep_from))
@@ -1585,8 +1670,8 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                         }
                         num[idx] += wb * target;
                         den[idx] += wb;
-                        if w > wmax[idx] && !only_blends {
-                            wmax[idx] = w;
+                        if share * w > wmax[idx] && !only_blends {
+                            wmax[idx] = share * w;
                         }
                     }
                 }
@@ -5264,7 +5349,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 133)?;            // follow_tris lays draped surfaces on the approach faces (patches).
+    m.add("VERSION", 134)?;            // surface roads sharing a portal approach's outside fork.
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;

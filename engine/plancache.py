@@ -143,6 +143,7 @@ class PlanCache:
         for m, xy, z in zip(meta["plans"], lists["p"], lists["z"]):
             pl = Plan(xy, z, m["half"], tuple(m["abut"]), next(cuts) if m["cut"] else None, m["road_half"])
             pl.portal_keys = list(m.get("portal_keys", (None, None)))
+            pl.fork_peers = list(m.get("fork_peers", (None, None)))
             pl.portals = [None if e is None else np.asarray(e, np.float64) for e in m.get("portals", (None, None))]
             pl.rid, pl.max_wall = m["rid"], m["max_wall"]
             pl.bank = next(banks) if m.get("bank") else None
@@ -199,6 +200,7 @@ class PlanCache:
                            "rid": int(p.rid), "max_wall": float(p.max_wall), "cut": p.cut is not None,
                            "bank": getattr(p, "bank", None) is not None,
                            "portal_keys": p.portal_keys,
+                           "fork_peers": p.fork_peers,
                            "portals": [None if e is None else e.tolist() for e in p.portals],
                            "free": [bool(v) for v in getattr(p, "free", (False, False))],
                            "under": [bool(v) for v in getattr(p, "under", (False, False))],

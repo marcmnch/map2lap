@@ -1680,6 +1680,135 @@ class NeverRaisedTest(unittest.TestCase):
 
 
 class JunctionTest(unittest.TestCase):
+    def test_only_a_fork_with_an_arm_at_a_tunnel_needs_its_boundary_profiles(self):
+        lines = []
+        connectors = []
+        for node, x in [("near", 0.), ("far", 900.)]:
+            for dx, dy in [(20., 0.), (-80., 30.), (10., 50.)]:
+                connectors.append((len(lines), node, 0., 0.))
+                lines.append([(x, 0.), (x + dx, dy)])
+        feats = features(lines, ["secondary"] * len(lines))
+        feats.rules["connectors"] = rules(connectors)
+        planner = unittest.mock.Mock()
+        planner.frame = FRAME
+        planner.md.cell.return_value.layers = {"roads": feats}
+        spec = roads.Spec(7., "paved", False, "secondary")
+        planner._chain_cands.return_value = [
+            (np.asarray(line), 1., i, feats.parts(i)[0][0], spec, str(feats.ids[i]))
+            for i, line in enumerate(lines)]
+        planner._clip_box.return_value = None
+        ring = feats.parts(0)[0][0][::-1]
+        planner._tunnels_of.return_value = [("tube", 0, ring, spec, np.asarray(lines[0])[::-1])]
+        self.assertEqual(grading.planner._Planner._fork_candidates(planner, mapcells.cell_of(LAT, LON)), {"near"})
+
+    def test_portal_fork_shares_the_observed_connector_height(self):
+        from grading import tunnels
+        # A bound tunnel approach and the two outside roads share a connector.
+        # A fourth road ends at the identical XY on its own level.
+        lines = [[(0., 0.), (24., 0.)], [(0., 0.), (32., 16.)],
+                 [(-35., 0.), (0., 0.)], [(0., 0.), (0., 40.)]]
+        feats = features(lines, ["secondary"] * 4)
+        feats.rules["connectors"] = rules([(0, "fork", 0., 0.), (1, "fork", 0., 0.),
+                                           (2, "fork", 1., 1.), (3, "upper", 0., 0.)])
+        spec = roads.Spec(7., "paved", False, "secondary")
+        rows, plans = [], []
+        for i, (line, height) in enumerate(zip(lines, [98., 101., 100., 108.])):
+            a, b = np.array(line)
+            xy = np.linspace(a, b, 13)
+            p = grading.Plan(xy, np.full(len(xy), height), 6.5, road_half=3.5)
+            p.rid = grading.road_id(feats.ids[i])
+            rows.append((feats.ids[i], spec, feats.parts(i)[0][0]))
+            plans.append(p)
+        plans[0].portals[1] = np.array([[24., -3.5], [24., 3.5]])
+        def observed(xy, _spec):
+            return np.full(len(xy), 100.3)
+        # A neighbouring cell contains only the outgoing road: it still gets
+        # the node cell's target, with the same taper on its piece of that road.
+        single = grading.Plan(plans[1].xy.copy(), plans[1].z.copy(), 6.5, road_half=3.5)
+        single.rid = plans[1].rid
+        arms = tunnels.fork_arms(feats, rows, plans)
+        facts = tunnels.approach_fork_heights(arms, observed)
+        # The local cell has only one arm. It uses the complete node cell's
+        # result even if the locally computed facts are empty.
+        planner = unittest.mock.Mock()
+        planner.lock = threading.Lock()
+        planner._clip_box.return_value = (-10., -15., 3., 25.)
+        planner._foreign.return_value = None
+        planner._make_cell.return_value = facts
+        planner._fork_candidates.return_value = {"another-fork"}
+        own = mapcells.cell_of(LAT, LON)
+        neighbour = mapcells.CellKey(own.z, own.x + 1, own.y)
+        grading.planner._Planner._join_forks(planner, neighbour, {"fork": [(single, 0, spec)]},
+                                            {"fork": (LON, LAT)}, {})
+        planner._make_cell.assert_not_called()
+        planner.__dict__.pop("_fork_height_memo", None)
+        planner.__dict__.pop("_fork_candidate_memo", None)
+        planner._fork_candidates.return_value = {"fork"}
+        grading.planner._Planner._join_forks(planner, neighbour, {"fork": [(single, 0, spec)]},
+                                            {"fork": (LON, LAT)}, {})
+        planner._make_cell.assert_called_once_with(own, forks_only=True)
+        tunnels.apply_fork_height(arms["fork"], facts["fork"])
+        np.testing.assert_allclose([plans[0].z[0], plans[1].z[0], plans[2].z[-1]], 100.3)
+        np.testing.assert_allclose(plans[3].z, 108.)
+        self.assertEqual(plans[0].z[-1], 98., "the portal joint is fixed")
+        self.assertEqual(plans[1].z[-1], 101.)
+        np.testing.assert_array_equal(single.z, plans[1].z)
+        # A remote fork on the same road, 200 m from its portal, is ordinary pavement.
+        plans[0].xy = np.linspace([0., 0.], [200., 0.], 13)
+        plans[0].portals[1] += [176., 0.]
+        self.assertFalse(tunnels.approach_fork_heights(arms, observed))
+
+    def test_a_joined_outer_arm_keeps_wheel_support_at_the_edge_of_a_portal_approach(self):
+        # The arms separate gradually. Both wheel paths near their shared pavement
+        # must pass continuously out of the protected lower carriageway.
+        owner = grading.Plan(np.array([[0., 0.], [8., 0.], [16., 0.], [24., 0.]]),
+                             np.array([100., 99.7, 99.1, 98.8]), 6.5, road_half=3.5)
+        outer = grading.Plan(np.array([[0., 0.], [8., 3.], [16., 6.], [24., 9.]]),
+                             np.array([100., 100.2, 100.4, 100.4]), 6.5, road_half=3.5)
+        owner.rid, outer.rid = 41, 52
+        owner.portals[1] = np.array([[24., 3.5], [24., -3.5]])
+        owner.fork_peers[1] = ([0., 0.], [52])
+        x = np.arange(6., 16., .1)
+        def wheel():
+            return grading.grade_points(x, .375*x, np.full(len(x), 102.), [owner, outer])
+        self.assertLess(float(np.max(abs(np.diff(wheel())))), .045)
+        # Both pavements are close here. The other carriageway's higher grade
+        # must not create a second ramp on this road's own surveyed centreline.
+        qx = np.arange(11., 14., .25)
+        yy = np.zeros(len(qx))
+        zz = np.full(len(qx), 105.)
+        np.testing.assert_allclose(grading.grade_points(qx, yy, zz, [owner, outer]),
+                                   grading.grade_points(qx, yy, zz, [owner]), atol=.005)
+        # Beyond the separation the bypass's surrounding earthworks reach the
+        # approach, but its pavement no longer does. Keep both wheels on their
+        # own road through the opening, including beside its retaining walls.
+        outer.xy[:,1] *= 2.
+        qx = np.arange(16., 21., .25)
+        for offset in (-1.25, 0., 1.25):
+            yy = np.full(len(qx), offset)
+            zz = np.full(len(qx), 105.)
+            np.testing.assert_allclose(grading.grade_points(qx, yy, zz, [owner, outer]),
+                                       grading.grade_points(qx, yy, zz, [owner]), atol=.005)
+        outer.xy[:,1] /= 2.
+        outer.rid = 73
+        self.assertGreater(float(np.max(abs(np.diff(wheel())))), .15, "an unconnected hillside road stays separate")
+
+    def test_a_fork_has_one_continuous_surface_where_its_three_axes_meet(self):
+        x = np.arange(0., 21., 4.)
+        approach = grading.Plan(np.c_[-x, x*0.], np.array([100., 99.7, 99.35, 98.95, 98.6, 98.25]), 6.5,
+                                road_half=3.5)
+        outside = grading.Plan(np.c_[-x, [0., .9, 2.4, 4.2, 6., 8.]],
+                               np.array([100., 99.96, 99.94, 99.96, 100.02, 100.1]), 6.5, road_half=3.5)
+        trunk = grading.Plan(np.c_[x, x*0.], 100. + .0425*x, 6.5, road_half=3.5)
+        approach.rid, outside.rid, trunk.rid = 41, 52, 63
+        approach.portals[1] = np.array([[-20., -3.5], [-20., 3.5]])
+        approach.fork_peers[1] = ([0., 0.], [52, 63])
+        stations = np.arange(-10., 10.01, .1)
+        for offset in (-1.25, 0., 1.25):
+            heights = grading.grade_points(stations, np.full_like(stations, offset), np.full_like(stations, 110.),
+                                           [approach, outside, trunk])
+            self.assertLess(float(np.max(abs(np.diff(heights)))), .025, "no step where the axes coincide")
+
     def test_side_road_meets_the_road_it_joins(self):
         import roads
         x = np.arange(-200, 201, 4.0)

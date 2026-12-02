@@ -261,6 +261,9 @@ def grade_points(px, py, base, plans, lift=0.0, upper=False):
         if np.isfinite(planes[:, (0, 4)]).any():
             fast.require(127, "grading at tunnel floor edges")
             extra.update(portals=planes, upper=upper)
+            if pack.forks and not upper:
+                fast.require(134, "ground roads at a tunnel approach fork")
+                extra["forks"] = np.asarray(pack.forks, np.float64)
             if not upper and pack.covers:
                 # Only approach contributions are excluded inside a bore. The upper
                 # road's own bank, carriageway and ordinary earthworks still apply.
@@ -291,6 +294,7 @@ class PlanPack:
         rows = [(k, p) for k, p in enumerate(plans) if len(p.xy) >= 2]
         self.n = len(rows)
         self.portal_planes = None
+        self.forks = []
         if not self.n:
             return
         f64 = np.float64
@@ -343,6 +347,11 @@ class PlanPack:
                 tangent = edge[1] - edge[0]
                 normal = np.array([-tangent[1], tangent[0]]) / np.linalg.norm(tangent)
                 reach = p.half + T_MAX + np.linalg.norm(tangent) / 2
+                fork = p.fork_peers[end]
+                if fork is not None:
+                    node, peers = fork
+                    for peer in peers:
+                        self.forks.append((p.rid, peer, *node, *centre, *normal, p.road_half, reach))
                 indices = np.flatnonzero(self.of == n)
                 a, b = self.a[indices], self.b[indices]
                 gap = np.maximum(np.maximum(np.minimum(a,b) - centre, centre - np.maximum(a,b)), 0.)

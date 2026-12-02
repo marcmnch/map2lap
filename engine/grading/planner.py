@@ -11,7 +11,7 @@ import roads as roadsmod
 
 from .settings import (
     ABUT_FILL_ON, APPROACH_ON, BETWEEN_ON, BETWEEN_WALL_CLASSES, CHAIN_ON, CLIP_MARGIN_M, COARSE_EASE_ON, COARSE_MAX_SLOPE, COARSE_MAX_STEP_M,
-    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JUNCTION_SNAP_ON, LONG_PART_M, PLAN_SETS_MAX,
+    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JUNCTION_SNAP_ON, JUNCTION_TAPER_M, LONG_PART_M, PLAN_SETS_MAX,
     PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
@@ -22,7 +22,7 @@ from .bridges import junction_ends, regrade_past_ends
 from .ends import _Ends
 from .approaches import _Approaches
 from .abutments import _Abutments
-from .tunnels import _Tunnels, connect_floor, tunnel_boundaries
+from .tunnels import _Tunnels, apply_fork_height, approach_fork_heights, connect_floor, fork_arms, tunnel_boundaries
 
 _UNSET = object()
 
@@ -153,8 +153,8 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                         out.append(np.stack([np.asarray(e), np.asarray(n)], axis=1))
         return out
 
-    def _make_cell(self, key):
-        """(plans, keeps, covers, opens) of cell key, or None when its roads could not be fetched."""
+    def _make_cell(self, key, forks_only=False):
+        """(plans, keeps, covers, opens) of key. forks_only: its mapped fork heights before trimming the arms."""
         try:
             feats = self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
         except Exception as e:      # no road data: ungraded (asked again after RETRY_S)
@@ -197,7 +197,8 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                                                abut.ravel()).reshape(-1, 2)
                 except Exception as e:      # no fills rather than no grading
                     fell_back("grading: abutments of %s: %s: %s", key, type(e).__name__, e)
-            secs = self._tunnel_sections(feats, key)
+            margin = CLIP_MARGIN_M if forks_only else 0.
+            secs = self._tunnel_sections(feats, key, margin)
             lows, portals, neighbours = {}, {}, set()
             if parts:
                 try:
@@ -208,9 +209,11 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             for other in sorted(neighbours, key=str):
                 features = self.md.cell(other, layers=("roads",), kind="demand").layers.get("roads")
                 if features is not None:
-                    nearby_sections.extend(self._tunnel_sections(features, key))
+                    nearby_sections.extend(self._tunnel_sections(features, key, margin))
             unique_sections = {s[0]: s for s in nearby_sections if s[4]}
             ends, covers = tunnel_boundaries(unique_sections.values())
+            if forks_only and not ends:
+                return {}
             ext = pins = free = onto = None
             if CHAIN_ON and parts:
                 try:
@@ -283,6 +286,13 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                         height = portals.get((fid, tuple(ring[at][:2])))
                     if height is not None:
                         plan.z[at] = height
+            if JUNCTION_SNAP_ON and plans:
+                locations = {}
+                arms = fork_arms(feats, pparts, [p for _, p in plans], locations)
+                facts = approach_fork_heights(arms, self._obs(key)) if ends else {}
+                if forks_only:
+                    return facts
+                self._join_forks(key, arms, locations, facts)
             if CORNERS_ON and plans:
                 # the rounded corners of curbless junctions (roadcorners.py): the ground under each graded to its roads'
                 # solved heights (trimmed to the cell's box with the roads' plans below)
@@ -327,7 +337,91 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         else:
             covers, opens, keeps = [], [], []
-        return plans, keeps, covers, opens
+        return {} if forks_only else (plans, keeps, covers, opens)
+
+    def _fork_candidates(self, key):
+        """Mapped fork IDs with an incident road that can reach a bore. Uses the unsolved map geometry."""
+        parts = self._chain_cands(key)
+        if not parts:
+            return set()
+        xy = np.array([p[0][at] for p in parts for at in (0, -1)])
+        ll = np.array([p[3][at] for p in parts for at in (0, -1)])
+        box = self._clip_box(key)
+        if box is not None:
+            x, y = xy.T
+            ll = ll[(x >= box[0]) & (x <= box[2]) & (y >= box[1]) & (y <= box[3])]
+        keys = {key, *mapcells.cells_of(ll[:, 1], ll[:, 0])}
+        tubes = {(fid, j): ends for k in keys for fid, j, _, _, ends in self._tunnels_of(k)}
+        if not tubes:
+            return set()
+        # connect_floor binds a ground part of the bore's own feature or a
+        # surveyed/planned approach. The latter must meet a mapped tube end
+        # (portal_roads allows the tube to extend past that ground-road end).
+        reach = roadsmod.PORTAL_EXTEND_MAX_M + roadsmod.APPROACH_JOIN_M
+        near = np.zeros(len(xy), bool)
+        for tip in np.concatenate(list(tubes.values())):
+            near |= np.square(xy - tip).sum(axis=1) <= reach**2
+        nearby_ids = {fid for fid, _ in tubes}
+        nearby_ids.update(parts[i][5] for i in np.flatnonzero(near.reshape(-1, 2).any(axis=1)))
+        feats = self.md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
+        connectors = feats.rules.get("connectors") if feats is not None else None
+        if connectors is None:
+            return set()
+        by_node = {}
+        ground = {p[5] for p in parts if p[4].kind in roadsmod.BUILT}
+        ends = (connectors.start == 0.) | (connectors.start == 1.)
+        for node, fid in zip(connectors.value[ends].tolist(), feats.ids[connectors.feature[ends]].tolist()):
+            if fid in ground:
+                by_node.setdefault(node, set()).add(fid)
+        return {node for node, ids in by_node.items() if len(ids) >= 3 and not ids.isdisjoint(nearby_ids)}
+
+    def _join_forks(self, key, arms, locations, facts):
+        """Apply each node cell's fork decision, even on a neighbour's solitary incoming road."""
+        import revisit
+        box = self._clip_box(key, 0.)
+        memo = self.__dict__.setdefault("_fork_height_memo", {})
+        candidates = self.__dict__.setdefault("_fork_candidate_memo", {})
+        for node, rows in arms.items():
+            fact = facts.get(node)
+            if box is not None:
+                plan, at, _ = rows[0]
+                x, y = plan.xy[at]
+                inset = min(x-box[0], y-box[1], box[2]-x, box[3]-y)
+                if inset < -JUNCTION_TAPER_M:
+                    continue
+                if inset <= JUNCTION_TAPER_M:
+                    lon, lat = locations[node]
+                    owner = mapcells.cell_of(lat, lon)
+                    with self.lock:
+                        canonical = memo.get(owner)
+                    if canonical is None:
+                        # The node cell contains all incident map features. Solve it
+                        # once with its adjacent portals in reach, without recursively
+                        # asking other cells for their nodes.
+                        f0 = revisit.faults()
+                        try:
+                            planner = self._foreign(owner) or self
+                            with self.lock:
+                                possible = candidates.get(owner)
+                            if possible is None:
+                                possible = planner._fork_candidates(owner)
+                                if revisit.faults() == f0:
+                                    with self.lock:
+                                        candidates[owner] = possible
+                            if node not in possible:
+                                continue
+                            canonical = planner._make_cell(owner, forks_only=True)
+                        except Exception as e:
+                            fell_back("grading: portal forks of %s: %s: %s", owner, type(e).__name__, e)
+                            continue
+                        if canonical is None:
+                            continue
+                        if revisit.faults() == f0:
+                            with self.lock:
+                                memo[owner] = canonical
+                    fact = canonical.get(node)
+            if fact is not None:
+                apply_fork_height(rows, fact)
 
     def _clip_quad(self, key):
         """The cell's quad (4, 2: its corners SW, SE, NE, NW at h = 0) in the frame, or None for a key without bounds:

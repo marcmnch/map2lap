@@ -164,7 +164,7 @@ class Plan:
     it lead onto a bridge at its (first, last) vertex (grade_points)."""
     # (free)
     __slots__ = ("xy", "z", "half", "bbox", "abut", "cut", "road_half", "rid", "max_wall", "bank", "free", "tunnel",
-                 "under", "beyond", "beside", "portals", "portal_keys")
+                 "under", "beyond", "beside", "portals", "portal_keys", "fork_peers")
 
     def __init__(self, xy, z, half, abut=(False, False), cut=None, road_half=None):
         self.xy, self.z, self.half, self.abut = xy, z, float(half), (bool(abut[0]), bool(abut[1]))
@@ -187,6 +187,7 @@ class Plan:
         self.beside = None
         self.portals = [None, None]  # oriented floor edges in XY, positive cross product into the bore
         self.portal_keys = [None, None]  # section and end of the connected tunnel carriageway
+        self.fork_peers = [None, None]   # per portal: (outside junction XY, road ids) sharing its approach
         pad = half + T_MAX
         self.bbox = (xy[:, 0].min() - pad, xy[:, 1].min() - pad, xy[:, 0].max() + pad, xy[:, 1].max() + pad)
 
@@ -824,6 +825,8 @@ def mapped_plan(p, fn):
     q.tunnel = getattr(p, "tunnel", False)
     q.portal_keys = list(p.portal_keys)
     q.portals = [None if edge is None else fn(edge) for edge in p.portals]
+    q.fork_peers = [None if fork is None else (fn(np.asarray(fork[0])[None])[0].tolist(), fork[1])
+                    for fork in p.fork_peers]
     q.under = getattr(p, "under", (False, False))
     q.beyond = getattr(p, "beyond", (None, None))
     return q
@@ -870,6 +873,7 @@ def trim_plan(p, box):
             q.max_wall = getattr(p, "max_wall", WALL_MAX_H_M)
             q.bank = pb
             q.portals = list(p.portals)
+            q.fork_peers = list(p.fork_peers)
             q.tunnel = getattr(p, "tunnel", False)
             fr = getattr(p, "free", (False, False))     # (only the pieces with its own ends)
             q.portal_keys = [p.portal_keys[0] if i == 0 and t0 == 0. else None,

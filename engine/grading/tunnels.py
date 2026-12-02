@@ -9,6 +9,90 @@ import roads as roadsmod
 
 from .snap import shoulder
 from .profiles import Plan
+from .settings import JUNCTION_MAX_M, JUNCTION_TAPER_M, T_MAX, VERTEX_STEP
+
+
+def fork_arms(feats, parts, plans, locations=None):
+    """Ground plans at each terminal connector of the mapped paved roads. Pure."""
+    connectors = feats.rules.get("connectors")
+    if connectors is None:
+        return {}
+    by_id = {str(fid): i for i, fid in enumerate(feats.ids)}
+    by_node = {}
+    for (fid, spec, ring), plan in zip(parts, plans):
+        if spec.kind not in roadsmod.BUILT:
+            continue
+        i = by_id[fid]
+        # A structure or cell cut can end inside the feature. Only a genuine
+        # terminal of this surface part represents the map's endpoint connector.
+        original = feats.parts(i)
+        if len(original) != 1 or len(original[0]) != 1:
+            continue
+        for node, start, _ in connectors.for_feature(i):
+            if start not in (0., 1.):
+                continue
+            at = -int(start)
+            # A clipped long feature passed through ENU and back; a millimetre
+            # of roundoff at its true end is still the mapped connector.
+            if np.allclose(ring[at], original[0][0][at], rtol=0., atol=1e-8):
+                by_node.setdefault(node, []).append((plan, at, spec))
+                if locations is not None:
+                    locations[node] = original[0][0][at]
+    return by_node
+
+
+def approach_fork_heights(by_node, observed):
+    """The common height, incident roads and bound approaches for each fork inside a portal footprint. Pure."""
+    facts = {}
+    for node, arms in by_node.items():
+        ids = {p.rid for p, _, _ in arms}
+        if (len(ids) < 3 or len(ids) != len(arms) or
+                any(np.linalg.norm(p.xy[at] - arms[0][0].xy[arms[0][1]]) > .01 for p, at, _ in arms)):
+            continue
+        approaches = []
+        for p, at, _ in arms:
+            edge = p.portals[-1-at]
+            if edge is None:
+                continue
+            # Only a fork inside the graded portal footprint needs a shared
+            # surface: one retained plan segment can extend past its reach,
+            # and the joined carriageway has width beyond its centre.
+            reach = p.half + T_MAX + np.linalg.norm(edge[1] - edge[0]) / 2
+            length = np.linalg.norm(np.diff(p.xy, axis=0), axis=1).sum()
+            if length <= reach + VERTEX_STEP + max(q.road_half for q, _, _ in arms):
+                approaches.append((p, at))
+        if not approaches or any(p.portals[at] is not None or p.abut[at] for p, at, _ in arms):
+            continue
+        # The nearest ground survey on each arm has its own local datum offset.
+        # Their median supplies one common junction height despite a shifted map
+        # fork. In an unsurveyed fork use the existing surface profiles.
+        measured = []
+        if observed is not None:
+            for p, at, spec in arms:
+                z = observed(p.xy, spec)
+                if z is not None and np.isfinite(z[at]):
+                    measured.append(z[at])
+        target = float(np.median(measured or [p.z[at] for p, at, _ in arms]))
+        if any(abs(target - p.z[at]) > JUNCTION_MAX_M for p, at, _ in arms):
+            continue
+        facts[node] = (target, ids, {p.rid for p, _ in approaches})
+    return facts
+
+
+def apply_fork_height(arms, fact):
+    """Taper this cell's incident plans onto their connector's height; their other ends stay pinned."""
+    target, ids, approaches = fact
+    for p, at, _ in arms:
+        if p.rid not in ids or p.portals[at] is not None or p.abut[at]:
+            continue
+        line = p.xy if at == 0 else p.xy[::-1]
+        s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+        if s[-1] > 0.:
+            u = np.minimum(s / min(s[-1], JUNCTION_TAPER_M), 1.)
+            weight = .5 * (1. + np.cos(np.pi * u))
+            p.z = p.z + (target - p.z[at]) * (weight if at == 0 else weight[::-1])
+        if p.rid in approaches and p.portals[-1-at] is not None:
+            p.fork_peers[-1-at] = (p.xy[at].tolist(), sorted(int(rid) for rid in ids if rid != p.rid))
 
 
 def tunnel_boundaries(sections):
@@ -164,12 +248,12 @@ class _Tunnels:
         cs = get() if get else None
         return roadsmod.ChainView(cs, self.frame) if cs is not None else self._chains_for()
 
-    def _tunnel_sections(self, feats, key=None):
+    def _tunnel_sections(self, feats, key=None, margin=0.):
         """The solved open and covered pieces in this frame, with absolute road elevations for grading."""
         ts = roadsmod.tunnel_specs(feats)
         if not any(sp is not None for sp in ts):
             return []
-        box = self._clip_box(key, 0.) if key is not None else None
+        box = self._clip_box(key, margin) if key is not None else None
         box = box if box is not None else (-np.inf, -np.inf, np.inf, np.inf)
         view = self._tunnel_view()
         out = []
