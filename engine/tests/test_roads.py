@@ -321,6 +321,28 @@ class GeometryTest(unittest.TestCase):
         deck = np.concatenate([np.asarray(c["n"]) for c in chunks if c.get("deck") and not c.get("ctx")])
         self.assertLess(np.abs(np.interp(deck[:, 0], x, z) - deck[:, 2]).max(), 0.1, "the deck's rise drawn")
 
+    def drawn(self, x, z):
+        """The deck chunk rows (x, z) drawn for a straight deck part solved at rows x, z."""
+        pts = np.c_[x, np.zeros_like(x), z]
+        spec = roads.road_specs(features([[(0, 0), (float(x[-1]), 0)]], ["residential"]))[0]
+        chunks = roads._deck_chunks([("b", spec, pts, LON)], (-50.0, -50.0, 200.0, 50.0))
+        deck = np.concatenate([np.asarray(c["n"]) for c in chunks if c.get("deck") and not c.get("ctx")])
+        return deck[:, 0], deck[:, 2]
+
+    def test_a_long_deck_is_drawn_through_its_solved_rows(self):
+        # (a 30 cm crest over a 40 m deck: thinned to 5 cm, its rows 1-2 cm off the chord went, a kink at every row kept)
+        x = np.arange(0.0, 40.1, 4.0)
+        z = 100.0 + 0.3 * (1.0 - ((x - 20.0) / 20.0) ** 2)
+        dx, dz = self.drawn(x, z)
+        self.assertLess(np.abs(np.interp(x, dx, dz) - z).max(), roads.DECK_SIMPLIFY_Z_M + 1e-9)
+
+    def test_a_short_deck_keeps_its_chord(self):
+        # (an 8 m deck whose ends disagree with their grades: the cubic's S over its few rows, the chord rides smoother)
+        x = np.array([0.0, 2.7, 5.4, 8.1])
+        z = 100.0 + np.array([0.0, 0.021, -0.041, 0.024])
+        dx, dz = self.drawn(x, z)
+        self.assertGreater(np.abs(np.interp(x, dx, dz) - z).max(), 0.02)
+
     def test_tiles_near(self):
         ks = roads.tiles_near(0, 0, 300)
         self.assertIn((0, 0), ks)

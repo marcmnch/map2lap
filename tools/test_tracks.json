@@ -150,16 +150,16 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 579,
-   "over_05g_m": 12,
-   "lanes_over_05g_m": 18,
-   "max_g": 1.23,
+   "over_05g_m": 10,
+   "lanes_over_05g_m": 16,
+   "max_g": 1.19,
    "max_g_at_m": 354.0,
    "edges_m": 0,
    "transitions": 4,
-   "max_g_transition": 1.23,
+   "max_g_transition": 1.19,
    "warp_m": 0,
    "max_warp": 0.0,
-   "max_warp_at_m": 391.0
+   "max_warp_at_m": 372.0
   }
  },
  "friedensbruecke_test": {
@@ -203,15 +203,15 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 511,
-   "over_05g_m": 3,
+   "over_05g_m": 2,
    "lanes_over_05g_m": 11,
    "max_g": 1.06,
    "max_g_at_m": 313.0,
    "edges_m": 0,
    "transitions": 4,
    "max_g_transition": 1.06,
-   "warp_m": 25,
-   "max_warp": 0.41,
+   "warp_m": 22,
+   "max_warp": 0.42,
    "max_warp_at_m": 244.0
   }
  },
@@ -299,10 +299,10 @@
    "max_g_at_m": 1196.0,
    "edges_m": 0,
    "transitions": 2,
-   "max_g_transition": 0.15,
+   "max_g_transition": 0.07,
    "warp_m": 0,
    "max_warp": 0.0,
-   "max_warp_at_m": 901.0
+   "max_warp_at_m": 897.0
   }
  },
  "heiligenblut_test": {
@@ -524,18 +524,18 @@
   "reference": {
    "off_road_m": 0,
    "over_deck_spots": 1,
-   "max_over_deck": 0.194,
+   "max_over_deck": 0.178,
    "length_m": 487,
-   "over_05g_m": 28,
-   "lanes_over_05g_m": 47,
-   "max_g": 2.03,
+   "over_05g_m": 27,
+   "lanes_over_05g_m": 46,
+   "max_g": 1.45,
    "max_g_at_m": 287.0,
    "edges_m": 0,
    "transitions": 6,
-   "max_g_transition": 2.03,
+   "max_g_transition": 1.45,
    "warp_m": 7,
    "max_warp": 0.13,
-   "max_warp_at_m": 255.0
+   "max_warp_at_m": 259.0
   }
  },
  "klagenfurt_pischeldorfer_circuit_test": {
@@ -598,7 +598,7 @@
   ],
   "width": 100.0,
   "reference": {
-   "bridge_triangles": 2664,
+   "bridge_triangles": 3168,
    "building_triangles": 95738
   }
  },
@@ -620,16 +620,16 @@
   "reference": {
    "off_road_m": 0,
    "over_deck_spots": 5,
-   "max_over_deck": 0.386,
+   "max_over_deck": 0.397,
    "length_m": 31286,
-   "over_05g_m": 18,
-   "lanes_over_05g_m": 48,
-   "max_g": 1.25,
+   "over_05g_m": 17,
+   "lanes_over_05g_m": 45,
+   "max_g": 1.3,
    "max_g_at_m": 29771.0,
    "edges_m": 0,
    "transitions": 60,
-   "max_g_transition": 1.25,
-   "warp_m": 1203,
+   "max_g_transition": 1.3,
+   "warp_m": 1207,
    "max_warp": 0.8,
    "max_warp_at_m": 25901.0
   }
@@ -654,7 +654,7 @@
    "over_deck_spots": 1,
    "max_over_deck": 0.07,
    "length_m": 8779,
-   "over_05g_m": 190,
+   "over_05g_m": 188,
    "lanes_over_05g_m": 427,
    "max_g": 7.8,
    "max_g_at_m": 2711.0,
@@ -692,8 +692,8 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 7999,
-   "over_05g_m": 32,
-   "lanes_over_05g_m": 165,
+   "over_05g_m": 31,
+   "lanes_over_05g_m": 164,
    "max_g": 2.83,
    "max_g_at_m": 1012.0,
    "edges_m": 5,

@@ -27,7 +27,7 @@ from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, 
 from .style import (
     BUILT, CENTRE, DRAIN, EDGE_DECAL, EDGE_DECAL_AT, EDGE_DECAL_GAP_M, EDGE_LINE, EDGE_LINE_CLASSES, GUTTER,
     LANE_CLASSES, LANE_W, LANE_W_DEFAULT, LINK_LANE_M, LINK_M, LOOK, MAX_NODES, MAX_SPACING, ONEWAY_STYLE, OSM_WIDTH_M,
-    OVERLAP, ROADS_IN_GROUND, SEND_M, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_Z_M, STYLE, Spec, TILE, URBAN_ARTERIAL,
+    OVERLAP, ROADS_IN_GROUND, SEND_M, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_Z_M, DECK_SIMPLIFY_Z_M, DECK_ROWS_KEPT_M, STYLE, Spec, TILE, URBAN_ARTERIAL,
     VERSION, look_of, surface_material_kind, terrain_surface
 )
 from .tags import _feature_length_m, _level_ranges, _osm, _rule_value, tag_level_ranges

@@ -19,6 +19,14 @@ DROP_M = float(os.environ.get("BNE_ROADS_DROP_M", str(SEND_M + 320)))   # ... an
 OVERLAP = 2.0           # m a road reaches past its tile's edge (no gap at tile seams)
 SIMPLIFY_M = 0.01       # 1 cm: below a 10-12 cm marking's width; 25 cm reintroduced corners after spline smoothing
 SIMPLIFY_Z_M = 0.05     # ... and the vertical one of lines drawn at their own heights (decks, tunnels: simplify ztol)
+# A deck DECK_ROWS_KEPT_M long or longer keeps its solved rows to DECK_SIMPLIFY_Z_M (deckmesh._deck_pieces). The deck
+# is drawn straight between its rows, so a row 1-4 cm off the chord of its neighbours, dropped at SIMPLIFY_Z_M, left a
+# kink at each row kept: on the test tracks 25 crests and sags over 20-460 m decks rode over 0.5 G at 100 km/h, 15 of
+# them under it drawn as solved (a 57 m bridge near Grafenstein: 0.77 G, 0.26). A shorter deck keeps SIMPLIFY_Z_M: its
+# few rows carry the S of a cubic whose ends disagree with their approaches' grades (a junction at the bridge's end,
+# where grading.joint_banks steps back), and the chord rides smoother (5.7 m near Grafenstein: 1.03 G as solved, 0.56).
+DECK_SIMPLIFY_Z_M = 0.005
+DECK_ROWS_KEPT_M = 15.0
 MAX_NODES = 100         # nodes per DecalRoad (Road Spline's chunk size)
 MAX_SPACING = 12.0      # m between nodes at most (official maps: median 11-12 m)
 BUILD_PER_POSE = 4      # tiles started per pose at most

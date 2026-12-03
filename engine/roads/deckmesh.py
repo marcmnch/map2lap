@@ -5,7 +5,9 @@ import numpy as np
 
 import mapgeom
 
-from .style import CONCRETE, EDGE_DECAL, GUTTER, LOOK, SIDEWALK, SIMPLIFY_Z_M, look_of, terrain_surface
+from .style import (
+    CONCRETE, DECK_ROWS_KEPT_M, DECK_SIMPLIFY_Z_M, EDGE_DECAL, GUTTER, LOOK, SIDEWALK, SIMPLIFY_Z_M, look_of, terrain_surface
+)
 from .levels import bridge_parts
 from .tiles import _chunk, box_owns, split
 from .walks import clip_polyline, densify, extras, simplify
@@ -348,10 +350,13 @@ def pad_inside(pads, xy, shrink=0.3, heights=None):
 
 
 def _deck_pieces(line, box, spec):
-    """Clip and sample the deck axis or its markings, retaining the solved tunnel joint."""
+    """Clip and sample the deck axis or its markings (line (k, 3+): x, y, z, ...), retaining the solved tunnel joint;
+    a deck DECK_ROWS_KEPT_M long or longer keeps its solved rows to DECK_SIMPLIFY_Z_M."""
+    xy = np.asarray(line, np.float64)[:, :2]
+    long_ = float(np.hypot(*np.diff(xy, axis=0).T).sum()) >= DECK_ROWS_KEPT_M if len(xy) >= 2 else False
     for piece in clip_polyline(line, *box):
         if not spec.portal_joined:
-            piece = simplify(piece, ztol=SIMPLIFY_Z_M)
+            piece = simplify(piece, ztol=DECK_SIMPLIFY_Z_M if long_ else SIMPLIFY_Z_M)
         yield from split(densify(piece))
 
 
