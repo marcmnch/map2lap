@@ -210,6 +210,20 @@ export class TrackObjects {
       + this.host.trees().countOf(sort, new Set(ids), new Set(objectSorts));
   }
 
+  /** Editable parked vehicles, including named pack variants, according to the same face ownership as Save. */
+  countCars(ids: string[], objectSorts: string[]) {
+    const data = this.host.data();
+    if (!data) return 0;
+    const removed = takenAlong(this.wanted({ids, objectSorts: new Set(objectSorts)}), this.belonging);
+    let count = 0;
+    for (const [tile, list] of Object.entries(data.objects)) {
+      list.kinds.forEach((kind, i) => {
+        if (kind === "car" && list.parents[i] < 0 && list.faces[i].length && !removed.has(`${tile}#${i}`)) count++;
+      });
+    }
+    return count;
+  }
+
   /** Current tree stock, independent of camera distance or loaded meshes. Count imported roots only once. */
   countTrees(ids: string[], objectSorts: string[]) {
     const data = this.host.data();

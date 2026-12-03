@@ -1,0 +1,16 @@
+Ultimate Low-Poly Car Pack
+ProbablyNotG (https://sketchfab.com/mr_c0neDude)
+https://sketchfab.com/3d-models/ultimate-low-poly-car-pack-fadf9f031dbc4da384dc2593394f81dd
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Ultimate Low-Poly Car Pack 2
+ProbablyNotG (https://sketchfab.com/mr_c0neDude)
+https://sketchfab.com/3d-models/ultimate-low-poly-car-pack-2-7c0654ba611d4d39a00fc1982ff39818
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Ultimate Low-Poly Car Pack 3
+ProbablyNotG (https://sketchfab.com/mr_c0neDude)
+https://sketchfab.com/3d-models/ultimate-low-poly-car-pack-3-abbedf178cfa4d388af36b953c23c030
+CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Map2Lap separated the original vehicles and colour variants, baked their transforms, centred their ground anchors and aligned their forward directions.

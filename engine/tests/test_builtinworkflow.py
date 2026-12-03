@@ -134,9 +134,88 @@ class WorkflowTest(Base):
         self.assertEqual(2, len(trackview.treefx(self.ac, self.name)["ids"]))
         self.assertTrue(any("m2l_model" in m["name"] for m in view["meshes"]))
 
-    def test_a_parked_car_and_fountain_save_as_ordinary_solid_objects_and_keep_their_credits(self):
-        car, fountain = self.add("car_saloon_red"), self.add("fountain")
+    def test_rebuilding_with_no_parking_removes_the_generated_bank_and_keeps_other_assets(self):
+        from app import parkedmodels, trackmodels
+        part = Path(self.ac, "t_2_1.obj")
+        tile = objectlist.TileList()
+        tile.parked = [{"at": [5, 0, 0], "key": "p1_ford_a", "basis": np.eye(3).ravel().tolist()}]
+        tile.save(part)
+        parkedmodels.finish_build(self.kn5, [part])
+        root = Path(self.root)
+        unrelated = root / trackmodels.BUNDLE / "assets" / ("a" * 64)
+        unrelated.mkdir()
+        objectlist.TileList().save(part)
+        parkedmodels.finish_build(self.kn5, [part])
+        self.assertTrue(unrelated.is_dir())
+        self.assertFalse((root / trackmodels.BUNDLE / "compiled.json").exists())
+        self.assertFalse((root / parkedmodels.FOLDER / "models.kn5").exists())
+        self.assertNotIn(parkedmodels.SCRIPT, (root / "extension/ext_config.ini").read_text())
+
+    def test_generated_cars_can_be_copied_thinned_and_restored_after_transfer(self):
+        from app import parkedmodels
+        part = Path(self.ac, "t_2_1.obj")
+        tile = objectlist.TileList()
+        # A curb facing east on a 7% grade, as on Royal View Road.
+        tilt = np.arctan(.07)
+        c, s = np.cos(tilt), np.sin(tilt)
+        basis = [0, -s, c, 0, c, s, -1, 0, 0]
+        tile.parked = [{"at": [x, 1, -6], "basis": basis, "key": "p1_zenvo_a"} for x in (4, 8)]
+        tile.save(part)
+        parkedmodels.finish_build(self.kn5, [part])
+        now = trackedits.load(self.ac, self.name)
+        first, second = now["models"]
+        template = trackedits.copy_template(self.ac, self.name, {**now, "object": first["id"] + "#0"})
+        copied = trackedits.copy_template(self.ac, self.name, {**now, **template, "at": [12, 1, -6]})
+        self.assertEqual(basis, copied["model"]["basis"])
+        pose = {"id": second["id"] + "#0", "x": -2, "y": 2, "z": 4, "turn": 90, "scale": 1.5}
+        self.keep([first, second, copied["model"]], [pose, *copied["placed"]])
+        now = trackedits.load(self.ac, self.name)
+        targets = [first["id"] + "#0"]
+        thinning = trackedits.car_density(self.ac, self.name, {**now, "percent": 0, "targets": targets})
+        trackedits.save(self.ac, self.name, {**now, **thinning, "id": "thin"})
+        target = Path(self.ac, "content/tracks/travelling")
+        trackcopy.save(self.ac, self.name, "travelling", "Travelling")
+
+        def check(folder, count):
+            script = (folder / "extension" / parkedmodels.SCRIPT).read_text()
+            rows = script.split("[[\n")[1].split("\n]]")[0].splitlines()
+            self.assertEqual(count, len(rows))
+            self.assertEqual({"0"}, {row.split()[0] for row in rows})
+            transforms = [np.array(row.split()[1:], float).reshape(4, 3) for row in rows]
+            moved = next(m for m in transforms if np.allclose(m[3], [6, 3, -2]))
+            right, up, forward = np.reshape(basis, (3, 3)).T
+            np.testing.assert_allclose(moved[:3], 1.5 * np.array([-forward, up, right]), atol=1e-6)
+            copy = next(m for m in transforms if np.allclose(m[3], [12, 1, -6]))
+            np.testing.assert_allclose(copy[:3], np.reshape(basis, (3, 3)).T)
+            saved = kn5.scan(folder / (folder.name + ".kn5"))
+            proxies = [m for m in saved["meshes"] if "m2l_model" in m["name"]]
+            self.assertEqual(24 * count, sum(m["indices"] // 3 for m in proxies))
+            self.assertTrue(all(not m["renderable"] for m in proxies))
+            from scenery import parkedcars
+            corners = parkedcars.corners(parkedcars.bounds("p1_zenvo_a")) @ moved[:3] + moved[3]
+            with (folder / (folder.name + ".kn5")).open("rb") as stream:
+                vertices = np.concatenate([kn5.mesh_arrays(stream, m)[0]["pos"] for m in proxies])
+            for point in corners:
+                self.assertLess(np.linalg.norm(vertices - point, axis=1).min(), 1e-5)
+            self.assertEqual(1, len(list((folder / "data/map2lap_models/assets").iterdir())))
+
+        check(target, 2)
+        for directory in ("out", "cache"):
+            shutil.rmtree(Path(self.ac, directory), ignore_errors=True)
+        now = trackedits.load(self.ac, "travelling")
+        self.assertEqual(3, len(now["models"]))
+        self.assertEqual(targets, now["car_density"]["hidden"])
+        restored = trackedits.car_density(self.ac, "travelling", {**now, "percent": 100, "targets": targets})
+        trackedits.save(self.ac, "travelling", {**now, **restored, "id": "restore"})
+        trackcopy.save(self.ac, "travelling")
+        check(target, 3)
+
+    def test_parked_cars_share_one_native_model_and_keep_their_credits_beside_a_fountain(self):
+        car, fountain = self.add("p1_zenvo_a"), self.add("fountain")
         self.keep([car, fountain])
+        from app import trackmodels
+        compact, _ = trackmodels.extend(self.ac, self.name, kn5.scan(self.kn5), {}, [car], for_save=True)
+        budget = trackmodels.save_size(self.ac, self.name, [car], compact)
         view = trackview.index(self.ac, self.name)
         self.assertEqual(["mesh", "mesh"], [m["collision"] for m in view["models"]])
         self.assertEqual("car", view["objects"][car["id"]]["kinds"][0])
@@ -146,8 +225,13 @@ class WorkflowTest(Base):
         self.assertTrue(any(m["name"].startswith("1WALL_m2l_model_") for m in saved["meshes"]))
         for instance in (car, fountain):
             package = target / "data/map2lap_models/assets" / instance["asset"]
-            self.assertIn("zabooz", (package / "LICENSE.txt").read_text(encoding="utf-8"))
+            credit = "ProbablyNotG" if instance == car else "zabooz"
+            self.assertIn(credit, (package / "LICENSE.txt").read_text(encoding="utf-8"))
             self.assertTrue((package / "original/model.glb").is_file())
+        bank_file = target / "extension/map2lap_cars/models.kn5"
+        self.assertGreater(budget, bank_file.stat().st_size)
+        bank = kn5.scan(bank_file)
+        self.assertEqual(3364, sum(m["indices"] // 3 for m in bank["meshes"]))
 
     def test_replacing_a_generator_treefx_tree_removes_its_old_line_and_keeps_height_and_turn(self):
         tree = {"model": "spruce", "pos": [12, 0, 15], "angle": 30, "size": 1, "width": 1}

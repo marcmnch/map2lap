@@ -16,21 +16,22 @@ export function ModelDetails({model}: {model: LibraryModel}) {
   const error = answer?.id === model.id ? answer.error : undefined;
   const native = model.native_tree;
   useEffect(() => {
-    if (known || native) return;
+    if (known || native || model.native_car) return;
     const controller = new AbortController();
     void libraryJson<TrackCost>(`/api/library/models/${model.id}/cost`, {signal: controller.signal})
       .then(value => { if (!controller.signal.aborted) setAnswer({id: model.id, cost: value}); })
       .catch((fault: Error) => { if (!controller.signal.aborted) setAnswer({id: model.id, error: fault.message}); });
     return () => controller.abort();
-  }, [model.id, known, native]);
+  }, [model.id, model.native_car, known, native]);
   const source = webSource(model.source_url);
   const creator = model.creator || /^(Kenney|Quaternius)\s*-\s*/i.exec(model.name)?.[1]
     || model.tags?.find(tag => ["Kenney", "Quaternius", "Poly Haven"].includes(tag));
   return <section className={styles.details} aria-label="Object information">
     <strong>{modelName(model)}</strong>
     <span>{MODEL_CATEGORIES.find(([id]) => id === model.category)?.[1] ?? model.category}</span>
-    <span>{model.metres_per_unit} m per unit · Collision: {model.collision === "mesh" ? "Model mesh" : "None"}</span>
+    <span>{model.metres_per_unit} m per unit · Collision: {model.collision === "none" ? "None" : model.native_car ? "Collision hull" : "Model mesh"}</span>
     {native ? <><span>Shared tree model · 3 detail levels</span><span>{(native.bytes / 1024).toFixed(1)} KiB per model, shared by its trees.</span></>
+      : model.native_car ? <span>Shared parked car model · Stored once per variant.</span>
       : cost ? <ModelCost cost={cost} collision={model.collision} />
       : <span role="status">{error ? `Geometry cost unavailable: ${error}` : "Reading geometry cost…"}</span>}
     {model.builtin && ["streetlight", "polelamp"].includes(model.builtin.name) && <span>Lights the road at night with CSP.</span>}

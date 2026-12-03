@@ -26,6 +26,15 @@ test("unprovided credits stay unknown and source links allow only web URLs", () 
   expect(html).not.toContain('href="javascript:');
 });
 
+test("parked cars describe shared visuals and the collision hull", () => {
+  const model = {id: "car", name: "Parked Zenvo (1A)", category: "vehicle", metres_per_unit: 1,
+    anchor: [0, 0, 0], collision: "mesh" as const, native_car: true};
+  const html = renderToStaticMarkup(<ModelDetails model={model} />);
+  expect(html).toContain("Shared parked car model");
+  expect(html).toContain("Collision hull");
+  expect(html).not.toContain("Reading geometry cost");
+});
+
 test("our native trees show shared storage and their real licence instead of a KN5 cost per tree", () => {
   const model = {id: "a", name: "Spruce", category: "tree", metres_per_unit: 1, anchor: [0, 0, 0], collision: "none" as const,
     creator: "Map2Lap (zabooz)", license: "MIT", source_url: "https://github.com/zabooz/map2lap",

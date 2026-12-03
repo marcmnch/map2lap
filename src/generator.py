@@ -726,6 +726,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     kn5_path = obj_to_kn5.convert(obj_path, None, anchor_path, log=log, parts=kn5_parts, prepare_output=prepare_output)
     if anc.get("auto_stitch"):          # (before the AI line, which drives the stitched road)
         _auto_stitch(kn5_path, tiles_dir, kn5_parts, log)
+    from app import parkedmodels
+    parkedmodels.finish_build(kn5_path, kn5_parts)
     root = os.path.dirname(kn5_path)
     # the settings into the track folder: "My tracks" on the generator page rebuilds with them (mytracks)
     info = {"version": version.VERSION, "track_version": version.TRACK_VERSION, "title": title,

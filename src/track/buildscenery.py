@@ -5,7 +5,7 @@ from polygon import Path
 
 from app import tracktrees, treespacing
 from track import objectlist
-from scenery import cars
+from scenery import cars, parkedcars
 import parking
 
 
@@ -74,6 +74,26 @@ def clear_covered_mark_mesh(vertices, triangles, blocked):
     return triangles[keep]
 
 
+def parking_ground(points, groups, fallback):
+    """Sample the finished terrain triangles at the car footprint, including the road lift and tile-edge fallback."""
+    from app import roadsurfaces
+    faces = [f for f in groups.values() if len(f)]
+    if not faces:
+        return fallback
+    triangles = points[np.concatenate(faces)][:, :, [0, 2, 1]]
+    east, north = triangles[:, :, 0], triangles[:, :, 2]
+    west, south, east, north = east.min(1), north.min(1), east.max(1), north.max(1)
+
+    def sample(x, y):
+        near = (west <= x.max()) & (east >= x.min()) & (south <= y.max()) & (north >= y.min())
+        heights = roadsurfaces.heights_on(triangles[near], np.column_stack((x, y)))
+        missing = ~np.isfinite(heights)
+        if missing.any():
+            heights[missing] = fallback(x[missing], y[missing])
+        return heights
+    return sample
+
+
 def car_mesh(spots, ground, rings, classes, placed, enabled=True):
     """Cars on parking spots, or None when disabled; parking geometry and its original spots are left alone."""
     if not enabled:
@@ -83,7 +103,7 @@ def car_mesh(spots, ground, rings, classes, placed, enabled=True):
     spots = parking.clear_of_buildings(spots, rings)
     if not spots:
         return None
-    return cars.build(spots, ground, cars.fill_shares(spots, rings, classes), placed)
+    return parkedcars.build(spots, ground, cars.fill_shares(spots, rings, classes), placed)
 
 
 def thin_trees(parts, distance):

@@ -120,14 +120,21 @@ are retained before removing their last binding.
 ## Built-in objects
 
 `assets/builtin-objects.json`, `app/builtinobjects.py` and `scenery/catalogue.py` expose Map2Lap trees/bushes, rocks, parked
-cars and furniture/utility objects. The generator's builders supply their geometry/artwork, with Map2Lap and BeamNG.Earth
-MIT notices. Packages are prepared on demand; deleting one hides it. Continuous terrain/road/building outlines are not
+cars and furniture/utility objects. Map2Lap's procedural assets carry the Map2Lap and BeamNG.Earth MIT notices.
+The parked cars come from ProbablyNotG's three CC BY 4.0 Ultimate Low-Poly Car Packs in `assets/parked-cars`. Each portable vehicle package
+retains its GLB, source and attribution. Older groups can still resolve their original procedural vehicle IDs.
+Packages are prepared on demand; deleting one hides it. Continuous terrain/road/building outlines are not
 freestanding models. Consult the catalogue for counts rather than copying them into documentation.
 
 Library trees retain ordinary model bindings, including Groups/Undo, but their snapshot also freezes TreeFX `.bin` LODs.
 `app/modeltrees.py` serves/draws those through TreeFX and writes `trees.txt`; shared GLB roots provide picking/bounds only.
 No tree vertices or duplicated colour maps enter KN5. Preview remains until the native tree draws. The portable bundle
 keeps native model, GLB, metadata and notices.
+
+Automatic cars and Library placements use the same model bindings. The generator records each car's ground anchor and
+slope-aligned basis beside its tile. Build and Editor Save write each visible variant once in
+`extension/map2lap_cars/models.kn5`. The CSP track script places that geometry using the Editor's model matrices.
+The main track KN5 carries double-sided collision boxes. An Editor placement with collision disabled has no box.
 
 Other built-ins use ordinary native meshes, preserving solid/decorative parts. Lamp glass carries `m2lLamp`; Save's CSP
 include uses the generator's `scenery/lamps.py` lighting rule. Transform/delete follows saved geometry. Lamp shadows remain

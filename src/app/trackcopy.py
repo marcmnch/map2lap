@@ -212,7 +212,8 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
     TreeFX section trees (None for none). What save returns."""
     manual_edits = edits
     log = []
-    edits = cardensity.effective(treespacing.effective(edits))
+    model_edits = treespacing.effective(edits)
+    edits = cardensity.effective(model_edits)
     folder = os.path.dirname(own)
     path = tracksource.kn5_of(source) if source else own
     source_objects = objects
@@ -225,7 +226,7 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
                                      {w["material"]: trackwalls.asset(ac, name, w["material"]) for w in walls if w["material"]})
     scan = trackkerbs.extend(scan, edits.get("kerbs", []))
     scan = trackstitch.extend(path, scan, edits.get("stitches", []))
-    scan, objects = trackmodels.extend(ac, name, {**scan, "model_source_path": path}, objects, edits.get("models", []))
+    scan, objects = trackmodels.extend(ac, name, {**scan, "model_source_path": path}, objects, edits.get("models", []), for_save=True)
     scan = {**scan, "model_images": trackmodels.images(ac, name, scan, own)}       # (the last Save holds them already)
     # (bundled before placements, heights and deletions: they all work on face ranges, as in the source's own shared meshes)
     scan, objects = trackmodels.bundle(scan, objects, edits["placed"])
@@ -322,7 +323,9 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
         editorinfo.copy(path, new_kn5)
         trackpaint.export(ac, name, edits["paints"], temporary)
         trackwalls.export(ac, name, walls, temporary)
-        trackmodels.export(ac, name, edits.get("models", []), temporary, new_kn5, edits, inherited)
+        trackmodels.export(ac, name, edits.get("models", []), temporary, new_kn5, model_edits, inherited)
+        from app import parkedmodels
+        parkedmodels.export(temporary, scan, edits)
         modeltrees.export(ac, name, scan, temporary, edits)
         trackdetail.write_bindings(ac, name, path, textures.values(), scan, new_kn5)
         tracknative.write_source(ac, name, path, textures.values(), scan, new_kn5, edits["paints"])

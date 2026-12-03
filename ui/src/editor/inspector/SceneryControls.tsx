@@ -30,8 +30,8 @@ export function SceneryControls({kind, name, edits, state, objects, selection, v
   const removed = [...state.removed.map(r => r.id), ...(state.treeSpacing?.hidden ?? []), ...(state.carDensity?.hidden ?? [])];
   const hidden = new Set(removed);
   const count = targets ? targets.filter(id => !hidden.has(id)).length : trees
-    ? objects.countTrees(removed, state.objectSorts) : objects.countOfListed("car", removed, state.objectSorts);
-  const original = trees ? objects.countTrees([], []) : objects.countOfListed("car", [], []);
+    ? objects.countTrees(removed, state.objectSorts) : objects.countCars(removed, state.objectSorts);
+  const original = trees ? objects.countTrees([], []) : objects.countCars([], []);
   const toastId = trees ? "tree-spacing-toast" : "car-density-toast";
   const operation = trees ? "tree spacing" : "car density";
   const apply = (next: number) => {

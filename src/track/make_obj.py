@@ -31,7 +31,7 @@ import medians              # noqa: E402
 import parking              # noqa: E402
 import roads as roadsmod    # noqa: E402
 import vegetation           # noqa: E402
-from scenery import bushes, cars, dryness, facades, fences, ground, groundcover, leisure, propsmesh, roadtex, rocks, trees, water  # noqa: E402
+from scenery import bushes, dryness, facades, fences, ground, groundcover, leisure, propsmesh, roadtex, rocks, trees, water  # noqa: E402
 from track import buildscenery, editorinfo, objectlist, parallel  # noqa: E402
 
 TILES = os.path.join(ROOT, "out", "tiles")
@@ -127,7 +127,6 @@ MATERIALS = {   # our material -> (texture or None, base colour)
     "water": ("@water", (1, 1, 1)), "foam": ("@foam", (1, 1, 1)),    # comic water (water.make_textures)
     "props": ("@props", (1, 1, 1)),             # street furniture (propsmesh.make_atlas)
     "lamp_glass": ("@props", (1, 1, 1)),        # the street lamps' glass: CSP finds the lamps by it (make_track_folder.EXT_CONFIG)
-    cars.MATERIAL: ("@cars", (1, 1, 1)),        # parked cars (cars.make_atlas)
     fences.MATERIAL: ("@fences", (1, 1, 1)),    # fences, walls, hedges (fences.make_atlas)
     leisure.MATERIAL: ("@leisure", (1, 1, 1)),  # pools, playgrounds, graves, silos, masts (leisure.make_atlas)
     "edge_dirt": ("@edge", (1, 1, 1)), "arrows": ("@arrows", (1, 1, 1)),     # (roadtex.py)
@@ -605,9 +604,6 @@ def write_mtl(path, tex_dir, ground_mats=(), shutters=False):
                 Image.merge("RGBA", (*Image.new("RGB", alpha.size,
                                                 tuple(int(v * 255) for v in SIGN_LETTERS[name])).split(), alpha)).save(png)
                 f.write(f"map_Kd textures/{name}.png\n\n")
-            elif tex == "@cars":
-                cars.make_atlas(os.path.join(tex_dir, "cars.png"))
-                f.write("map_Kd textures/cars.png\n\n")
             elif tex == "@leisure":
                 leisure.make_atlas(os.path.join(tex_dir, "leisure.png"))
                 f.write("map_Kd textures/leisure.png\n\n")
@@ -959,6 +955,7 @@ def _scenery_tile(tx, ty, part_path):
                                      paint=obj.editor, dry=_ctx["dry"], volumes=volumes, paint_rows=paint_rows,
                                      approach_strips=approach_strips,
                                      borders=_adjacent_ground(tx, ty, _ctx["tiles"], volumes))
+    parking_points = P  # The same finished road surface used for physics and for tyre contact.
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)
     for pre, T in ggroups.items():
         tris[pre] = _write_ground(obj, f"{pre}_ground_{tx}_{ty}", gmat, P, UV, T, approach_strips)
@@ -1149,14 +1146,14 @@ def _scenery_tile(tx, ty, part_path):
             tris["leisure"] = tris.get("leisure", 0) + len(mesh[2])
     except Exception as e:
         log(f"Leisure grounds, tile {tx},{ty}: {type(e).__name__}: {e}")
-    if data.get("park"):        # parked cars on BeamNG.Earth's parking spots (cars.py), standing on our ground
+    if data.get("park") and anc.get("parked_cars", True):
         try:
             placed = []
-            mesh = buildscenery.car_mesh(data["park"], on_ground, rings, rclasses, placed, anc.get("parked_cars", True))
+            surface = buildscenery.parking_ground(parking_points, ggroups, on_ground)
+            mesh = buildscenery.car_mesh(data["park"], surface, rings, rclasses, placed)
             if mesh is not None:
-                owners = np.repeat([obj.listed.new("car", x, y, z) for x, y, z, _ in placed],
-                                   np.diff([0] + [end for *_, end in placed]))
-                obj.add(f"1WALL_cars_{tx}_{ty}", cars.MATERIAL, *mesh, owners=owners)
+                obj.listed.parked.extend(placed)
+                obj.add(f"1WALL_carcol_{tx}_{ty}", "asphalt", *mesh)
                 tris["cars"] = tris.get("cars", 0) + len(mesh[2])
         except Exception as e:
             log(f"Parked cars, tile {tx},{ty}: {type(e).__name__}: {e}")

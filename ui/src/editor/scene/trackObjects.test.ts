@@ -16,6 +16,16 @@ test("tree count covers unloaded and imported roots, excludes bushes, child part
   expect(objects.countTrees([], [])).toBe(3);
 });
 
+test("car density counts vehicle roots across model variants and older tiles", () => {
+  const data = {objects: {tile: {kinds: ["car", "car", "car", "car"], sorts: ["Parked Zenvo (1A)", "car", "car", "car"],
+    parents: [-1, -1, -1, 0], faces: [[[0, 0, 12]], [[1, 0, 12]], [], [[2, 0, 12]]]}}};
+  const objects = objectsOf({data});
+  objects.index(data.objects as never);
+  expect(objects.countCars([], [])).toBe(2);
+  expect(objects.countCars([], ["Parked Zenvo (1A)"])).toBe(1);
+  expect(objects.countCars(["tile#1"], [])).toBe(1);
+});
+
 test("edited wall originals are hidden without hiding neighbouring objects, and Undo restores them", () => {
   const {objects, index} = fixture();
   objects.setWallHidden([[7, 1, 2]]);

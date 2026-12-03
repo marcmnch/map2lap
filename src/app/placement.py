@@ -44,7 +44,7 @@ def problems(placed):
     return "an object placed twice" if len({p["id"] for p in placed}) != len(placed) else None
 
 
-def _turning(turn):
+def turning(turn):
     """The matrix that turns by turn degrees around the upright, counter-clockwise from above (AC's z is minus north)."""
     c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
     return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
@@ -62,13 +62,17 @@ def chain(entry, tile, k, by_id):
     return out
 
 
-def through(pos, normal, tangent, placements):
+def through(pos, normal, tangent, placements, basis=None):
     """Places and directions (each n by 3) as placements [(its place, the placement)] move them, in that order."""
     pos, normal, tangent = (np.asarray(a, np.float64) for a in (pos, normal, tangent))
     for pivot, p in placements:
-        turning = _turning(p["turn"])
-        pos = pivot + (pos - np.asarray(pivot, np.float64)) @ (p["scale"] * turning).T + [p["x"], p["y"], p["z"]]
-        normal, tangent = normal @ turning.T, tangent @ turning.T
+        rotation = turning(p["turn"])
+        if basis is not None and p["turn"]:
+            # Model vertices already carry their parking slope. Turn them about that plane's normal.
+            frame = np.reshape(basis, (3, 3))
+            rotation = frame @ rotation @ frame.T
+        pos = pivot + (pos - np.asarray(pivot, np.float64)) @ (p["scale"] * rotation).T + [p["x"], p["y"], p["z"]]
+        normal, tangent = normal @ rotation.T, tangent @ rotation.T
     return pos, normal, tangent
 
 

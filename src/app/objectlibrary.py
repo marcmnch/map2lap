@@ -376,6 +376,6 @@ def listing(query="", category="", offset=0, limit=40):
                 items.append({**{k: asset[k] for k in ("id", "name", "tags", "metres_per_unit", "anchor", "collision", "geometry")},
                               'category': kind, 'creator': asset.get('creator') or _provider(asset),
                               'source_url': asset.get('source_url', ''), 'license': asset.get('license', ''),
-                              **{k: asset[k] for k in ("builtin", "native_tree") if k in asset}})
+                              **{k: asset[k] for k in ("builtin", "native_tree", "native_car") if k in asset}})
     items.sort(key=lambda item: (item["name"].casefold(), item["id"]))
     return {"items": items[offset:offset + limit], "total": len(items), "offset": offset, 'categories': list(CATEGORIES)}

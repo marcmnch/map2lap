@@ -17,7 +17,7 @@ import numpy as np
 from PIL import ImageFilter
 
 from app import modeldata, version
-from scenery import propsmesh, rocks, treefx
+from scenery import parkedcars, propsmesh, rocks, treefx
 
 _gate = threading.RLock()
 PROPS = {"streetlight": ("Street lamp", 9), "polelamp": ("Mast-mounted lamp", 3), "pole": ("Utility pole", 9),
@@ -159,6 +159,26 @@ def _packages():
     return out
 
 
+@functools.lru_cache(maxsize=len(parkedcars.KEYS))
+def vehicle(key):
+    """The immutable Library entry and credited original for an automatic or manually placed car."""
+    from app import objectlibrary
+    if key not in parkedcars.KEYS:
+        raise ValueError("Unknown parked car")
+    raw = (parkedcars.PACK / (key + ".glb")).read_bytes()
+    model = modeldata.load(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    credits = model.document["asset"]["extras"]
+    meta = {"name": parkedcars.title(key), "category": "vehicle", "metres_per_unit": 1,
+            "anchor": [0, 0, 0], "collision": "mesh"}
+    return {"schema": objectlibrary.SCHEMA, "kind": "model", "id": objectlibrary.identity(digest, meta), **meta,
+            "creator": credits["author"].split(" (")[0], "license": "CC BY 4.0", "source_url": credits["source"],
+            "attribution": credits["author"] + " (CC BY 4.0). " + credits["modifications"],
+            "tags": ["Map2Lap", "parked", "vehicle"], "geometry": objectlibrary._summary(model),
+            "native_car": True, "builtin": {"name": key, "source": "assets/parked-cars/" + key + ".glb"},
+            "model": {"file": "original/model.glb", "filename": key + ".glb", "sha256": digest, "bytes": len(raw)}}, raw
+
+
 def catalogue(root):
     """Our shipped entries, empty for an app folder without the manifest (such as a test's isolated library)."""
     manifest = Path(root, "assets/builtin-objects.json")
@@ -166,14 +186,17 @@ def catalogue(root):
         return []
     if json.loads(manifest.read_text(encoding="utf-8")).get("version") != 1:
         raise ValueError("Unknown built-in object catalogue")
-    return [record for record, _raw in _packages().values()]
+    return [r for r, _ in _packages().values() if r["category"] != "vehicle"] + [vehicle(key)[0] for key in parkedcars.KEYS]
 
 
 def folder(root, id):
     """The immutable built-in package id, prepared atomically from our builders; None for another asset."""
     asset = next((a for a in catalogue(root) if a["id"] == id), None)
     if asset is None:
-        return None
+        # Legacy Library groups can still reference the immutable ids of procedural vehicles.
+        if not Path(root, "assets/builtin-objects.json").is_file() or id not in _packages():
+            return None
+        asset = _packages()[id][0]
     target = Path(root, "cache/builtin-objects", id)
     with _gate:
         if not (target / "asset.json").is_file():
@@ -181,10 +204,14 @@ def folder(root, id):
             with tempfile.TemporaryDirectory(prefix=".builtin_", dir=target.parent) as temporary:
                 ready = Path(temporary, "ready")
                 (ready / "original").mkdir(parents=True)
-                (ready / "original/model.glb").write_bytes(_packages()[id][1])
-                project = Path(__file__).resolve().parents[2]
-                (ready / "LICENSE.txt").write_text((project / "LICENSE").read_text(encoding="utf-8") + "\n\n"
-                                                  + (project / "LICENSE-BeamNG.Earth").read_text(encoding="utf-8"), encoding="utf-8")
+                if asset.get("native_car"):
+                    (ready / "original/model.glb").write_bytes(vehicle(asset["builtin"]["name"])[1])
+                    notice = (parkedcars.PACK / "LICENSE.txt").read_text(encoding="utf-8")
+                else:
+                    (ready / "original/model.glb").write_bytes(_packages()[id][1])
+                    project = Path(__file__).resolve().parents[2]
+                    notice = (project / "LICENSE").read_text(encoding="utf-8") + "\n\n" + (project / "LICENSE-BeamNG.Earth").read_text(encoding="utf-8")
+                (ready / "LICENSE.txt").write_text(notice, encoding="utf-8")
                 if "native_tree" in asset:
                     (ready / "native").mkdir()
                     (ready / asset["native_tree"]["file"]).write_bytes(_tree_bin(asset["native_tree"]["model"]))

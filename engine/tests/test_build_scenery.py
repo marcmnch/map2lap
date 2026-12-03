@@ -50,7 +50,7 @@ class BuildTreeSpacingTest(unittest.TestCase):
         from track import buildscenery
         house = [(0, 0), (10, 0), (10, 8), (0, 8)]
         spots = [[5, 4, 0, 0], [20, 4, 0, 0]]
-        with mock.patch.object(buildscenery.cars, "build") as build:
+        with mock.patch.object(buildscenery.parkedcars, "build") as build:
             buildscenery.car_mesh(spots, None, [house], ["apartments"], [])
             self.assertEqual(build.call_args.args[0], [spots[1]])
 
@@ -59,7 +59,7 @@ class BuildTreeSpacingTest(unittest.TestCase):
         from track import buildscenery
         spots = [[1, 2, 3, 90], [4, 5, 6, 0]]
         before = [list(s) for s in spots]
-        with mock.patch.object(buildscenery.cars, "build") as build, mock.patch.object(buildscenery.cars, "fill_shares") as fill:
+        with mock.patch.object(buildscenery.parkedcars, "build") as build, mock.patch.object(buildscenery.cars, "fill_shares") as fill:
             self.assertIsNone(buildscenery.car_mesh(spots, None, [], [], [], enabled=False))
             build.assert_not_called()
             fill.assert_not_called()

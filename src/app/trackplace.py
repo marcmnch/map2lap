@@ -58,12 +58,14 @@ def moved(path, scan, objects, placed):
 
 def _place_listed(placing, objects, by_id):
     """The listed objects of the placements and what belongs to them."""
+    bases = {m["id"]: m["basis"] for m in placing.scan.get("models", []) if "basis" in m}
     for tile in placement.tiles_of(by_id) & objects.keys():
         entry = objects[tile]
         for k in range(len(entry["kinds"])):
             moving = placement.chain(entry, tile, k, by_id)
             for i, first, n in entry["faces"][k] if moving else ():
-                placing.place(i, placing.own(i, first, first + n), lambda *v, m=moving: placement.through(*v, m))
+                placing.place(i, placing.own(i, first, first + n),
+                              lambda *v, m=moving, basis=bases.get(tile): placement.through(*v, m, basis))
 
 
 def _spans(objects, by_id):

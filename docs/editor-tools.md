@@ -471,8 +471,8 @@ The spatial index avoids all-pairs arrays. This deliberately need not produce a 
 
 Properties > Scenery > Cars retains 0–100% of editable parked cars, rounded down to whole cars. The count and automatic
 selection scope follow Trees: selected cars, otherwise all cars. Other selected objects and parking geometry stay intact.
-Only listed generated cars and their copies qualify; a build with cars disabled and older unlisted car meshes cannot gain
-editable cars through this control. Imported library models are independent placements.
+The control includes generated and Library vehicle bindings, their copies, and individually listed cars from older builds.
+Parking spaces without a vehicle and older car meshes without individual ownership have no density setting.
 
 `app/cardensity.py` orders ids by stable hash, so reducing the percentage produces nested subsets. The draft/recipe's
 `car_density` records percentage, target ids and hidden ids independently of manual deletion. Preview, Undo/Redo,

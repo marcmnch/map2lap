@@ -33,7 +33,9 @@ class BuiltinTest(unittest.TestCase):
         self.assertTrue(set(treefx.MODELS) <= entries.keys())
         self.assertEqual(6, sum(name.startswith("rock_") for name in entries))
         self.assertTrue({"streetlight", "polelamp", "bench", "bin", "hydrant", "stop", "giveway", "signal"} <= entries.keys())
-        self.assertTrue(all(m["creator"] == "Map2Lap (zabooz)" and m["license"] == "MIT" for m in entries.values()))
+        for item in entries.values():
+            expected = ("ProbablyNotG", "CC BY 4.0") if item["category"] == "vehicle" else ("Map2Lap (zabooz)", "MIT")
+            self.assertEqual(expected, (item["creator"], item["license"]))
 
     def test_each_entry_has_valid_geometry_a_preview_and_an_immutable_identity(self):
         for asset in builtinobjects.catalogue(self.root):
@@ -44,14 +46,18 @@ class BuiltinTest(unittest.TestCase):
                 self.assertEqual(asset["id"], objectlibrary.identity(asset["model"]["sha256"], asset))
                 self.assertEqual(raw, objectlibrary.original(asset["id"]))
                 notice = (objectlibrary._folder(asset["id"]) / "LICENSE.txt").read_text(encoding="utf-8")
-                self.assertIn("Copyright (c) 2026 zabooz", notice)
-                self.assertIn("Copyright (c) 2026 TecnaGamer", notice)
+                if asset.get("native_car"):
+                    self.assertIn("ProbablyNotG", notice)
+                    self.assertIn("creativecommons.org/licenses/by/4.0/", notice)
+                else:
+                    self.assertIn("Copyright (c) 2026 zabooz", notice)
+                    self.assertIn("Copyright (c) 2026 TecnaGamer", notice)
 
     def test_all_our_parked_car_shapes_and_colours_and_all_point_fountain_forms_are_present(self):
-        from scenery import cars
+        from scenery import parkedcars
         entries = {a["builtin"]["name"]: a for a in builtinobjects.catalogue(self.root)}
         vehicles = [a for a in entries.values() if a["category"] == "vehicle"]
-        self.assertEqual(len(cars.SHAPES) * len(cars.BODY), len(vehicles))
+        self.assertEqual(set(parkedcars.KEYS), {a["builtin"]["name"] for a in vehicles})
         for name in ("fountain", "water_trough", "drinking_fountain", "swing", "slide", "climbing_frame", "seesaw", "sandpit",
                      "football_goal", "basketball_hoop", "headstone", "grave_cross", "silo", "storage_tank", "pylon", "sub_transformer",
                      "communication_mast", "mobile_phone_mast", "tv_tower", "fuel_pump", "fuel_canopy"):
@@ -69,7 +75,7 @@ class BuiltinTest(unittest.TestCase):
                 break
         self.assertEqual(len(builtinobjects.catalogue(self.root)), len(all_items))
         self.assertGreater(len(all_items), 100)
-        self.assertEqual(48, objectlibrary.listing(category="vehicle")["total"])
+        self.assertEqual(42, objectlibrary.listing(category="vehicle")["total"])
         self.assertTrue(objectlibrary.listing(query="fountain")["items"])
 
     def test_hiding_a_builtin_keeps_its_bytes_and_never_changes_an_import(self):

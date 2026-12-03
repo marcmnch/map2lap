@@ -45,6 +45,14 @@ def problems(instances):
         point = instance.get("at")
         if not isinstance(point, list) or len(point) != 3 or any(type(v) not in (int, float) or not np.isfinite(v) for v in point):
             return "No finite model position"
+        if "basis" in instance:
+            basis = instance["basis"]
+            if (not isinstance(basis, list) or len(basis) != 9 or
+                    any(type(v) not in (int, float) or not np.isfinite(v) or abs(v) > 1.00001 for v in basis)):
+                return "Invalid model orientation"
+            axes = np.reshape(basis, (3, 3))
+            if not np.allclose(axes.T @ axes, np.eye(3), atol=1e-5) or np.linalg.det(axes) <= 0:
+                return "Invalid model orientation"
         if instance.get("collision") not in ("none", "mesh"):
             return "Choose no collision or model mesh collision"
         scale = instance.get("scale", 1)
@@ -124,7 +132,7 @@ def retain(ac, name, models):
 
 def save_size(ac, name, models, scan):
     """Actual original/metadata/image byte payload plus bounded provenance JSON allowance for the save preflight."""
-    size = 0
+    size = scan.get("car_bank_bytes", 0)
     for asset in dict.fromkeys(m["asset"] for m in models):
         folder, _meta = resolve(ac, name, asset)
         size += (folder / "asset.json").stat().st_size + (folder / "original/model.glb").stat().st_size
@@ -140,17 +148,32 @@ def export(ac, name, models, target, new_kn5, edits, inherited=None):
     """Copy each verified immutable original once into the track being atomically saved."""
     root = Path(target) / BUNDLE
     shutil.rmtree(root, ignore_errors=True)
+    model_sorts = set()
     for asset in dict.fromkeys(instance["asset"] for instance in models):
-        folder, _meta = resolve(ac, name, asset)
+        folder, meta = resolve(ac, name, asset)
+        model_sorts.add(meta["name"])
         _copy_original(folder, root / "assets" / asset)
     if models or inherited:
         root.mkdir(parents=True, exist_ok=True)
+        ids = {m["id"] for m in models}
         record = {"schema": SCHEMA, "kn5": _file_hash(new_kn5), "models": models,
-                  "model_deleted": [d for d in edits["deleted"] if d["id"].split("#")[0] in {m["id"] for m in models}],
-                  "placed": [p for p in edits["placed"] if p["id"].split("#")[0] in {m["id"] for m in models}],
+                  "model_deleted": [d for d in edits["deleted"] if d["id"].split("#")[0] in ids],
+                  "placed": [p for p in edits["placed"] if p["id"].split("#")[0] in ids],
                   "model_heights": {m["id"]: [*(inherited or {}).get("model_heights", {}).get(m["id"], []), *edits["heights"]] for m in models},
                   "meshes": [m["name"] for m in kn5.scan(new_kn5)["meshes"] if m["name"].startswith(("nocol_m2l_model_", "1WALL_m2l_model_"))]}
-        (root / "compiled.json").write_bytes(_json({**record, "digest": _digest(record)}))
+        # A transferred track can regenerate its model bindings, including density-hidden cars.
+        if density := edits.get("car_density"):
+            keys = {key + "#0" for key in ids}
+            targets = density["targets"]
+            record["car_density"] = {**density, "targets": None if targets is None else sorted(keys.intersection(targets)),
+                                     "hidden": sorted(keys.intersection(density["hidden"]))}
+        record["model_sorts"] = sorted(model_sorts.intersection(edits.get("object_sorts", ())))
+        write_compiled(root, record)
+
+
+def write_compiled(root, record):
+    """Bind the portable model recipe to its checksum on disk."""
+    (root / "compiled.json").write_bytes(_json({**record, "digest": _digest(record)}))
 
 
 @functools.lru_cache(maxsize=16)
@@ -230,7 +253,8 @@ def cold_recipe(ac, name):
     paints = regional["paints"]
     return {"source": None, "cold_models": True, "base": objectlist.state_of(trackview.kn5_path(ac, name)),
             "kn5": objectlist.state_of(trackview.kn5_path(ac, name)), "saved": 0, "deleted": record.get("model_deleted", []),
-            "object_sorts": [], "heights": [], "placed": record["placed"], "copies": [], "paints": paints, "models": record["models"]}
+            "object_sorts": record.get("model_sorts", []), "car_density": record.get("car_density"),
+            "heights": [], "placed": record["placed"], "copies": [], "paints": paints, "models": record["models"]}
 
 
 def editor_source(scan, objects, placed):
@@ -262,8 +286,11 @@ def view_matrices(scan, placed, heights):
     for instance in scan.get("models", []):
         meta = scan["model_assets"][instance["asset"]]
         pose = poses.get(instance["id"] + "#0", {"x": 0, "y": 0, "z": 0, "turn": 0, "scale": 1})
-        angle = np.deg2rad(pose["turn"]); c, s = np.cos(angle), np.sin(angle)
-        matrix = np.eye(4); matrix[:3, :3] = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]) * (pose["scale"] * instance.get("scale", 1) * meta["metres_per_unit"])
+        rotation = placement.turning(pose["turn"])
+        if "basis" in instance:
+            rotation = np.reshape(instance["basis"], (3, 3)) @ rotation
+        matrix = np.eye(4)
+        matrix[:3, :3] = rotation * (pose["scale"] * instance.get("scale", 1) * meta["metres_per_unit"])
         at = np.asarray(instance["at"], np.float64) + [pose["x"], pose["y"], pose["z"]]
         old = trackheights.Field(scan.get("model_heights", {}).get(instance["id"], []))
         at[1] += float(field.at(at[0], at[2])[0] + old.at(at[0], at[2])[0])
@@ -376,7 +403,14 @@ def _prepared(folder, asset, stamp):
     model = modeldata.load((folder / "original/model.glb").read_bytes())
     parts = modelmesh.geometry(model, meta)
     native, recipes = ([], {}) if meta.get("native_tree") else modelmesh.materials(model, asset, light(meta["category"]))
-    return {"stamp": (str(folder), stamp), "parts": parts, "materials": native, "recipes": recipes,
+    from scenery import parkedcars
+    proxy = None
+    if meta.get("native_car"):
+        vertices = np.zeros(8, kn5.VERTEX)
+        vertices["pos"] = parkedcars.corners(model.bounds)
+        proxy = {"prefix": "1WALL_", "vertices": vertices, "faces": np.vstack((parkedcars.FACES, parkedcars.FACES[:, ::-1])).astype("<u2"),
+                 "visible": 0, "transparent": 0, "material": 0, "primitive": 0, "source_material": None}
+    return {"stamp": (str(folder), stamp), "parts": parts, "materials": native, "recipes": recipes, "car_proxy": proxy,
             "definitions": model.materials, "pieces": {}, "native_tree": meta.get("native_tree")}
 
 
@@ -416,6 +450,15 @@ class _InstanceData:
     def __init__(self, vertices, faces, instance):
         self.vertices, self.faces = vertices, faces
         self.scale, self.at = instance.get("scale", 1), tuple(instance["at"])
+        self.basis = np.reshape(instance["basis"], (3, 3)) if "basis" in instance else None
+
+    def positions(self):
+        points = self.vertices["pos"].copy()
+        if self.basis is not None:
+            points[:] = points @ self.basis.T
+        points *= self.scale
+        points += self.at
+        return points
 
     def __getitem__(self, index):
         if index == 1:
@@ -424,22 +467,28 @@ class _InstanceData:
             raise IndexError(index)
         vertices = self.vertices.copy()
         # Keep the original two float32 assignments: folding the translation into a matrix changes saved bytes.
-        vertices["pos"] *= self.scale
-        vertices["pos"] += self.at
+        vertices["pos"] = self.positions()
+        if self.basis is not None:
+            for field in ("normal", "tangent"):
+                vertices[field] = vertices[field] @ self.basis.T
         return vertices
 
 
-def _instance_meshes(instance, ready):
+def _instance_meshes(instance, ready, car_proxy=False):
     """Only a new binding computes bounds; native vertices remain shared until Save or compatibility mesh output needs them."""
     result = []
     if ready.get("native_tree"):
         return result             # TreeFX draws the shared .bin; this binding keeps ordinary Undo, groups and portable ownership.
-    for part in _asset_pieces(ready, instance["collision"]):
+    if car_proxy:
+        if instance["collision"] == "none":
+            return []
+        parts = [ready["car_proxy"]]
+    else:
+        parts = _asset_pieces(ready, instance["collision"])
+    for part in parts:
         data = _InstanceData(part["vertices"], part["faces"], instance)
         # Exact old bounds include float32 rounding at the world position. Analytical transformed spheres differ in the index.
-        pos = part["vertices"]["pos"].copy()
-        pos *= data.scale
-        pos += data.at
+        pos = data.positions()
         center = (pos.min(axis=0).astype(np.float64) + pos.max(axis=0)) / 2
         visible = part["visible"]
         result.append({"name": f"{part['prefix']}m2l_model_{instance['id']}_{len(result)}",
@@ -452,21 +501,24 @@ def _instance_meshes(instance, ready):
     return result
 
 
-def extend(ac, name, scan, objects, models):
+def extend(ac, name, scan, objects, models, *, for_save=False):
     """Extend the source layout using immutable asset pieces and only the changed bindings' metadata."""
     with _gate:
         scope = (str(mytracks.ROOT), str(ac), name, scan.get("model_source_path"))
         if _instances.get("scope") != scope:
             _instances.clear()
             _instances["scope"] = scope
-        return _extend(ac, name, scan, objects, models)
+        return _extend(ac, name, scan, objects, models, for_save)
 
 
-def _extend(ac, name, scan, objects, models):
+def _extend(ac, name, scan, objects, models, for_save=False):
     """Register model roots in the ordinary object list and derive each unique asset's real local geometry once."""
     inherited = compiled(ac, name, scan.get("model_source_path"))
     owned = set(inherited["meshes"]) if inherited else set()
     meshes = [{**m, "active": 0, "visible": 0, "renderable": 0} if m["name"] in owned else m for m in scan["meshes"]]
+    if inherited:
+        old_ids = {m["id"] for m in inherited["models"]}
+        objects = {key: entry for key, entry in objects.items() if key not in old_ids}
     if not models:
         _instances["entries"], _instances["assets"] = {}, {}
         return {**scan, "meshes": meshes, "models": [], "model_assets": {}, "model_parts": {}, "model_replacements": []}, objects
@@ -474,6 +526,7 @@ def _extend(ac, name, scan, objects, models):
     materials, resources, prepared, slots = list(scan["materials"]), {}, {}, {}
     previous, current = _instances.get("entries", {}), {}
     present = {t[0] for t in scan["textures"]}
+    bank_geometry, bank_images = 0, {}
     for instance in models:
         asset = instance["asset"]
         if asset not in assets:
@@ -487,6 +540,14 @@ def _extend(ac, name, scan, objects, models):
             assets[asset] = {**meta, "url": f"/api/editor/{name}/model-asset/{asset}"}
             native, recipes = ready["materials"], ready["recipes"]
             slots[asset] = []
+            if for_save and meta.get("native_car"):
+                # The hidden collider can use any material. All artwork is in the shared CSP bank.
+                if not materials:
+                    materials.append(kn5.Material("parked_collision", "ksPerPixel", 0, 0, 0, [], []))
+                slots[asset] = [0]
+                bank_geometry += meta["geometry"]["track_cost"]["bytes"]["none"]
+                bank_images.update({name: recipe["bytes"] for name, recipe in recipes.items()})
+                native = []
             for material in native:
                 slot = next((i for i, previous in enumerate(materials) if previous.name == material.name
                              and any(p[0] == "m2lModelMaterial" and p[1] == 1 for p in previous.props)), None)
@@ -507,10 +568,11 @@ def _extend(ac, name, scan, objects, models):
         listed[instance["id"]] = {"kinds": [kind], "sorts": [meta["name"]], "at": [instance["at"]],
                                    "parents": [-1], "faces": [[]], "details": [{"model": asset, **({"treefx": True} if meta.get("native_tree") else {})}]}
         ready = prepared[asset]
-        key = (asset, ready["stamp"], _json(instance))
+        car_proxy = bool(for_save and meta.get("native_car"))
+        key = (asset, ready["stamp"], _json(instance), car_proxy)
         local = previous.get(key)
         if local is None:
-            local = _instance_meshes(instance, ready)
+            local = _instance_meshes(instance, ready, car_proxy)
         current[key] = local
         for source in local:
             mesh = {**source, "material": slots[asset][source["material"]]}
@@ -522,20 +584,26 @@ def _extend(ac, name, scan, objects, models):
     consumed = {m["id"]: m.get("replaces") for m in inherited["models"]} if inherited else {}
     replacements = [m["replaces"] for m in models if m.get("replaces") and consumed.get(m["id"]) != m["replaces"]]
     return {**scan, "meshes": meshes, "materials": materials, "textures": textures, "model_textures": resources,
-            "models": models, "model_assets": assets, "model_parts": parts,
+            "models": models, "model_assets": assets, "model_parts": parts, "car_bank_bytes": bank_geometry + sum(bank_images.values()),
             "model_replacements": replacements,
             "model_heights": inherited.get("model_heights", {}) if inherited else {}}, listed
 
 
-def snapshot(asset):
-    """Freeze all semantic import settings and the original GLB before an instance can enter the draft."""
-    meta, raw = objectlibrary.get(asset), objectlibrary.original(asset)
+def snapshot_description(meta):
+    """The immutable track identity and metadata of a Library entry. Pure."""
+    asset = meta["id"]
     identity = {"schema": meta["schema"], "model": meta["model"]["sha256"],
                 **{k: meta[k] for k in ("category", "metres_per_unit", "anchor", "collision")}}
     if _digest(identity) != asset:
         raise ValueError("The library model settings have changed; import them again")
     record = {**{k: v for k, v in meta.items() if k not in {"schema", "id"}}, "schema": SCHEMA, "library": asset}
-    id = _digest(record)
+    return _digest(record), record
+
+
+def snapshot(asset):
+    """Freeze all semantic import settings and the original GLB before an instance can enter the draft."""
+    meta, raw = objectlibrary.get(asset), objectlibrary.original(asset)
+    id, record = snapshot_description(meta)
     destination = _folder(id)
     with _gate:
         if destination.is_dir():
@@ -719,7 +787,8 @@ def copy_template(ac, name, now, instance):
     matrix = np.asarray(view_matrices(scan, now["placed"], now["heights"])[instance["id"]]).reshape(4, 4).T
     foot = matrix @ [*meta["anchor"], 1]
     return {"template": {"model": {"asset": instance["asset"], "collision": instance["collision"],
-                                   "turn": pose["turn"], "scale": pose["scale"], "model_scale": instance.get("scale", 1)}},
+                                   "turn": pose["turn"], "scale": pose["scale"], "model_scale": instance.get("scale", 1),
+                                   **({"basis": instance["basis"]} if "basis" in instance else {})}},
             "at": foot[:3].tolist(), "kind": meta["category"]}
 
 
@@ -735,6 +804,8 @@ def copied(ac, name, now, body):
     resolve(ac, name, source.get("asset"))
     instance = {"id": "instance_" + secrets.token_hex(12), "asset": source["asset"], "at": list(at),
                 "replaces": None, "collision": source.get("collision")}
+    if "basis" in source:
+        instance["basis"] = source["basis"]
     if source.get("model_scale", 1) != 1:
         instance["scale"] = source["model_scale"]
     wrong = problems([instance])

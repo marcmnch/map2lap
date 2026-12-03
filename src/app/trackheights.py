@@ -37,7 +37,7 @@ MAX_LIFT_M = 0.5            # how far a road's line goes up over a bulge at most
 SAG_STEP_M = 0.25           # how often along an edge the bulge is looked at: a raster's top lies at its points, this finds it to within 2 cm on a slope of 15 %
 LINE_EDGE_M = 50.0          # how far past a change a line's edge can carry a lift: the longest measured is 22.5 m (Auckland); a longer one could jump at a tile's border
 FOLLOW = {"ground", "road", "walk", "walkcol", "tunnel", "guardrail", "guardrailcol", "gate", "fence", "fencecol", "wire", "racing",
-          "stitch", "stitchcut"}
+          "stitch", "stitchcut", "carcol"}
 # Editor-generated road pieces that follow Bend road on their mapped road, by their retained road IDs: racing kerbs and
 # Stitch road's surface, markings, apron and cut remainders (app/trackstitch.py), which hold absolute heights.
 ROAD_FOLLOWERS = {"racing", "stitch", "stitchcut"}

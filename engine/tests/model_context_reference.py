@@ -4,7 +4,7 @@ from app import modeldata, modelmesh
 from app.trackmodels import compiled, resolve, light
 
 
-def extend(ac, name, scan, objects, models):
+def extend(ac, name, scan, objects, models, *, for_save=False):
     """Register model roots in the ordinary object list and derive each unique asset's real local geometry once."""
     inherited = compiled(ac, name, scan.get("model_source_path"))
     owned = set(inherited["meshes"]) if inherited else set()
@@ -18,6 +18,8 @@ def extend(ac, name, scan, objects, models):
         asset = instance["asset"]
         if asset not in assets:
             folder, meta = resolve(ac, name, asset)
+            if for_save and meta.get("native_car"):
+                raise AssertionError("The eager oracle covers ordinary imported models only")
             model = modeldata.load((folder / "original/model.glb").read_bytes())
             decoded[asset] = model
             parts[asset] = modelmesh.geometry(model, meta)

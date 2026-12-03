@@ -27,7 +27,7 @@ STRICT = "MAP2LAP_STRICT"       # set (tools/check.py, tools/measure.py): a mesh
 LISTED = {"cars", "bld", "bldcol", "props", "pylon", "wire", "rocks", "fence", "fencecol", "fuel", "signs", "pool", "play", "sport",
           "graves", "tower", "fountain"}    # single objects: make_obj says whose each triangle is
 TRACK = {"ground", "water", "foam", "far", "road", "walk", "walkcol", "deck", "tunnel", "rail", "railcol", "guardrail",
-         "guardrailcol", "gate", "racing"}  # the track itself: nothing to delete by a click
+         "guardrailcol", "gate", "racing", "carcol"}  # carcol ownership is carried by portable model bindings
 OF_THE_TRACK = ("_sub",)                    # (a substation's fence: goes with its yard, which stays for now)
 NOT_ALL = {"house"}                         # sorts never deleted all at once: a click would take a whole street
 TREEFX = "trees"                            # the TreeFX trees' ids: trees#<number>
@@ -98,6 +98,7 @@ class TileList:
     def __init__(self):
         self.kinds, self.sorts, self.at, self.parents, self.meshes = [], [], [], [], {}
         self.details = []
+        self.parked = []
         self.treefx = []                    # (TreeFX placements: no triangles, numbered over the track by collect_treefx)
         self.spans, self.poles = {}, {}     # (a span's two ends, a pole's place: linked says which belongs to which)
 
@@ -117,10 +118,11 @@ class TileList:
     def save(self, part):
         """Beside the tile's OBJ part; no objects and no TreeFX trees: no file, not even an older one."""
         path = side_file(part)
-        if self.kinds or self.treefx:
+        if self.kinds or self.treefx or self.parked:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({"kinds": self.kinds, "sorts": self.sorts, "at": self.at, "parents": self.parents, "meshes": self.meshes,
-                           "spans": self.spans, "poles": self.poles, "details": self.details, "treefx": self.treefx}, f)
+                           "spans": self.spans, "poles": self.poles, "details": self.details, "treefx": self.treefx,
+                           "parked": self.parked}, f)
         elif os.path.exists(path):
             os.remove(path)
 

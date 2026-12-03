@@ -23,9 +23,11 @@ test("our shipped trees, rocks and lamps have previews, native cost information 
   await expect(details.getByText("MIT", {exact: true})).toBeVisible();
   await library.screenshot({path: info.outputPath("map2lap-lamp-credits.png")});
   await search.fill(""); await library.getByLabel("Filter objects").selectOption("vehicle");
-  await library.getByRole("button", {name: "Parked saloon — red", exact: true}).click();
-  await expect(details.getByText("Map2Lap (zabooz)", {exact: true})).toBeVisible();
-  await expect(details.getByText("MIT", {exact: true})).toBeVisible();
+  await search.fill("Parked Zenvo (1A)");
+  await library.getByRole("button", {name: "Parked Zenvo (1A)", exact: true}).click();
+  await expect(details.getByText("ProbablyNotG", {exact: true})).toBeVisible();
+  await expect(details.getByText("CC BY 4.0", {exact: true})).toBeVisible();
+  await expect(details).toContainText("Shared parked car model");
   await expect(library.locator("canvas")).toBeVisible();
   await library.getByLabel("Filter objects").selectOption(""); await search.fill("fountain");
   await library.getByRole("button", {name: "Stone fountain", exact: true}).click();
