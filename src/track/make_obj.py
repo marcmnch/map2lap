@@ -229,7 +229,7 @@ class Obj:
         self.mesh_facts = []
         self.source_ownership = {}
 
-    def add(self, name, mat, P, UV, T, N=None, owners=None, source_ids=None, exact_xy=None):
+    def add(self, name, mat, P, UV, T, N=None, owners=None, source_ids=None, exact_xy=None, first_part=0):
         """N: normals per vertex (ENU) or None (obj_to_kn5 makes them). owners: whose each triangle is, a number from self.listed
         or -1 for no one's."""
         fault = objectlist.problem(name, owners is not None)
@@ -244,7 +244,8 @@ class Obj:
         if self.editor is not None and len(T):
             used = P[np.unique(T)]
             bounds = np.c_[used[:, 0], used[:, 2], -used[:, 1]]
-            self.mesh_facts.append({"name": name, "material": mat, "role": objectlist.kind_of(name),
+            fact_name = f"{name}_{first_part}" if first_part else name
+            self.mesh_facts.append({"name": fact_name, "material": mat, "role": objectlist.kind_of(name),
                                     "bounds": [bounds.min(0).round(3).tolist(), bounds.max(0).round(3).tolist()],
                                     "triangles": len(T)})
         # AC duplicates wall faces for two-sided collision. Keep each bridge-concrete OBJ part
@@ -254,7 +255,8 @@ class Obj:
             t = T[s:s + step]
             used, inv = np.unique(t.ravel(), return_inverse=True)
             p, uv, t = P[used], UV[used], inv.reshape(-1, 3) - len(used)
-            part = name if s == 0 else f"{name}_{s // step}"
+            number = first_part + s // step
+            part = f"{name}_{number}" if number else name
             if source_ids is not None:
                 labels = source_ids[s:s + len(t)]
                 if name.startswith("1WALL_deck_"):
@@ -283,6 +285,7 @@ class Obj:
                 self.f.write("".join(f"f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}\n" for a, b, c in t))
             self.nv += len(p)
             self.objects += 1
+        return first_part + (len(T) + step - 1) // step
 
     def close(self):
         self.f.close()
@@ -907,6 +910,17 @@ def _touches_cut_buckets(floors, joins, axis, at):
     return False
 
 
+def _write_ground(obj, name, material, points, uv, faces, strips):
+    """Write terrain faces and any asphalt strip as consecutive parts of the same physics surface."""
+    from scenery import approachmesh
+    points, uv, terrain, asphalt = approachmesh.split(points, uv, faces, strips)
+    next_part = obj.add(name, material, points, uv, terrain)
+    if len(asphalt):
+        repeat = ground.ROAD_LOOKS[ground.DECK_LOOK][1]
+        obj.add(name, "asphalt", points, points[:, :2]/repeat, asphalt, first_part=next_part)
+    return len(terrain) + len(asphalt)
+
+
 def _scenery_tile(tx, ty, part_path):
     """Terrain, water, ground, roads, houses, furniture and trees of one tile into part_path (worker process);
     returns (objects, vertices, triangles per prefix, unknown materials, messages)."""
@@ -938,15 +952,16 @@ def _scenery_tile(tx, ty, part_path):
     _, junctions, pad_owners, _ = _structure_tile(tiles_dir, anc["aid"], tx, ty)
     if junctions:
         shapes.append(("deck_junction", junctions))
+    approach_strips = []
     P, UV, ggroups, _ = ground.build(frame, anc["aid"], tx, ty, _ctx["g"], blockworker._s.dem, anc["dem_zoom"],
                                      depth, blockworker._s.md, TEX_SRC, _ctx["tex_dir"],
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
                                      paint=obj.editor, dry=_ctx["dry"], volumes=volumes, paint_rows=paint_rows,
+                                     approach_strips=approach_strips,
                                      borders=_adjacent_ground(tx, ty, _ctx["tiles"], volumes))
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)
     for pre, T in ggroups.items():
-        obj.add(f"{pre}_ground_{tx}_{ty}", gmat, P, UV, T)
-        tris[pre] = tris.get(pre, 0) + len(T)
+        tris[pre] = _write_ground(obj, f"{pre}_ground_{tx}_{ty}", gmat, P, UV, T, approach_strips)
     if wmesh is not None:
         obj.add(f"nocol_water_{tx}_{ty}", "water", *wmesh)
         tris["water"] = tris.get("water", 0) + len(wmesh[2])

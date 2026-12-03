@@ -20,6 +20,68 @@ from buildings.build import _listed  # noqa: E402
 
 
 class BuildFactsTest(unittest.TestCase):
+    def test_asphalt_material_only_on_the_last_half_metre_of_the_approach(self):
+        from scenery import roadpaint, approachmesh
+        # Half of a banked, 4 m wide end row lies on each side of a tile boundary.
+        # The second road above this one shares its XY footprint.
+        row = [[8., -2., 9.8], [8., 2., 10.2]]
+        chunk = {"fid": "deck", "ground_ends": [True, False], "end_rows": [row, None],
+                 "n": [[8., 0., 10.], [12., 0., 10.]]}
+        seg = np.array([[0., 8., 8., 8.], [18., 0., 18., 8.]])
+        widths, rings = np.array([3., 1.]), [("approach", 1), ("crossing", 1)]
+        strips = []
+        roadpaint.terminal_cuts(seg, widths, rings, roadpaint.end_rows([chunk]),
+                                0., 8., 1., asphalt=np.array([True, True]), strips=strips)
+        p = np.array([[6., 0., 10.], [10., 0., 10.], [10., 3., 10.3], [6., 3., 10.3]])
+        p = np.vstack((p, p + [0., 0., 4.]))
+        t = np.array([[0,1,2], [0,2,3], [4,5,6], [4,6,7]])
+        pos, uv, terrain, asphalt = approachmesh.split(p, p[:, :2]/256, t, strips)
+        def area(faces):
+            tri = pos[faces]
+            return np.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0])[:,2].sum()/2
+        self.assertAlmostEqual(1.0, area(asphalt))
+        self.assertAlmostEqual(24., area(terrain) + area(asphalt))
+        np.testing.assert_allclose(pos[asphalt].min(axis=(0,1)), [7.5, 0., 10.])
+        np.testing.assert_allclose(pos[asphalt].max(axis=(0,1)), [8., 2., 10.2])
+        np.testing.assert_allclose(uv, pos[:, :2]/256)
+        self.assertTrue(any(np.array_equal(face, [4,5,6]) for face in terrain))
+        strips.clear()
+        roadpaint.terminal_cuts(seg, widths, rings, roadpaint.end_rows([chunk]),
+                                0., 8., 1., asphalt=np.array([False, True]), strips=strips)
+        self.assertFalse(strips)
+
+    def test_banked_shared_row_writes_separate_asphalt_and_terrain_with_the_same_grip(self):
+        from scenery import roadpaint
+        from track import obj_to_kn5
+        # A bent shared floor row meets a narrower asphalt approach at its far end.
+        edge = [[8., -3., 10.], [8., 0., 10.], [8.125, 3., 10.15]]
+        chunk = {"fid": "tube", "tunnel": True, "ground_ends": [False, True],
+                 "n": [[12., 0., 10.], edge[1]], "floor_rows": [edge, edge],
+                 "end_rows": [None, [edge[0], edge[2]]]}
+        strips = []
+        roadpaint.terminal_cuts(np.array([[8., 8., 0., 8.]]), np.array([2.]), [("approach", 1)],
+                                roadpaint.end_rows([chunk]), 0., 8., 1., asphalt=[True], strips=strips)
+        p = np.array([[6., -4., 10.], [10., -4., 10.], [10., 4., 10.], [6., 4., 10.]])
+        faces = np.array([[0,1,2], [0,2,3]])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "t_0_0.obj"
+            obj = make_obj.Obj(str(path))
+            make_obj._write_ground(obj, "1GRAVEL_ground_0_0", "ground_0_0", p, p[:, :2]/256, faces, strips)
+            obj.close()
+            meshes = obj_to_kn5.read_obj(path)
+        self.assertEqual(meshes["1GRAVEL_ground_0_0"][0], "ground_0_0")
+        material, vertices, uv, faces = meshes["1GRAVEL_ground_0_0_1"]
+        self.assertEqual(material, "asphalt")
+        xy = vertices[:, [0,2]] * [1,-1]
+        self.assertLessEqual(np.abs(xy[:,1]).max(), 2.000001)
+        np.testing.assert_allclose(uv, xy / ground.ROAD_LOOKS[ground.DECK_LOOK][1], atol=0.00006)
+        for a,b,inward in strips:
+            for corner in (a, b):
+                self.assertLess(np.linalg.norm(xy-corner[:2], axis=1).min(), 1e-5)
+                self.assertLess(np.linalg.norm(xy-(corner[:2]-.5*inward), axis=1).min(), 1e-5)
+        self.assertEqual(len(faces), np.count_nonzero(np.cross(vertices[faces[:,1]]-vertices[faces[:,0]],
+                                                               vertices[faces[:,2]]-vertices[faces[:,0]])[:,1] > 0))
+
     def test_asphalt_stops_at_oblique_structure_row_and_preserves_crossing_road(self):
         # Pixel and ENU northing run in opposite directions. The deck starts on
         # x = 16 + (pixel_y - 12)/2 and the final approach leg is only one pixel.

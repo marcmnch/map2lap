@@ -59,6 +59,9 @@ Nothing of the ground stands in the opening: subtracting the vault keeps steep p
 it) where the ground over the bore falls from the rim into that cutting under the vault; between the floor and the rim
 they stood as needles over the road, and the cut drops them (`structurecut.in_openings`).
 At bridge abutments and tunnel portals, the approach's asphalt paint ends on the structure's end row.
+The last 0.50 m of a matching asphalt approach uses the deck's repeating asphalt material. This covers four
+standard ground texels so filtering at close range cannot draw hillside green into that strip. The strip
+partitions the existing terrain triangles at their original height and keeps each one's physics prefix.
 Each approach is clipped before its paint is combined with crossing roads. This keeps asphalt off the
 embankment or rock face while preserving the road colour on a lower crossing. Its draped marks and gravel edges end on a
 tunnel's row too (`roadmesh.ends_at_row`): ending square to a road meeting the tube at 19.5 degrees, they ran 1.6 m into

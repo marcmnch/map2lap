@@ -358,7 +358,7 @@ def terrain_mesh(frame, aid, tx, ty, g, dem, zoom, depth, md, walls, log):
     return p, faces, owners, lift, keep
 
 
-def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=(), paint_rows=()):
+def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=(), paint_rows=(), approach_strips=None):
     """Terrain of tile (tx, ty): (ENU vertices, UV, triangles by AC prefix,
     texture file). Vertices start with the lattice, then wall cuts and tunnel
     edge patches. depth (n, n) lowers water; walls are cut lines. Writes the
@@ -550,7 +550,9 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
             got = more if got is None else tuple(np.concatenate([a, b]) for a, b in zip(got, more))
         if got is not None:
             segs, hws, look = got
-            cuts = roadpaint.terminal_cuts(segs, hws, rings, paint_rows, x0, y1, sp)
+            asphalt = np.asarray([tex == "road_asphalt" for tex, _, _ in ROAD_LOOKS.values()])[look]
+            cuts = roadpaint.terminal_cuts(segs, hws, rings, paint_rows, x0, y1, sp,
+                                           asphalt=asphalt, strips=approach_strips)
             _paint_looks(img, np.ascontiguousarray(segs, np.float64), np.ascontiguousarray(hws, np.float64),
                          np.ascontiguousarray(look, np.uint8), wx, wy, sp, gc_dir, worn=True, paint=paint, dry=dry, t=t,
                          cuts=cuts)

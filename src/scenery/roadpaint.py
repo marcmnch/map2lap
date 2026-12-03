@@ -17,7 +17,8 @@ def end_rows(chunks):
         for end, terminal in enumerate(chunk.get("ground_ends", ())):
             if not terminal:
                 continue
-            a, b = np.asarray(chunk["end_rows"][end])[:, :2]
+            edge = np.asarray(chunk["end_rows"][end], np.float64)
+            a, b = edge[:, :2]
             centre = np.asarray(chunk["n"], np.float64)[-1 if end else 0, :2]
             tangent = b - a
             normal = np.array([-tangent[1], tangent[0]])
@@ -26,17 +27,38 @@ def end_rows(chunks):
                 continue
             direction = np.sign(normal @ inside) * (-1 if end else 1)
             if direction:
+                if chunk.get("floor_rows"):
+                    edge = np.asarray(chunk["floor_rows"][-1 if end else 0], np.float64)
                 rows.append((chunk["fid"], centre, direction * normal / np.linalg.norm(normal),
-                             bool(chunk.get("tunnel"))))
+                             bool(chunk.get("tunnel")), edge))
     return rows
 
 
-def terminal_cuts(segs, widths, rings, rows, x0, y1, sp):
-    """Paint half-planes per approach segment, in tile pixels. Pure."""
+def _strip_edges(edge, inward, line, half):
+    """Banked pieces of the floor edge within the painted approach line's half width. Pure."""
+    along = line[1] - line[0]
+    along /= np.linalg.norm(along)
+    side = np.array([-along[1], along[0]])
+    # Follow the approach at a skew joint so the back of the strip also fits its width.
+    direction = along if along @ inward > 0 else -along
+    for a, b in zip(edge, edge[1:]):
+        offset, span = (a[:2]-line[0]) @ side, (b[:2]-a[:2]) @ side
+        if abs(span) < 1e-10:
+            if abs(offset) <= half:
+                yield a, b, direction
+            continue
+        lo, hi = sorted(((-half-offset)/span, (half-offset)/span))
+        lo, hi = max(0., lo), min(1., hi)
+        if lo < hi:
+            yield a + lo*(b-a), a + hi*(b-a), direction
+
+
+def terminal_cuts(segs, widths, rings, rows, x0, y1, sp, *, asphalt=None, strips=None):
+    """Paint half-planes per approach segment in tile pixels. Append the matched asphalt end rows to strips in ENU."""
     cuts = defaultdict(list)
     if not rows:
         return cuts
-    owners, centres, inward, tunnels = zip(*rows)
+    owners, centres, inward, tunnels, edges = zip(*rows)
     origins = (np.asarray(centres) - (x0, y1)) * (1., -1.) / sp
     normals = np.asarray(inward) * (1., -1.)
     owners, tunnels = np.asarray(owners), np.asarray(tunnels)
@@ -65,6 +87,7 @@ def terminal_cuts(segs, widths, rings, rows, x0, y1, sp):
             matches = (normals @ direction > 0) & (coincident | (extended & (across < widths[order[0]])))
             for j in np.flatnonzero(matches):
                 origin, normal = origins[j], normals[j]
+                segment = indices[usable[0] if start else usable[-1]]
                 if not coincident[j]:
                     # The same feature can emerge from a short tunnel within the extension
                     # distance. Its next ground piece never crosses this portal's row.
@@ -79,6 +102,11 @@ def terminal_cuts(segs, widths, rings, rows, x0, y1, sp):
                     crossing = points[k-1] + fraction * (points[k] - points[k-1])
                     if np.linalg.norm(crossing - origin) > widths[order[k-1]]:
                         continue
+                    segment = order[k-1]
+                if strips is not None and asphalt[segment]:
+                    # Restrict the material to the painted approach's width, even at a wider deck.
+                    line = segs[segment].reshape(2, 2) * [sp, -sp] + [x0, y1]
+                    strips.extend(_strip_edges(edges[j], inward[j], line, widths[segment]*sp))
                 plane = (*origin, *normal)
                 for i in order:
                     # Short curve segments before the last one can paint past the row too.
