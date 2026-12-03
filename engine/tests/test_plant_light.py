@@ -23,11 +23,16 @@ class MaterialLightTest(unittest.TestCase):
             self.assertAlmostEqual(obj_to_kn5.DEFAULT["ksDiffuse"] * k * 1.3, values["ksDiffuse"])
             self.assertEqual(obj_to_kn5.DEFAULT["ksSpecular"], values["ksSpecular"])
 
-    def test_other_materials_keep_their_values(self):
-        self.assertEqual(obj_to_kn5.VALUES["trees"], obj_to_kn5.light_values("trees"))
-        self.assertEqual(obj_to_kn5.VALUES["asphalt"], obj_to_kn5.light_values("asphalt"))
-        self.assertEqual(obj_to_kn5.VALUES["grass"], obj_to_kn5.light_values("ground_0_0"))
-        self.assertEqual(obj_to_kn5.DEFAULT, obj_to_kn5.light_values("plaster"))
+    def test_exported_materials_take_their_share_of_sky_and_sunlight(self):
+        expected = {
+            "plaster": (0.43, 0.27), "grass": (0.41, 0.27), "ground_0_0": (0.41, 0.27),
+            "asphalt": (0.41, 0.27), "cobble": (0.39, 0.23), "paint": (0.45, 0.31),
+            "water": (0.55, 0.30), "foam": (0.60, 0.30), "trees": (0.31, 0.21),
+        }
+        for material, pair in expected.items():
+            with self.subTest(material=material):
+                values = obj_to_kn5.light_values(material)
+                self.assertEqual(pair, (values["ksAmbient"], values["ksDiffuse"]))
 
 
 class EditorMaterialLightTest(unittest.TestCase):
