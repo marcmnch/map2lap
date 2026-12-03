@@ -37,7 +37,9 @@ class ParkedCarPackTest(unittest.TestCase):
         choices = generated(spots)
         self.assertEqual(choices, generated(spots[::-1]))
         counts = collections.Counter(paint for _, paint in choices.values())
-        self.assertGreater(sum(counts[p] for p in ("White", "Black", "Gray", "Silver")), 360)
+        self.assertEqual(collections.Counter(parkedcars.PAINT_DRAW),
+                         {"White": 15, "Black": 15, "Gray": 15, "Silver": 10, "Blue": 14,
+                          "Red": 8, "Green": 8, "Gold": 7, "Beige": 4, None: 4})
         self.assertGreaterEqual(len(counts), 8)
 
     def test_independent_models_cover_the_complete_pack(self):

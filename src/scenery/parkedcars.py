@@ -14,14 +14,13 @@ CATALOGUE = json.loads((PACK / "catalogue.json").read_bytes())
 KEYS = tuple(CATALOGUE)
 BODY_MATERIAL = json.loads((PACK / "body-materials.json").read_bytes())
 BODY_KEY = {key[:-2]: key for key in BODY_MATERIAL}
-# Axalta 2025 global new-car shares approximate the parked fleet where local colour data is unavailable.
-# RGB factors are linear glTF body colours. "Other" uses the artist's original paint and accents.
+# Percentage of parking spots and linear glTF body colour. None keeps the original artist paint.
 PAINT = {
-    "White": (29, (.83, .84, .83)), "Black": (23, (.013, .016, .020)),
-    "Gray": (22, (.14, .16, .18)), "Silver": (7, (.46, .51, .55)),
-    "Blue": (6, (.025, .10, .29)), "Red": (3, (.45, .023, .030)),
-    "Green": (3, (.023, .13, .073)), "Gold": (3, (.51, .34, .095)),
-    "Beige": (2, (.39, .29, .20)), None: (2, None),
+    "White": (15, (.83, .84, .83)), "Black": (15, (.013, .016, .020)),
+    "Gray": (15, (.14, .16, .18)), "Silver": (10, (.46, .51, .55)),
+    "Blue": (14, (.025, .10, .29)), "Red": (8, (.45, .023, .030)),
+    "Green": (8, (.023, .13, .073)), "Gold": (7, (.51, .34, .095)),
+    "Beige": (4, (.39, .29, .20)), None: (4, None),
 }
 PAINT_DRAW = tuple(name for name, (weight, _) in PAINT.items() for _ in range(weight))
 QUADS = [(0, 3, 2, 1), (4, 5, 6, 7), *((j, (j + 1) % 4, (j + 1) % 4 + 4, j + 4) for j in range(4))]
