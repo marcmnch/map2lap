@@ -12,7 +12,9 @@ const NONE = "—";
 
 /** Pointer details or just coordinates for the collapsed overlay. Empty values keep their rows; technical Inspector details
     use the same full table. A listed id identifies one object inside meshes merged by tile and material. */
-export function HoverBox({hovered: h, id = "hover-box", positionOnly = false}: {hovered: Hovered | null; id?: string; positionOnly?: boolean}) {
+export function HoverBox({hovered: h, position = h, id = "hover-box", positionOnly = false}: {
+  hovered: Hovered | null; position?: Hovered | null; id?: string; positionOnly?: boolean;
+}) {
   const b = h?.treefx;
   const or = (value: ReactNode | null | undefined | false) => value === null || value === undefined || value === false ? NONE : value;
   return (
@@ -36,10 +38,10 @@ export function HoverBox({hovered: h, id = "hover-box", positionOnly = false}: {
       </dl>
       <h4>Position</h4></>}
       <dl>
-        <Row label="AC x, y, z">{or(h && `${fixed(h.at[0])}, ${fixed(h.at[1])}, ${fixed(h.at[2])}`)}</Row>
-        {!positionOnly && <><Row label="Tile">{or(h && `${h.tile[0]}, ${h.tile[1]}`)}</Row>
-        <Row label="Route">{or(h?.route && `${Math.round(h.route.metre)} m, ${fixed(h.route.off, 1)} m off`)}</Row></>}
-        <Row label="Lat, lon">{or(h?.latLon && `${fixed(h.latLon[0], 6)}, ${fixed(h.latLon[1], 6)}`)}</Row>
+        <Row label="AC x, y, z">{or(position && `${fixed(position.at[0])}, ${fixed(position.at[1])}, ${fixed(position.at[2])}`)}</Row>
+        {!positionOnly && <><Row label="Tile">{or(position && `${position.tile[0]}, ${position.tile[1]}`)}</Row>
+        <Row label="Route">{or(position?.route && `${Math.round(position.route.metre)} m, ${fixed(position.route.off, 1)} m off`)}</Row></>}
+        <Row label="Lat, lon">{or(position?.latLon && `${fixed(position.latLon[0], 6)}, ${fixed(position.latLon[1], 6)}`)}</Row>
         {!positionOnly && <Row label="Camera">{or(h && `${fixed(h.distance, 1)} m away`)}</Row>}
       </dl>
     </div>

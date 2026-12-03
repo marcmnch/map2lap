@@ -189,7 +189,7 @@ test("Move follows a slope and keeps a raised object's clearance, including afte
     const p = {x: raised.x + 25, y: raised.y + 65 - up};
     // Clear the previous hit before scanning: its stale label can otherwise accept a point beside the moved tree.
     await page.mouse.move(AWAY.x, AWAY.y);
-    await expect(page.locator("#hover-box")).toBeHidden();
+    await expect(page.locator("#hover-box")).toHaveAttribute("data-empty", "");
     await page.mouse.move(p.x, p.y);
     if (await expect(page.locator("#hover-box")).toContainText(NEAR_TREE, {timeout: 200}).then(() => true, () => false)) { again = p; break; }
   }

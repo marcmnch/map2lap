@@ -1,5 +1,5 @@
 // The Editor: a track in 3D, the camera, the hover box, loading and its faults.
-import {centre, dragMouse, expect, openEditor as loadEditor, openSettings, scene, stillView, test} from "./fixtures";
+import {centre, dragMouse, expect, openEditor as loadEditor, openSettings, scene, stillView, test, VIEW_ALONE} from "./fixtures";
 
 const box = (page: import("@playwright/test").Page) => page.locator("#hover-box");
 
@@ -139,28 +139,41 @@ test("the hover box: a tree has its own id, kind and size; beside its crown the 
   await expect(box(page)).not.toContainText(/ID\s*—/);
 });
 
-test("the hover box goes over the sky and off the view", async ({page}) => {
+test("the hover box keeps the last position over the sky and off the view until the track changes", async ({page}) => {
   await openEditor(page);
-  await hoverCentre(page);
+  const xyz = box(page).locator("dt").filter({hasText: "AC x, y, z"}).locator("+ dd");
+  const latLon = box(page).locator("dt").filter({hasText: "Lat, lon"}).locator("+ dd");
+  await expect(xyz).toBeVisible();
+  await expect(xyz).toHaveText("—");
+  const c = await centre(scene(page));
+  await page.mouse.move(c.x, c.y);
   await expect(box(page)).not.toHaveAttribute("data-empty");
+  const first = await xyz.innerText(), geo = await latLon.innerText();
   const view = (await scene(page).boundingBox())!;
   await page.mouse.move(view.x + 200, view.y + 2);
   await expect(box(page)).toHaveAttribute("data-empty", "");
-  await hoverCentre(page);
+  await expect(xyz).toHaveText(first);
+  await expect(latLon).toHaveText(geo);
+  await page.mouse.move(c.x + 20, c.y);
   await expect(box(page)).not.toHaveAttribute("data-empty");
+  await expect(xyz).not.toHaveText(first);
+  const second = await xyz.innerText();
   await page.mouse.move(100, 500);
   await expect(box(page)).toHaveAttribute("data-empty", "");
+  await expect(xyz).toHaveText(second);
+  await page.locator("#edit-track").selectOption("beta");
+  await expect(xyz).toHaveText("—");
 });
 
 test("W moves and stops when let go; A too; the dropdown keeps its track", async ({page}) => {
   await openEditor(page);
   const start = await stillView(page);
   await page.keyboard.down("w");
-  await expect.poll(async () => (await scene(page).screenshot()).equals(start)).toBe(false);
+  await expect.poll(async () => (await scene(page).screenshot(VIEW_ALONE)).equals(start)).toBe(false);
   await page.keyboard.up("w");
   await stillView(page);
   await page.keyboard.down("a");
-  await expect.poll(async () => (await scene(page).screenshot()).equals(start)).toBe(false);
+  await expect.poll(async () => (await scene(page).screenshot(VIEW_ALONE)).equals(start)).toBe(false);
   await page.keyboard.up("a");
   await stillView(page);
   await expect(page.locator("#edit-track")).toHaveValue("alpha");

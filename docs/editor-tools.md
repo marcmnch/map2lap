@@ -2,7 +2,8 @@
 
 Start with [Editor data flow and Save](editor.md). Source owners below are relative to `src/` or `ui/src/editor/`.
 The authoritative tool names, keys, sidebar groups, tooltips, help and selection rules are `tools/toolDefs.ts`; ToolPanel
-and Help only show them. Road tools are in the sidebar's Road group; Elevation is under Terrain.
+and Help only show them. Help starts collapsed and opens above its button at the bottom right of the 3D view.
+Road tools are in the sidebar's Road group; Elevation is under Terrain.
 
 ## Tool framework
 
@@ -199,7 +200,8 @@ or the next Race with opponents refreshes stale hints from the saved recipe.
 ## Selection and Inspector
 
 The Inspector has a fixed width and Selection, Properties and Details tabs. Selection stays pinned while Under pointer
-follows the mouse. Under pointer starts collapsed to the position; opening it is remembered in this browser.
+follows the mouse. Under pointer keeps the last position on the current track when the mouse crosses the sky or leaves
+the view. It starts collapsed to the position; opening it is remembered in this browser.
 Selection shows Appearance then Options; Properties contains time/date, conditions and scenery; Details holds geometry,
 track statistics and edit notes. Errors outside dialogs use the page's toast stack (`editorToasts.ts`); dialogs own their errors.
 

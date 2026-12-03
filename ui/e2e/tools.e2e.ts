@@ -495,8 +495,16 @@ test("Delete's brush frames what is under its ring and deletes it as one Undo; S
 
 test("Help says how the Editor is worked with Select, and what the tool on does with its keys, changing with it", async ({page}) => {
   await openEditor(page);
-  const help = page.locator("#edit-help");
-  await expect(help).toHaveAttribute("open", "");
+  const help = page.locator("#scene #edit-help"), toggle = help.locator("summary");
+  await expect(toggle).toBeVisible();
+  await expect(help.getByRole("heading")).toBeHidden();
+  const before = (await toggle.boundingBox())!, view = (await scene(page).boundingBox())!;
+  expect(view.x + view.width - before.x - before.width).toBeCloseTo(12, 0);
+  expect(view.y + view.height - before.y - before.height).toBeCloseTo(12, 0);
+  await toggle.click();
+  await expect(help.getByRole("heading")).toBeVisible();
+  expect((await help.getByRole("heading").boundingBox())!.y).toBeLessThan(before.y);
+  expect((await toggle.boundingBox())!.y).toBeCloseTo(before.y, 0);
   await expect(help).toContainText("Esc ends a tool");
   await expect(help.getByRole("heading")).toHaveText("Select (V)");
   await scene(page).focus();
@@ -514,6 +522,8 @@ test("Help says how the Editor is worked with Select, and what the tool on does 
   await scene(page).focus();
   await page.keyboard.press("Escape");
   await expect(help.getByRole("heading")).toHaveText("Select (V)");
+  await toggle.click();
+  await expect(help.getByRole("heading")).toBeHidden();
 });
 
 test("the bar's keys: the options reach Shift, Ctrl, Alt, Ctrl+Alt from left to right, what is held is lit", async ({page}) => {

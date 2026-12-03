@@ -3,7 +3,7 @@ import type {Page} from "@playwright/test";
 import {centre, expect, scene, stillView} from "./fixtures";
 import type {Placement} from "../src/editor/tools/placing";
 
-export const AWAY = {x: 100, y: 500};              // (the mouse off the view: no hover box in the picture)
+export const AWAY = {x: 100, y: 500};              // the mouse off the view
 
 export const NEAR_TREE = "trees#1";      // (the spruce on the road ahead: e2e/server.py, TreeFX)
 
@@ -13,12 +13,12 @@ export const box = (page: Page) => page.locator("#hover-box");
 
 export const saved = (page: Page) => expect(page.locator("#edit-bar")).toHaveAttribute("data-kept", "saved");     // (the changes kept in the background, not the track)
 
-export const VIEW_ALONE = {style: "[data-tool-options], [aria-label=Notifications] { visibility: hidden; }"};     // (tool options and toasts stand over the view)
+export {VIEW_ALONE} from "./fixtures";
 
 /** The picture of the view alone, once it stands still and the mouse is off it. */
 export async function picture(page: Page) {
   await page.mouse.move(AWAY.x, AWAY.y);
-  return stillView(page, VIEW_ALONE);
+  return stillView(page);
 }
 
 /** Find a fixture tree on the centre line of the view. */

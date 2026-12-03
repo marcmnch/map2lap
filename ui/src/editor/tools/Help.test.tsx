@@ -76,6 +76,6 @@ test("Racing kerb Help names B, Road and Free, and the modifier controls", () =>
   expect(help).toMatch(/Ctrl \+ Alt \+ wheel.*flat, rounded or ribbed profile/);
 });
 
-test("Help starts open, so a tool's keys show without a click", () => {
-  expect(renderToStaticMarkup(<Help tool="select" />)).toMatch(/<details id="edit-help"[^>]* open=""/);
+test("Help starts collapsed", () => {
+  expect(renderToStaticMarkup(<Help tool="select" />)).not.toMatch(/<details[^>]* open=""/);
 });

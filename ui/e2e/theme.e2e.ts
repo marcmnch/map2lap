@@ -1,4 +1,4 @@
-import {card, clickMap, expect, openEditor, openSettings, scene, stillView, test} from "./fixtures";
+import {card, clickMap, expect, openEditor, openSettings, scene, stillView, test, VIEW_ALONE} from "./fixtures";
 
 const themeKey = "map2lap.theme";
 const root = (page: import("@playwright/test").Page) => page.locator("html");
@@ -149,12 +149,10 @@ test("changing appearance leaves the rendered track unchanged", async ({page}) =
   await page.mouse.move(10, 10);
   await page.screenshot({path: test.info().outputPath("dark-editor.png")});
   // A canvas screenshot includes HTML over the track. Only the 3D rendering should be theme-independent.
-  const hiddenControls = await page.addStyleTag({content: '[data-tool-options], #sun-clock { visibility: hidden; }'});
   const before = await stillView(page);
   await toggle(page).click();
   await page.mouse.move(10, 10);
-  await expect.poll(async () => (await scene(page).screenshot()).equals(before)).toBe(true);
-  await hiddenControls.evaluate(el => el.parentNode?.removeChild(el));
+  await expect.poll(async () => (await scene(page).screenshot(VIEW_ALONE)).equals(before)).toBe(true);
   await page.screenshot({path: test.info().outputPath("light-editor.png")});
   await openSettings(page);
   await page.getByRole("dialog").screenshot({path: test.info().outputPath("light-settings.png")});

@@ -1,10 +1,12 @@
 // What every browser test starts from: a server of its worker's own (e2e/server.py), everything as new, a page without
 // faults in its console. Tests wait for what happens, never for a time.
 import {spawn} from "node:child_process";
+import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {test as base, expect, type Locator, type Page} from "@playwright/test";
 
 const REPO = join(import.meta.dirname, "..", "..");
+export const VIEW_ALONE = {style: readFileSync(join(import.meta.dirname, "view-alone.css"), "utf8")};
 const PYTHON = process.platform === "win32" ? join(REPO, ".venv", "Scripts", "python.exe") : join(REPO, ".venv", "bin", "python");
 
 export interface Backend {
@@ -109,7 +111,7 @@ export async function openSettings(page: Page, tab: "General" | "Map2Lap" | "Edi
 }
 
 /** The 3D view as an image, once it stands still. */
-export async function stillView(page: Page, options?: Parameters<Locator["screenshot"]>[0]) {
+export async function stillView(page: Page, options: Parameters<Locator["screenshot"]>[0] = VIEW_ALONE) {
   let last = await scene(page).screenshot(options);
   await expect.poll(async () => {
     const now = await scene(page).screenshot(options);

@@ -21,8 +21,9 @@ import {MaterialLibrary} from "./library/MaterialLibrary";
 import {NOT_ALL, sortName} from "./scene/inspect";
 import {SaveDialog} from "./state/SaveDialog";
 import {FileButtons, ToolPanel} from "./tools/ToolPanel";
+import {Help} from "./tools/Help";
 import {toolDef, type GlobalKey, type Tool} from "./tools/toolDefs";
-import {useToolHost, type ToolControllers} from "./tools/toolHost";
+import {usable, useToolHost, type ToolControllers} from "./tools/toolHost";
 import {useBand} from "./tools/useBand";
 import {useSeparation} from "./tools/useSeparation";
 import {useBank} from "./tools/useBank";
@@ -93,6 +94,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const [groupBusy, setGroupBusy] = useState(false);
   const [replaceTargets, setReplaceTargets] = useState<string[]>([]);
   const editable = edits.canEdit();
+  const shownTool = usable(tool, editable) ? tool : "select";
   const unsavedAiDraft = useMemo(() => !!state.inTurn || hasUnsavedChanges(state), [state]);
   /** Whether t is the tool on and the track can be changed now. */
   const working = (t: Tool) => tool === t && editable;
@@ -300,7 +302,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
       {toolsHost && createPortal(<ToolPanel routeTrack={routeTrack} aiPanel={<>{aiLine.panel(() => void saving.save(true), saving.busy || saving.recalculating)}
         {timedMode && <RecordLine stage={timedMode === "route"} name={name} edits={edits} state={state} view={view}
           disabled={!editable || saving.busy || aiLine.working} onAccept={() => { if (tool !== "ai-move") takeUp("ai-move"); view.focus(); }} />}</>}
-        save={state.save} editable={editable} tool={tool}
+        save={state.save} editable={editable} tool={shownTool}
         onUndo={state.canUndo && editable ? thenView(view, () => void edits.inTurn(() => edits.undo())) : undefined}
         onRedo={state.canRedo && editable ? thenView(view, () => void edits.inTurn(() => edits.redo())) : undefined}
         onTool={t => { takeUp(t); setNote(null); view.focus(); }} onModels={thenView(view, openModels)} />, toolsHost)}
@@ -334,6 +336,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
           onHeight={rise => walls.change(wallIds, {rise})} onTexture={() => { setMenu(null); setLibraryTab("textures"); }}
           onOriginal={() => walls.change(wallIds, {material: null})} onReset={() => walls.change(wallIds, {reset: true})} /> : <TransformFields move={move} />)} />, inspectorHost)}
       {options}
+      <Help tool={shownTool} />
       <ToolToasts shown={shown} />
       {menu && (
         <ViewMenu at={menu} object={!!picked?.id} mark={editable ? markLabel : null} canDelete={removable.length > 0 && editable} onClose={closeMenu}

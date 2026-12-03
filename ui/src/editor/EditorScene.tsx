@@ -5,7 +5,6 @@ import type {TimedMode} from "../types";
 import type {Controls} from "./scene/controls";
 import styles from "./EditorScene.module.css";
 import {EditTools} from "./EditTools";
-import type {Hovered} from "./types";
 import {TrackView, type Say} from "./scene/view";
 import {PointerInfo} from "./inspector/PointerInfo";
 import {InspectorPanel} from "./inspector/Inspector";
@@ -34,7 +33,6 @@ export default function EditorScene({name, title, routeTrack, timedMode, taken, 
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<TrackView | null>(null);
-  const [hovered, setHovered] = useState<Hovered | null>(null);
   const [rectangle, setRectangle] = useState<SelectionRectangle | null>(null);
   const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
 
@@ -42,7 +40,6 @@ export default function EditorScene({name, title, routeTrack, timedMode, taken, 
   useEffect(() => {
     if (!hasTrack) return;
     const v = new TrackView(host.current!);
-    v.setHover(setHovered);
     v.setSelectionRectangle(setRectangle);
     setView(v);
     return () => { v.dispose(); setView(null); };
@@ -69,7 +66,7 @@ export default function EditorScene({name, title, routeTrack, timedMode, taken, 
         {name ? <div className={styles.view} ref={host} /> : <EmptyWorkspace />}
         {rectangle && <div className={styles.rectangle} aria-label="Selection rectangle"
           style={{left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height}} />}
-        {view && name && <PointerInfo hovered={hovered} />}
+        {view && name && <PointerInfo key={trackKey} view={view} />}
       {view && name && <EditTools loaded={loaded === trackKey} routeTrack={routeTrack} key={`${name} ${built}`} name={name} title={title} timedMode={timedMode} visible={visible} taken={taken} view={view} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost} elevationSpeed={controls.elevationSpeed}
                                   inspectorHost={inspectorHost}
                                   reopen={() => void view.open(name, report)} onSaved={onSaved} onDelete={onDelete} />}

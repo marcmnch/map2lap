@@ -1,5 +1,6 @@
 /* What the tool on can be set to: over the view, at its bottom middle */
-.options { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; flex-direction: column;
+.options { position: absolute; inset: auto calc(20px + var(--help-toggle-width)) 12px 12px; margin-inline: auto;
+           width: max-content; max-width: calc(100% - 32px - var(--help-toggle-width)); display: flex; flex-direction: column;
            align-items: center; gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); font-size: 13px; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; }
 .title { margin-right: 2px; }
