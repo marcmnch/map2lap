@@ -75,7 +75,8 @@ class BuiltinTest(unittest.TestCase):
                 break
         self.assertEqual(len(builtinobjects.catalogue(self.root)), len(all_items))
         self.assertGreater(len(all_items), 100)
-        self.assertEqual(42, objectlibrary.listing(category="vehicle")["total"])
+        self.assertEqual(40, objectlibrary.listing(category="vehicle")["total"])
+        self.assertEqual([], objectlibrary.listing(category="vehicle", query="The Pacific")["items"])
         self.assertTrue(objectlibrary.listing(query="fountain")["items"])
 
     def test_hiding_a_builtin_keeps_its_bytes_and_never_changes_an_import(self):

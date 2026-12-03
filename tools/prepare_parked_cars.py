@@ -74,7 +74,7 @@ def vehicle(model, instances, name):
 
 
 def prepare(sources, folder):
-    """Write all 42 vehicles and their catalogue and credits from the three pinned source files."""
+    """Write the selected vehicles, catalogue and credits from the three pinned source files."""
     catalogue, notices, surfaces = {}, [], {}
     folder.mkdir(parents=True, exist_ok=True)
     for pack, (file, digest) in enumerate(PACKS.items(), 1):
@@ -99,6 +99,9 @@ def prepare(sources, folder):
             family, suffix = re.fullmatch(r"(.+?)(\.001)?", name).groups()
             colour = "B" if suffix else "A"
             key = f"p{pack}_{family.lower().replace(' ', '_')}_{colour.lower()}"
+            if pack == 3 and family == "The Pacific":
+                (folder / (key + ".glb")).unlink(missing_ok=True)
+                continue
             catalogue[key] = f"Parked {family} ({pack}{colour})"
             group = [instances[n] for n in descendants(nodes, number) if n in instances]
             glb = vehicle(model, group, name)

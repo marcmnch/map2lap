@@ -42,9 +42,12 @@ class ParkedCarPackTest(unittest.TestCase):
                           "Red": 8, "Green": 8, "Gold": 7, "Beige": 4, None: 4})
         self.assertGreaterEqual(len(counts), 8)
 
-    def test_independent_models_cover_the_complete_pack(self):
+    def test_shipped_models_match_the_parking_catalogue_without_the_pacific(self):
+        from scenery import parkedcars
         files = sorted((ROOT / "assets/parked-cars").glob("*.glb"))
-        self.assertEqual(collections.Counter(p.stem.split("_")[0] for p in files), {"p1": 14, "p2": 14, "p3": 14})
+        self.assertTrue({"p3_the_pacific_a", "p3_the_pacific_b"}.isdisjoint(parkedcars.KEYS))
+        self.assertEqual({p.stem for p in files}, set(parkedcars.KEYS))
+        self.assertEqual(collections.Counter(p.stem.split("_")[0] for p in files), {"p1": 14, "p2": 14, "p3": 12})
         triangles = 0
         for path in files:
             with self.subTest(model=path.stem):
@@ -59,7 +62,7 @@ class ParkedCarPackTest(unittest.TestCase):
                 self.assertIn("ProbablyNotG", credit["author"])
                 self.assertIn("source", credit)
                 triangles += sum(len(part.indices) for part in model.primitives)
-        self.assertEqual(91286, triangles)
+        self.assertEqual(87298, triangles)
 
 
 if __name__ == "__main__":
