@@ -14,7 +14,7 @@ import {installationNotice, type InstallationTarget} from "./components/installa
 import {activeInstallation, settingsAttention} from "./components/settingsAttention";
 import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
-import {BugIcon, EditorIcon, GearIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
+import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {groupOf, MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
@@ -221,6 +221,7 @@ export function App() {
             {tracks.length > 0 && <span aria-hidden="true" className={`${styles.count}${outdated ? ` ${styles.warn}` : ""}`}>{tracks.length}</span>}
           </>, `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}${outdated ? " · Some tracks were built with an older version" : ""}`)}
           {workspaceButton("edit", "Editor", "nav-editor", <EditorIcon />)}
+          <button type="button" className={styles.destination} aria-label="Multiplayer" title="Coming soon" disabled><MultiplayerIcon /></button>
           <span className={styles.indicator} data-testid="nav-indicator" aria-hidden="true" />
         </div>
         <button type="button" data-testid="report-bug" className={`${styles.destination} ${styles.reportBug}`}
@@ -241,7 +242,7 @@ export function App() {
         <div className={styles.head}>
           <div className={styles.brand}>
             <b>Map2Lap</b>
-            <span data-testid="app-version">Real roads for Assetto Corsa{version && ` · v${version}`}</span>
+            {version && <span data-testid="app-version">v{version}</span>}
           </div>
           {release.newer && (
             <button className={styles.update} title={`Map2Lap ${release.newer} is out (you have ${version}): open Settings`}

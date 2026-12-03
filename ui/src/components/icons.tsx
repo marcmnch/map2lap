@@ -19,6 +19,9 @@ export const MyTracksIcon = () => (
 export const EditorIcon = () => (
   <Icon size={26}><path d="m4 15 11-11a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1 1-6ZM13 6l5 5" /></Icon>
 );
+export const MultiplayerIcon = () => (
+  <Icon size={26}><circle cx="9" cy="8" r="3" /><path d="M2 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1" /></Icon>
+);
 
 export const CopyIcon = () => (
   <Icon size={15}><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></Icon>

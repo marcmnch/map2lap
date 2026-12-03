@@ -64,17 +64,25 @@ test("a failed immediate Save keeps Start driving disabled", async ({page, backe
   expect(await backend.calls()).not.toContainEqual(["play", "alpha"]);
 });
 
-test("Delete track in the Save popup asks first, then the open track is gone from Assetto Corsa and the Editor's list", async ({page}) => {
+test("Delete track below Save and beside Library confirms before removing the open track", async ({page}) => {
   await openEditor(page);
   const file = page.locator("#editor section").filter({has: page.getByRole("heading", {name: "File", exact: true})});
-  await expect(file.getByRole("button", {name: "Delete track", exact: true})).toHaveCount(0);
+  const remove = file.getByRole("button", {name: "Delete track", exact: true});
+  await expect(remove).toBeEnabled();
+  const deletion = (await remove.boundingBox())!;
+  const library = (await file.getByRole("button", {name: "Library", exact: true}).boundingBox())!;
+  const save = (await file.locator("#edit-save").boundingBox())!;
+  expect(deletion.x).toBe(save.x);
+  expect(deletion.y).toBeGreaterThanOrEqual(save.y + save.height);
+  expect(deletion.y).toBe(library.y);
+  expect(deletion.x + deletion.width).toBeLessThanOrEqual(library.x);
   await page.locator("#edit-save-more").click();
   const popup = page.locator("#save-dialog");
-  const remove = popup.getByRole("button", {name: "Delete track", exact: true});
-  await expect(popup.getByRole("button")).toHaveText(["Delete track", "Cancel", "Overwrite", "Save as new track"]);
+  await expect(popup.getByRole("button")).toHaveText(["Cancel", "Overwrite", "Save as new track"]);
   const copy = popup.getByRole("button", {name: "Save as new track", exact: true});
   expect(await copy.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(
     await popup.getByRole("button", {name: "Overwrite", exact: true}).evaluate(el => getComputedStyle(el).backgroundColor));
+  await popup.getByRole("button", {name: "Cancel"}).click();
   page.removeAllListeners("dialog");
   const asked = page.waitForEvent("dialog");
   const firstClick = remove.click();
@@ -87,6 +95,7 @@ test("Delete track in the Save popup asks first, then the open track is gone fro
   page.once("dialog", d => void d.accept());
   await remove.click();
   await expect(page.locator('#edit-track option[value="alpha"]')).toHaveCount(0);
+  await expect(remove).toBeDisabled();
 });
 
 test("Save: asked once, then written at once; the trees AC gets are without the tree, the work stays shown; Play saves first", async ({page,backend}) => {

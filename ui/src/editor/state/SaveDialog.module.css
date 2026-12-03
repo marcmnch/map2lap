@@ -9,5 +9,4 @@
 .buttons button:not(:disabled):hover { border-color: var(--accent); }
 .buttons button:disabled { opacity: .45; cursor: default; }
 .buttons .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.buttons .danger { color: var(--error); margin-right: auto; }
 .note { margin: 0; color: var(--muted); font-size: 12px; }

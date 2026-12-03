@@ -13,7 +13,8 @@
 }
 .destination { position: relative; display: grid; place-items: center; width: var(--button-size); height: var(--button-size); flex: none;
                padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
-.destination:hover { color: var(--text); background: var(--panel); }
+.destination:not(:disabled):hover { color: var(--text); background: var(--panel); }
+.destination:disabled { opacity: .42; cursor: default; }
 .destination[aria-current=page] { background: var(--accent-soft); color: var(--accent); }
 .destination:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sidebar { --sidebar-heading: 17px; --sidebar-label: 14px; --sidebar-note: 13px; --sidebar-label-weight: 500;
@@ -28,17 +29,16 @@
 .attention { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: 2px solid var(--raised);
              border-radius: 50%; display: grid; place-items: center; background: var(--warn); color: var(--panel);
              font-size: 10px; font-weight: 800; line-height: 1; }
-/* The update link sits on the name's line so its arrival leaves the tagline in place. */
-.update { position: absolute; right: 0; top: 1px; font-size: 11px; font-weight: 700; border: 0; cursor: pointer;
+.update { margin-left: auto; font-size: 11px; font-weight: 700; border: 0; cursor: pointer;
           letter-spacing: .04em; text-transform: uppercase; padding: 4px 9px; border-radius: 99px;
           background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 1px var(--ok) inset; }
 .update:hover { background: var(--ok); color: var(--ok-ink); }
 .mark { width: 30px; height: 30px; border-radius: 8px; flex: none;
         background: repeating-conic-gradient(var(--text) 0 25%, var(--panel) 0 50%) 0 0 / 10px 10px;
         box-shadow: inset 0 0 0 2px var(--text); }
-.brand { flex: 1; min-width: 0; }
+.brand { display: flex; align-items: baseline; gap: 7px; }
 .brand b { display: block; font-size: 18px; letter-spacing: -.01em; }
-.brand span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--sidebar-note); }
+.brand span { color: var(--muted); font-size: var(--sidebar-note); }
 
 .count { position: absolute; right: 0; bottom: 0; font-size: 10px; font-weight: 700; min-width: 16px; padding: 0 3px; border-radius: 99px;
          background: var(--raised); border: 1px solid var(--line); color: var(--muted); }

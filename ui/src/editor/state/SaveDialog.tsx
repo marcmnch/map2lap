@@ -12,14 +12,13 @@ function copyOf(title: string, taken: string[]) {
 /** Saving as in a word processor: write the track in its place, or as a new track beside it. The name left as it is: "(copy)" comes by
     itself; another one: a new track only. title: this track's; taken: the other tracks' titles. canOverwrite: there is something to
     write in its place. */
-export function SaveDialog({title, taken, canOverwrite, onOverwrite, onSaveNew, onCancel, onDelete}: {
+export function SaveDialog({title, taken, canOverwrite, onOverwrite, onSaveNew, onCancel}: {
   title: string;
   taken: string[];
   canOverwrite: boolean;
   onOverwrite: () => void;
   onSaveNew: (title: string) => void;
   onCancel: () => void;
-  onDelete: () => void;
 }) {
   const [name, setName] = useState(title);
   const wanted = name.trim(), same = wanted === title;
@@ -43,7 +42,6 @@ export function SaveDialog({title, taken, canOverwrite, onOverwrite, onSaveNew, 
         </label>
         <p id="save-taken" className={styles.note}>{fault ?? `Save as new track makes “${newTitle}”. Whatever you delete can be brought back later.`}</p>
         <div className={styles.buttons}>
-          <button type="button" className={styles.danger} onClick={onDelete}>Delete track</button>
           <button type="button" onClick={onCancel}>Cancel</button>
           <button type="button" disabled={!overwrites} onClick={onOverwrite}>Overwrite</button>
           <button type="submit" className={styles.primary} disabled={!!fault}>Save as new track</button>

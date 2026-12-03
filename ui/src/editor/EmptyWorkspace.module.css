@@ -1,0 +1,7 @@
+.workspace { position: absolute; inset: 0; overflow: hidden; background-color: var(--bg);
+             background-image: radial-gradient(color-mix(in srgb, var(--muted) 24%, transparent) .8px, transparent .9px);
+             background-size: 19px 19px; }
+.map { position: absolute; inset: 0; width: 100%; height: 100%; }
+.contours { stroke: color-mix(in srgb, var(--accent) 18%, transparent); stroke-width: .8; }
+.road { stroke: color-mix(in srgb, var(--map-route) 62%, var(--bg)); }
+.centreline { stroke: color-mix(in srgb, var(--text) 58%, var(--bg)); }

@@ -1,0 +1,11 @@
+.picker { position: relative; }
+.track { width: 100%; }
+.list, .noMatch { position: absolute; z-index: 3; top: calc(100% + 4px); left: 0; width: 100%; border: 1px solid var(--line);
+                  border-radius: 9px; background: var(--raised); box-shadow: var(--shadow); }
+.list { height: auto; max-height: 36vh; padding: 5px; }
+.list option { padding: 5px 8px; border-radius: 4px; cursor: pointer; }
+.list option:checked { background: var(--accent-soft); color: var(--text); }
+.list optgroup { color: var(--muted); }
+.list option { color: var(--text); }
+.list:empty { visibility: hidden; }
+.noMatch { padding: 10px 12px; color: var(--muted); }

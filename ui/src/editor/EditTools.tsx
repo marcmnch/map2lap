@@ -290,11 +290,20 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
 
   return (
     <>
-      {fileHost && createPortal(<FileButtons edits={edits} view={view} saving={saving} onLibrary={openLibrary} />, fileHost)}
+      {fileHost && createPortal(<FileButtons onSave={saving.canSave ? thenView(view, () => void saving.save()) : undefined}
+        onSaveAs={editable && !saving.busy ? saving.saveAs : undefined}
+        onDelete={editable && !saving.busy && !saving.asking ? onDelete : undefined}
+        onPlay={saving.canPlay ? thenView(view, () => void saving.drive()) : undefined}
+        playLabel={saving.starting ? "Starting …" : saving.busy ? "Saving …" : saving.waiting?.play ? "Waiting …" : undefined}
+        onLibrary={thenView(view, openLibrary)} />, fileHost)}
       {savedHost && createPortal(saving.savedText, savedHost)}
       {toolsHost && createPortal(<ToolPanel routeTrack={routeTrack} aiPanel={<>{aiLine.panel(() => void saving.save(true), saving.busy || saving.recalculating)}
         {timedMode && <RecordLine stage={timedMode === "route"} name={name} edits={edits} state={state} view={view}
-          disabled={!editable || saving.busy || aiLine.working} onAccept={() => { if (tool !== "ai-move") takeUp("ai-move"); view.focus(); }} />}</>} state={state} edits={edits} view={view} tool={tool} onTool={t => { takeUp(t); setNote(null); }} onModels={openModels} />, toolsHost)}
+          disabled={!editable || saving.busy || aiLine.working} onAccept={() => { if (tool !== "ai-move") takeUp("ai-move"); view.focus(); }} />}</>}
+        save={state.save} editable={editable} tool={tool}
+        onUndo={state.canUndo && editable ? thenView(view, () => void edits.inTurn(() => edits.undo())) : undefined}
+        onRedo={state.canRedo && editable ? thenView(view, () => void edits.inTurn(() => edits.redo())) : undefined}
+        onTool={t => { takeUp(t); setNote(null); view.focus(); }} onModels={thenView(view, openModels)} />, toolsHost)}
       <Models name={name} view={view} edits={edits} replace={replaceTargets} enabled={working("model")}
         onWheel={setPlacingWheel}
         choosing={libraryTab === "objects"} onClose={closeMaterial} onPlace={() => switchTo("model")}
@@ -336,7 +345,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
                     ? () => { remove(selection.vergeCuts ?? selection.vergeAt(picked.surface!)); view.focus(); } : null} />
       )}
       {saving.asking && <SaveDialog title={title} taken={taken} canOverwrite={saving.canSave} onOverwrite={() => void saving.chosen(null)}
-                                    onSaveNew={t => void saving.chosen(t)} onCancel={saving.cancel} onDelete={onDelete} />}
+                                    onSaveNew={t => void saving.chosen(t)} onCancel={saving.cancel} />}
       {saving.dialog}
     </>
   );

@@ -3,6 +3,41 @@ import {centre, dragMouse, expect, openEditor as loadEditor, openSettings, scene
 
 const box = (page: import("@playwright/test").Page) => page.locator("#hover-box");
 
+test("the empty Editor shows its disabled panels and opens a track by search", async ({page}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-editor").click();
+  const emptyMap = page.locator("#scene svg").first();
+  await expect(emptyMap).toBeVisible();
+  await expect(page.locator("#scene button")).toHaveCount(0, {timeout: 2000});
+  for (const id of ["edit-save", "edit-play", "edit-library", "edit-select", "edit-camera", "edit-smooth"]) {
+    await expect(page.locator(`#${id}`)).toBeVisible();
+    await expect(page.locator(`#${id}`)).toBeDisabled();
+  }
+  const inspector = page.getByRole("complementary", {name: "Inspector"});
+  for (const tab of ["Selection", "Properties", "Details"]) {
+    await expect(inspector.getByRole("tab", {name: tab})).toBeDisabled();
+  }
+  const search = page.getByRole("combobox", {name: "Track", exact: true});
+  await search.click();
+  await expect(search).toBeFocused();
+  await search.fill("missing");
+  await expect(page.getByText("No matching tracks")).toBeVisible();
+  await search.fill("EtA");
+  await expect(page.getByRole("option")).toHaveText(["Beta Test"]);
+  await search.press("Enter");
+  await expect(page.locator("#edit-status")).toHaveText(/\d+ parts loaded/);
+  await expect(page.locator("#edit-select")).toBeEnabled();
+  await search.click();
+  await search.fill("alpha");
+  await search.press("Escape");
+  await expect(search).toHaveValue("beta");
+  await search.click();
+  await page.getByRole("option", {name: "Choose a track"}).click();
+  await expect(emptyMap).toBeVisible();
+  await expect(page.locator("#scene button")).toHaveCount(0);
+  await expect(page.locator("#edit-library")).toBeDisabled();
+});
+
 test("the Editor tools scroll at the right edge of the sidebar", async ({page}) => {
   await page.setViewportSize({width: 1280, height: 620});
   await loadEditor(page);

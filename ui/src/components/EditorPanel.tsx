@@ -1,9 +1,7 @@
 import type {Ref} from "react";
-import type {EditorLoadStatus, Track, TrackGroup} from "../types";
+import type {EditorLoadStatus, Track} from "../types";
 import styles from "./EditorPanel.module.css";
-import {groupOf} from "./MyTracksPane";
-
-const GROUPS: readonly (readonly [TrackGroup, string])[] = [["built", "Built"], ["edited", "Edited"]];
+import {TrackPicker} from "./TrackPicker";
 
 /** The Editor tab's sidebar: File with the track to show, what is loading (a line of its own: nothing moves; its bar is a toast) and its Save and Play, the places the 3D view's buttons
     are drawn into (fileRef, toolsRef with the help: there while the page is, hidden with the tab, as the view keeps its state). */
@@ -16,17 +14,7 @@ export function EditorPanel({tracks, choice, status, hidden, fileRef, savedRef, 
       <div className={styles.scroll}>
         <section className={styles.file}>
           <h3 className={styles.title}>File</h3>
-          <select id="edit-track" className={styles.track} aria-label="Track" value={choice} onChange={e => onChoose(e.target.value)}>
-            <option value="">Choose a track</option>
-            {GROUPS.map(([group, label]) => {
-              const shown = tracks.filter(t => t.kn5_bytes && groupOf(t) === group);
-              return shown.length > 0 && (
-                <optgroup key={group} label={label}>
-                  {shown.map(t => <option key={t.name} value={t.name}>{t.title || t.name}</option>)}
-                </optgroup>
-              );
-            })}
-          </select>
+          <TrackPicker tracks={tracks} choice={choice} onChoose={onChoose} />
           <div className={`small muted ${styles.status}`}>
             <span id="edit-status">{status.text}</span>
             <span id="edit-saved" ref={savedRef} />
