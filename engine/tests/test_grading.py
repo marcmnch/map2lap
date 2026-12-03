@@ -1082,6 +1082,20 @@ class AbutmentTest(unittest.TestCase):
         self.assertTrue(np.allclose(grading.fill_abutment(z, False, fine=True), road, atol=0.02))
         self.assertIs(grading.fill_abutment(road, False, fine=True), road, "a road on its grade: left alone")
 
+    def test_lidar_bank_needs_a_local_grade_break_and_height_drop(self):
+        step = 0.5
+        d = np.arange(0., 60., step)
+        road = 100. + .07 * d
+        # The same downhill approach can lose height gradually (Bielska) or end on a bank (A2).
+        for extra_grade, drop, fill in ((.066, .63, False), (.124, .62, False),
+                                        (.126, .63, True), (.16, .08, False)):
+            with self.subTest(extra_grade=extra_grade, drop=drop):
+                raw = road - np.maximum(0., drop - extra_grade * d)
+                for at_end in (False, True):
+                    profile = raw[::-1] if at_end else raw
+                    result = grading.fill_abutment(profile, at_end, step=step, fine=True)
+                    np.testing.assert_allclose(result[::-1] if at_end else result, road if fill else raw)
+
     def test_the_abutment_is_its_roads(self):
         # the approach (abut at its first vertex) ends 9.7 m from the centreline of a road cut 8 m under it
         xy = np.stack([np.arange(0.0, 80.1, 4.0), np.zeros(21)], axis=1)

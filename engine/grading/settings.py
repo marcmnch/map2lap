@@ -245,6 +245,8 @@ ABUT_MAX_M = 8.0            # m filled at most
 # Where the elevation is fine (lidar: not dem.coarse_at), a road's last samples falling into the bank are the valley's
 # side at a far smaller drop than ABUT_MIN_M / ABUT_STEEP (set for coarse models): left in, the profile's smoothing,
 # holding that end, draws the road's last ~50 m down and the deck climbs from there.
-ABUT_STEEP_FINE = 0.05
+# Bielska's downhill approach steepens by 6.6 percentage points; the A2 banks near
+# Voelkermarkt by 14.5 or more. A gentler real bank can fall below this threshold.
+ABUT_STEEP_FINE = 0.125
 ABUT_MIN_FINE_M = 0.1
 ABUT_SHORT_SAMPLES = 3      # samples of a short profile's far half: the fewest that say a grade and not one bump

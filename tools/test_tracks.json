@@ -665,5 +665,43 @@
    "max_warp": 0.33,
    "max_warp_at_m": 2441.0
   }
+ },
+ "bielsko_biala_test": {
+  "title": "Międzybrodzie Bialskie – Bielsko-Biała Test",
+  "about": "Poland: the full route from Międzybrodzie Bialskie to Bielsko-Biała, descending across a stream bridge on Bielska.",
+  "points": [
+   [
+    49.79074,
+    19.150672
+   ],
+   [
+    49.795422,
+    19.096985
+   ]
+  ],
+  "width": 100.0,
+  "long": true,
+  "spots": [
+   [
+    "3473-3482",
+    "the downhill road and both ends of the stream bridge on Bielska"
+   ]
+  ],
+  "reference": {
+   "off_road_m": 0,
+   "over_deck_spots": 0,
+   "max_over_deck": 0.0,
+   "length_m": 7999,
+   "over_05g_m": 43,
+   "lanes_over_05g_m": 174,
+   "max_g": 2.83,
+   "max_g_at_m": 1012.0,
+   "edges_m": 5,
+   "transitions": 10,
+   "max_g_transition": 2.04,
+   "warp_m": 0,
+   "max_warp": 0.0,
+   "max_warp_at_m": 3478.0
+  }
  }
 }
