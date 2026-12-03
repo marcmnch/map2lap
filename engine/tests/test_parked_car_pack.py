@@ -12,6 +12,34 @@ from app import modeldata
 
 
 class ParkedCarPackTest(unittest.TestCase):
+    def test_paint_changes_only_the_body_material_and_retains_shared_geometry(self):
+        from app import builtinobjects
+        from scenery import parkedcars
+        for key, slot in parkedcars.BODY_MATERIAL.items():
+            with self.subTest(model=key):
+                _, raw = builtinobjects.vehicle(key)
+                meta, painted = builtinobjects.vehicle(key, "Blue")
+                before, geometry = modeldata._chunks(raw)
+                after, painted_geometry = modeldata._chunks(painted)
+                self.assertEqual(geometry, painted_geometry)
+                self.assertIn("Blue", meta["name"])
+                self.assertEqual([slot], [m["name"] for m, n in zip(before["materials"], after["materials"], strict=True) if m != n])
+                self.assertEqual(before["meshes"], after["meshes"])
+        self.assertEqual({key[:-2] for key in parkedcars.KEYS}, {key[:-2] for key in parkedcars.BODY_MATERIAL})
+
+    def test_weighted_paint_stays_with_each_stall_across_rebuilds(self):
+        from scenery import parkedcars
+        spots = [[i * 3.2, 5, 0, 0] for i in range(500)]
+        def generated(rows):
+            placements = []
+            parkedcars.build(rows, None, [1.] * len(rows), placements)
+            return {p["at"][0]: (p["key"], p["paint"]) for p in placements}
+        choices = generated(spots)
+        self.assertEqual(choices, generated(spots[::-1]))
+        counts = collections.Counter(paint for _, paint in choices.values())
+        self.assertGreater(sum(counts[p] for p in ("White", "Black", "Gray", "Silver")), 360)
+        self.assertGreaterEqual(len(counts), 8)
+
     def test_independent_models_cover_the_complete_pack(self):
         files = sorted((ROOT / "assets/parked-cars").glob("*.glb"))
         self.assertEqual(collections.Counter(p.stem.split("_")[0] for p in files), {"p1": 14, "p2": 14, "p3": 14})

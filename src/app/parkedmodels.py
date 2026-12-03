@@ -128,9 +128,9 @@ def finish_build(kn5_path, parts):
     assets, models = {}, []
     for part in parts:
         for i, spot in enumerate(objectlist.load_side(part).get("parked", [])):
-            key = spot["key"]
+            key = (spot["key"], spot.get("paint"))
             if key not in assets:
-                meta, raw = builtinobjects.vehicle(key)
+                meta, raw = builtinobjects.vehicle(*key)
                 asset, record = trackmodels.snapshot_description(meta)
                 package = root / "assets" / asset
                 (package / "original").mkdir(parents=True, exist_ok=True)

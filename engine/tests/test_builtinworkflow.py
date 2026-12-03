@@ -152,18 +152,20 @@ class WorkflowTest(Base):
         self.assertNotIn(parkedmodels.SCRIPT, (root / "extension/ext_config.ini").read_text())
 
     def test_generated_cars_can_be_copied_thinned_and_restored_after_transfer(self):
-        from app import parkedmodels
+        from app import parkedmodels, trackmodels
         part = Path(self.ac, "t_2_1.obj")
         tile = objectlist.TileList()
         # A curb facing east on a 7% grade, as on Royal View Road.
         tilt = np.arctan(.07)
         c, s = np.cos(tilt), np.sin(tilt)
         basis = [0, -s, c, 0, c, s, -1, 0, 0]
-        tile.parked = [{"at": [x, 1, -6], "basis": basis, "key": "p1_zenvo_a"} for x in (4, 8)]
+        tile.parked = [{"at": [x, 1, -6], "basis": basis, "key": "p1_zenvo_a", "paint": "Silver"} for x in (4, 8)]
         tile.save(part)
         parkedmodels.finish_build(self.kn5, [part])
         now = trackedits.load(self.ac, self.name)
         first, second = now["models"]
+        _, meta = trackmodels.resolve(self.ac, self.name, first["asset"])
+        self.assertIn("Silver", meta["name"])
         template = trackedits.copy_template(self.ac, self.name, {**now, "object": first["id"] + "#0"})
         copied = trackedits.copy_template(self.ac, self.name, {**now, **template, "at": [12, 1, -6]})
         self.assertEqual(basis, copied["model"]["basis"])

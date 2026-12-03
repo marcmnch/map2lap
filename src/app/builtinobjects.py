@@ -16,7 +16,7 @@ import threading
 import numpy as np
 from PIL import ImageFilter
 
-from app import modeldata, version
+from app import modeldata, modelimport, version
 from scenery import parkedcars, propsmesh, rocks, treefx
 
 _gate = threading.RLock()
@@ -160,16 +160,24 @@ def _packages():
 
 
 @functools.lru_cache(maxsize=len(parkedcars.KEYS))
-def vehicle(key):
+def vehicle(key, paint=None):
     """The immutable Library entry and credited original for an automatic or manually placed car."""
     from app import objectlibrary
     if key not in parkedcars.KEYS:
         raise ValueError("Unknown parked car")
     raw = (parkedcars.PACK / (key + ".glb")).read_bytes()
+    title = parkedcars.title(key)
+    if paint is not None:
+        doc, _ = modeldata._chunks(raw)
+        body = next(m for m in doc["materials"] if m["name"] == parkedcars.BODY_MATERIAL[key])
+        body["pbrMetallicRoughness"]["baseColorFactor"] = [*parkedcars.PAINT[paint][1], 1.]
+        doc["asset"]["extras"]["modifications"] += f" Body repainted {paint.lower()}."
+        raw = modelimport._with_document(raw, doc)
+        title += " - " + paint
     model = modeldata.load(raw)
     digest = hashlib.sha256(raw).hexdigest()
     credits = model.document["asset"]["extras"]
-    meta = {"name": parkedcars.title(key), "category": "vehicle", "metres_per_unit": 1,
+    meta = {"name": title, "category": "vehicle", "metres_per_unit": 1,
             "anchor": [0, 0, 0], "collision": "mesh"}
     return {"schema": objectlibrary.SCHEMA, "kind": "model", "id": objectlibrary.identity(digest, meta), **meta,
             "creator": credits["author"].split(" (")[0], "license": "CC BY 4.0", "source_url": credits["source"],

@@ -75,7 +75,7 @@ def vehicle(model, instances, name):
 
 def prepare(sources, folder):
     """Write all 42 vehicles and their catalogue and credits from the three pinned source files."""
-    catalogue, notices = {}, []
+    catalogue, notices, surfaces = {}, [], {}
     folder.mkdir(parents=True, exist_ok=True)
     for pack, (file, digest) in enumerate(PACKS.items(), 1):
         raw = (sources / file).read_bytes()
@@ -101,7 +101,27 @@ def prepare(sources, folder):
             key = f"p{pack}_{family.lower().replace(' ', '_')}_{colour.lower()}"
             catalogue[key] = f"Parked {family} ({pack}{colour})"
             group = [instances[n] for n in descendants(nodes, number) if n in instances]
-            (folder / (key + ".glb")).write_bytes(vehicle(model, group, name))
+            glb = vehicle(model, group, name)
+            (folder / (key + ".glb")).write_bytes(glb)
+            body, _ = modeldata._chunks(glb)
+            counts = {}
+            for part in body["meshes"][0]["primitives"]:
+                material = body["materials"][part["material"]]["name"]
+                counts[material] = counts.get(material, 0) + body["accessors"][part["indices"]]["count"]
+            surfaces[key] = counts
+    # Compare each authored paint pair. One side can share body red with a lamp. Use the
+    # side with a separate body slot. The Icebreaker's second, smaller changed slot is trim.
+    bodies = {}
+    for first in sorted(key for key in catalogue if key.endswith("_a")):
+        second = first[:-1] + "b"
+        for key, other in ((first, second), (second, first)):
+            changed = surfaces[key].keys() - surfaces[other].keys()
+            if changed:
+                bodies[key] = max(changed, key=surfaces[key].get)
+                break
+        else:
+            raise ValueError(f"No separate body paint for {first}")
+    (folder / "body-materials.json").write_text(json.dumps(bodies, indent=2) + "\n", encoding="utf-8")
     (folder / "catalogue.json").write_text(json.dumps(catalogue, indent=2) + "\n", encoding="utf-8")
     notices.append("Map2Lap separated the original vehicles and colour variants, baked their transforms, "
                    "centred their ground anchors and aligned their forward directions.")

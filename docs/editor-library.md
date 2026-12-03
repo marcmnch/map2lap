@@ -122,7 +122,10 @@ are retained before removing their last binding.
 `assets/builtin-objects.json`, `app/builtinobjects.py` and `scenery/catalogue.py` expose Map2Lap trees/bushes, rocks, parked
 cars and furniture/utility objects. Map2Lap's procedural assets carry the Map2Lap and BeamNG.Earth MIT notices.
 The parked cars come from ProbablyNotG's three CC BY 4.0 Ultimate Low-Poly Car Packs in `assets/parked-cars`. Each portable vehicle package
-retains its GLB, source and attribution. Older groups can still resolve their original procedural vehicle IDs.
+retains its GLB, source and attribution. New builds draw a stable paint colour per parking spot using the
+[2025 global new-car colour shares](https://www.axalta.com/content/dam/New%20Axalta%20Corporate%20Website/Public/Documents/US/axalta-global-automotive-color-popularity_2025.pdf).
+The selected body paint travels with the model through Editor copies and saves. The Library offers the original artist paints.
+Older groups can still resolve their original procedural vehicle IDs.
 Packages are prepared on demand; deleting one hides it. Continuous terrain/road/building outlines are not
 freestanding models. Consult the catalogue for counts rather than copying them into documentation.
 
