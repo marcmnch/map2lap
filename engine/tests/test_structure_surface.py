@@ -186,6 +186,29 @@ class StructureSurface(unittest.TestCase):
         for point in p:
             self.assertTrue(np.any(np.all(np.isclose(used, point), axis=1)))
 
+    def test_banked_bridge_has_one_full_width_row_across_a_tile_cut(self):
+        import roads
+        spec = roads.Spec(6.5, 'paved', False, 'primary')
+        # A bend on the tile border, then a cut inside a curved span's leg.
+        for seam_x in (256., 256.75):
+            axis = np.array([[239., 42., 15.], [seam_x, 49.12, 16.],
+                             [263., 52.38, 16.5], [277., 63., 17.]])
+            shared = []
+            for x0 in (0., 256.):
+                origin = np.array([x0, 0., 0.])
+                chunks = roads._deck_chunks([('bridge', spec, axis, 0.)], (x0, 0., x0+256., 256.),
+                                            banks=[np.array([.02, .035, .04, .05])])
+                deck, = [c for c in chunks if c.get('deck') and not c.get('ctx')]
+                p, t, _, mats, mi = roadmesh.deck([deck], origin, parapets=[])
+                # The terrain cutter reads float32 CDAE in each tile's own frame.
+                top = p[t[mi == mats.index(roadmesh.DECK_TOP)]].astype(np.float32).astype(float) + origin
+                shared.append(set(map(tuple, top.reshape(-1, 3))))
+            with self.subTest(seam_x=seam_x):
+                row = sorted(shared[0] & shared[1])
+                self.assertEqual(len(row), 3)
+                self.assertGreater(np.linalg.norm(np.subtract(row[0][:2], row[-1][:2])), spec.width)
+                self.assertGreater(abs(row[0][2] - row[-1][2]), .2)
+
     def test_deck_exports_two_actual_edge_segments_per_bank_row(self):
         import roads
         spec = roads.Spec(8., 'paved', False, 'primary')

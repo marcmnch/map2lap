@@ -33,7 +33,9 @@ the corner's control triangle and moves at most one tenth of the carriageway wid
 Rail geometry is unchanged. The raw feature geometry remains available for map rules and provenance.
 
 Bridge slabs retain the planned centreline as triangle edges so a change in bank preserves the profile
-between rows. The slab top carries the road material, collision and road ID. Markings follow their own
+between rows. At a tile cut both pieces take their cross direction from the full bridge axis. The finished
+edges and centre use coordinates representable in both tile-local float32 meshes, so the terrain cut follows
+a closed slab even on a banked bend. The slab top carries the road material, collision and road ID. Markings follow their own
 deck's triangles. At a fork the junction surface fills the space between incident carriageways.
 Mapped layers keep crossing decks separate.
 

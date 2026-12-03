@@ -412,22 +412,25 @@ def _deck_chunks(decks, exact, ground_fn=None, banks=None):
                     ch["dd"] = round(float(spec.depth), 3)
                 out.append(ch)
     for i, (fid, spec, pts, lon) in enumerate(decks):
-        lines = [({**_deck_look(spec), "deck": True}, spec.width, pts)]
+        # Carry the full axis's cross direction through the same clip as its position.
+        # At a curved tile seam, the two clipped axes have different last-leg directions.
+        deck_axis = np.column_stack((pts, roadmesh._normals(pts[:, :2])))
+        lines = [({**_deck_look(spec), "deck": True}, spec.width, deck_axis)]
         for look, w, line in extras(spec, pts, lon):
             if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"]):     # (no ground beside a deck)
                 lines.append((look, w, line))
         for look, w, line in lines:
             for c in _deck_pieces(line, exact, spec):
                 if len(c) >= 2:
-                    ch = _chunk(look, w, c)
+                    ch = _chunk(look, w, c[:, :3])
                     tilt(ch, i, pts, bool(look.get("deck")))
                     ch["fixed"] = True
                     ch['surface_id'] = f'{fid}:{i}'
                     if look.get("deck"):
                         ch["deck"] = True
-                        attach_rows(ch, c, pts, spec.width / 2 + roadmesh.PARAPET_W,
+                        attach_rows(ch, c[:, :3], pts, spec.width / 2 + roadmesh.PARAPET_W,
                                     banks[i] if banks else None, terminals[i],
-                                    [common.get((i, e)) for e in (0, 1)])
+                                    [common.get((i, e)) for e in (0, 1)], cut_normals=c[:, 3:])
                         ch["ends"] = roadmesh.part_ends(pts)
                         ch["fid"] = fid             # (roadmesh.deck: no parapet between parts side by side)
                         if spec.depth is not None:

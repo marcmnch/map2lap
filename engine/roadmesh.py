@@ -155,6 +155,9 @@ def ribbons(chunks, sources=None):
             if len(xy) < 2:
                 continue
             n = _normals(xy)
+            for at, normal in zip((0, -1), c.get("cut_normals", ())):
+                if normal is not None:
+                    n[at] = normal
             n *= float(c["w"]) / 2
             for at, row in zip((0, -1), c.get("end_rows", ())):
                 if row is not None:
@@ -978,6 +981,8 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
     bridgetypes.truss_members) in painted steel (TRUSS_STEEL). (positions, tris, uvs, materials, tri
     material index) or None. ground: the tile's ground carriageways (roads.build_tile cover_out) for the parapet
     test, drawn or not (with the roads painted into the ground the chunks have none). Pure."""
+    from roads.style import TILE
+    seam_step = float(np.spacing(np.float32(TILE)))
     dch = [c for c in chunks if c.get("deck")]
     cr_all = [(r, c) for r, c in ribbon_pairs(list(context)) if r[5] is not None]
     rb = trim_overlaps([(r, c) for r, c in ribbon_pairs(dch) if r[5] is not None], cr_all,
@@ -1057,6 +1062,13 @@ def deck(chunks, origin, piers=(), context=(), beams=(), ground=(), parapets=Non
         # Preserve the planned centre profile as mesh edges. Two triangles across the entire
         # width invent a crest on the centreline when bank changes, even on a straight bridge.
         C = np.c_[axis, z] - origin
+        # A CDAE stores tile-local float32 coordinates. Use their common precision
+        # at a cut, or the terrain cutter can keep a vertical sliver between slabs
+        # even when both world-space edges round to the same KN5 vertices.
+        for at, normal in zip((0, -1), c.get("cut_normals", ())):
+            if normal is not None:
+                for points in (L, C, R):
+                    points[at, :2] = np.rint(points[at, :2] / seam_step) * seam_step
         material = deck_material(m, c.get("tunnel"))
         if material not in mats:
             mats.append(material)

@@ -89,12 +89,14 @@ def continuations(parts, max_gap=0.):
     return result
 
 
-def attach_rows(chunk, piece, axis, half, banks, terminals, connected=(None, None)):
-    """Attach the original row to the chunk owning each terminal, before centreline rounding."""
+def attach_rows(chunk, piece, axis, half, banks, terminals, connected=(None, None), cut_normals=None):
+    """Attach terminal rows or the full bridge axis's cross direction at a cut, before centreline rounding."""
     rows = [None, None]
     ground = [False, False]
     for i, at in enumerate((0, -1)):
         if not np.allclose(piece[at], axis[at], atol=1e-8, rtol=0):
+            if cut_normals is not None:
+                chunk.setdefault("cut_normals", [None, None])[i] = cut_normals[at].tolist()
             continue
         if connected[i] is not None:
             rows[i] = connected[i]
