@@ -248,7 +248,9 @@ and updates it in the background when its inputs change. A Race with opponents r
 Hotlap and solo Race skip this step. The Editor can explicitly recalculate the saved track's line.
 `data/map2lap_ai.json` fingerprints collision geometry, grid and timing markers, route, mapped road and
 ring facts, circuit mode, line-code version and the Move and Redraw corrections from the Editor recipe. A separate file checksum
-identifies hand-replaced lines so the driver can choose which line to use.
+identifies hand-replaced lines so the driver can choose which line to use. When rebuilding the same track,
+the builder reuses the previous generated spline if its checksum and the new input fingerprint match.
+It renders the AI hints from the current recipe and the saved samples' route metres.
 
 Tangent arcs and the sampled line need a continuous 2 m strip of
 `1ROAD_` or `1GRAVEL_` on the driving level.
@@ -288,6 +290,11 @@ own measured sides and the selected route legs bound the move through junctions.
 crossings and circulating lanes stay pinned. Every final chord is checked on its driving level, and widths
 are measured again on the resulting line. Where a move fails, the original car-width-checked line resumes
 locally with a smooth transition. Curvature measured on the final line sets radius and speed.
+If the reference itself fails between two samples, the generator tries small changes in heading
+and lateral position over up to 8 m on either side of the blocked segment. Each trial rejoins the
+line at both ends. The stored float32 positions must clear the swept car and tracking reserve
+on the same road level, inside the selected road band. Fixed samples and grouped junction turns
+are protected. If no trial passes, the build reports the blocked route metre.
 Manual corrections may change the path through roundabouts and sector splits. The corrected line must cross
 each split between its markers in the driving direction on the same level. The grid and finish stay fixed;
 the dashed continuation allows a free runout after the finish.

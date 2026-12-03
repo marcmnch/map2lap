@@ -1,5 +1,5 @@
 """Version-7 Assetto Corsa AI lines sampled on the finished Route or Circuit KN5."""
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import json
 import math
 import os
@@ -60,9 +60,17 @@ class NoLine(ValueError):
     """The saved route or its driveable surface cannot support an AI line."""
 
 
+class _BlockedChord(NoLine):
+    """The unmoved reference failed its car-width sweep between two samples."""
+
+
 def read_lane(path):
     """Read the v7 point and detail arrays from path, with any trailing data kept opaque."""
-    data = Path(path).read_bytes()
+    return decode_lane(Path(path).read_bytes())
+
+
+def decode_lane(data):
+    """Return point and detail views and the trailing bytes of a v7 spline. Pure."""
     if len(data) < HEADER.size:
         raise NoLine("Incomplete AI line header")
     version, n, _, _ = HEADER.unpack_from(data)
@@ -688,6 +696,25 @@ def _roads(model, meshes, free=False):
 class _RoadPatch(dict):
     """Road meshes for level queries, with nearby barrier triangles for cross sections."""
 
+    @cached_property
+    def barriers(self):
+        """Prepare this patch's obstacle triangles on its first car-clearance query."""
+        walls, slab_sides, deck_rims = self.obstacles
+        if slab_sides:
+            slabs = np.concatenate(slab_sides)
+            if len(self.built_edges):
+                ground = [pos[faces] for name, (_, pos, _, faces) in self.items()
+                          if name.startswith(("1ROAD_ground", "1GRAVEL_ground"))]
+                if ground:
+                    slabs = aicorridor.bridge_side_barriers(slabs, deck_rims, np.concatenate(ground))
+            walls = [*walls, slabs]
+        return np.concatenate(walls) if walls else ()
+
+
+def _overlap(low, high, xmin, zmin, xmax, zmax):
+    """Mask horizontal bounds touching the closed search rectangle. Pure."""
+    return (low[:, 0] <= xmax) & (high[:, 0] >= xmin) & (low[:, 1] <= zmax) & (high[:, 1] >= zmin)
+
 
 def _local_roads(roads, free=False):
     """Return a local face lookup with cached metre cells for nearby spline probes. Pure."""
@@ -720,25 +747,35 @@ def _local_roads(roads, free=False):
         bounds[name] = xz.min(axis=0, keepdims=True), xz.max(axis=0, keepdims=True)
         edge = triangle[[[0, 1], [1, 2], [2, 0]]]
         edges[name] = edge, edge[:, :, XZ].min(axis=1), edge[:, :, XZ].max(axis=1)
-    near = obj_to_kn5._road_near(roads)
     cell = 8.0  # Share face patches across several 1.5 m samples without scanning a whole tile.
+    # Four neighbouring cells per axis share the tile search. The exact patch below
+    # still clips faces and edges to its original bounds, in KN5 order.
+    near = obj_to_kn5._road_near(roads)
+    block_cells = 4
+    block_size = block_cells * cell
+
+    @lru_cache(maxsize=32)
+    def block(ix, iz, margin):
+        half = block_size / 2
+        return near(ix * block_size + half, iz * block_size + half, half + margin)
 
     @lru_cache(maxsize=128)
     def patches(ix, iz, margin):
-        low = np.array([ix, iz]) * cell
+        x, z = ix * cell, iz * cell
+        rect = x - margin, z - margin, x + cell + margin, z + cell + margin
         picked = _RoadPatch()
         barriers, slab_sides = [], []
         boundaries, built_edges, ground_edges = [], [], []
-        for name, (_, pos, _, faces) in near(*(low + cell / 2), cell / 2 + margin).items():
-            face_low, face_high = bounds[name]
-            hit = ((face_low <= low + cell + margin) & (face_high >= low - margin)).all(axis=1)
+        candidates = block(ix // block_cells, iz // block_cells, max(block_size / 2, margin))
+        for name, (_, pos, _, faces) in candidates.items():
+            hit = _overlap(*bounds[name], *rect)
             if hit.any():
                 if name.startswith(aicorridor.BLOCKERS):
                     target = slab_sides if name.startswith("1WALL_deck_con") else barriers
                     target.append(pos[faces[hit]])
                     continue
                 edge, e_low, e_high = edges[name]
-                nearby = ((e_low <= low + cell + margin) & (e_high >= low - margin)).all(axis=1)
+                nearby = _overlap(e_low, e_high, *rect)
                 if nearby.any():
                     boundaries.append(edge[nearby])
                     if name.startswith(aicorridor.BUILT):
@@ -753,15 +790,7 @@ def _local_roads(roads, free=False):
         picked.built = {name: mesh for name, mesh in picked.items() if name.startswith(aicorridor.BUILT)}
         picked.built_edges = np.concatenate(built_edges) if built_edges else ()
         picked.edges = np.concatenate(boundaries) if boundaries else ()
-        if slab_sides:
-            slabs = np.concatenate(slab_sides)
-            if built_edges:
-                ground = [pos[faces] for name, (_, pos, _, faces) in picked.items()
-                          if name.startswith(("1ROAD_ground", "1GRAVEL_ground"))]
-                if ground:
-                    slabs = aicorridor.bridge_side_barriers(slabs, deck_rims, np.concatenate(ground))
-            barriers.append(slabs)
-        picked.barriers = np.concatenate(barriers) if barriers else ()
+        picked.obstacles = barriers, slab_sides, deck_rims
         if built_edges and ground_edges:
             seams = aicorridor.abutment_seams(picked.built_edges, np.concatenate(ground_edges))
             if len(seams):
@@ -1298,7 +1327,7 @@ def _steering_failures(curvature, original, moved, groups):
     return failed
 
 
-def _check_racing_chords(xyz, dirty, moved, failed, route, half, road, circuit, free):
+def _check_racing_chords(xyz, dirty, moved, failed, route, half, road, circuit, free, *, blocked=None):
     """Flag displaced chords outside their road ribbon or driving-level collision corridor."""
     check = dirty | np.roll(dirty, 1)
     if not circuit:
@@ -1325,7 +1354,10 @@ def _check_racing_chords(xyz, dirty, moved, failed, route, half, road, circuit, 
         if (abs(xyz[i, 1] - xyz[i-1, 1]) >= obj_to_kn5.LEVEL_GAP_M
                 or not _fits_chord(_query(road, i), xyz[i-1], xyz[i], width, tracking=bool(moved[i] or moved[i-1]))):
             if not (moved[i-1] or moved[i]):
-                raise NoLine(f"no room for the car width at route metre {route.metres[i]:.1f}")
+                if blocked is not None:
+                    blocked.add(i)
+                    continue
+                raise _BlockedChord(f"no room for the car width at route metre {route.metres[i]:.1f}")
             failed[[i-1, i]] = True
 
 
@@ -1383,7 +1415,86 @@ def _return_metres(base, final, proposed, failed, metres, circuit):
     return metres[starts]
 
 
-def _racing_records(base, stations, road, circuit, mapped, route, report_returns, *, preview_sections=None):
+def _passage_offsets(stations, i, circuit, lap):
+    """Bounded smooth offsets around the failed chord ending at i. Pure."""
+    distance = stations - stations[i]
+    gap = stations[i] - stations[i-1]
+    if circuit:
+        gap %= lap
+        distance = (distance + gap / 2 + lap / 2) % lap - lap / 2
+    else:
+        distance = distance + gap / 2
+    # Two car lengths on each approach leave room to turn and return to the same
+    # heading. A longer obstruction needs a different route or an authored line.
+    reach = 8.
+    taper = np.maximum(0., 1 - (distance / reach)**2)**3
+    # Try shallow heading changes across a skew seam and parallel offsets around
+    # an obstruction, with at most a one-in-six change in heading at the seam.
+    for slope in (.04, -.04, .08, -.08, .16, -.16):
+        for offset in (slope * distance * taper, slope * reach * taper):
+            offset[abs(offset) < .001] = 0  # same precision as the racing offsets
+            yield offset
+
+
+def _repair_passages(xyz, stations, blocked, moved, road, circuit, route, half, areas, free, spans, sections, tracking):
+    """Join checked local passages to the otherwise validated line. Raise NoLine on an unresolved chord."""
+    lap = stations[-1] - stations[0] + np.linalg.norm(xyz[-1, XZ] - xyz[0, XZ])
+    locked = route.fixed | route.hard | ~np.isfinite(route.half_width)
+    for region, _ in route.groups:
+        locked |= region
+    moved = moved.copy()
+    limits, junction = _section_limits(xyz[:, XZ], _frame(xyz, circuit)[3][:, XZ], route, areas, circuit, free)
+    for i in sorted(blocked):
+        if moved[i-1] or moved[i]:  # A preceding accepted passage checked this chord too.
+            continue
+        side = _frame(xyz, circuit)[3][:, XZ]
+        original = _curvature(xyz[:, XZ], 1, circuit)
+        for offset in _passage_offsets(stations, i, circuit, lap):
+            changed = offset != 0
+            if not (changed[i-1] or changed[i]) or np.any(changed & locked):
+                continue
+            trial = xyz.copy()
+            failed = np.zeros(len(xyz), bool)
+            _move_on_surface(trial, xyz, offset, side, changed, road, failed)
+            if failed.any():
+                continue
+            # AC drives float32 positions. Include both unmodified neighbours in
+            # the sweep at precisely the coordinates the file will contain.
+            stored = trial.astype("f4").astype(float)
+            displaced = moved | changed
+            if not _fits_chord(_query(road, i), stored[i-1], stored[i], RACING_CLEARANCE, tracking=True):
+                continue
+            neighbours = changed | np.roll(changed, 1) | np.roll(changed, -1)
+            curvature = abs(_curvature(stored[:, XZ], 1, circuit))
+            # A formerly straight reference may need to bend to fit. Keep new
+            # steering below the tight-bend threshold used for the speed profile.
+            if (airacing.folded(stored[:, XZ], xyz[:, XZ], circuit)[neighbours].any()
+                    or np.any(curvature[neighbours] > np.maximum(abs(original[neighbours]), 1/(2*CURVE_HALF_WINDOW)) + 1e-8)):
+                continue
+            trial_sections, trial_tracking = sections.copy(), tracking.copy()
+            try:
+                _check_racing_chords(stored, changed, displaced, failed, route, half, road, circuit, free)
+                if failed.any():
+                    continue
+                trial_limits, trial_junction = _check_racing_sections(stored, road, circuit, changed, displaced, failed,
+                    spans, trial_sections, trial_tracking, route, areas, free)
+                usable = np.minimum(trial_tracking, trial_limits)
+                checked = _junction_widths(usable, usable.copy(), trial_junction, circuit)
+                if failed.any() or np.any(checked[displaced] < RACING_CLEARANCE - 1e-8):
+                    continue
+                check_splits(stored, route.splits, circuit)
+            except NoLine:
+                continue
+            xyz[changed] = stored[changed]
+            sections[:], tracking[:] = trial_sections, trial_tracking
+            limits, junction, moved = trial_limits, trial_junction, displaced
+            break
+        else:
+            raise _BlockedChord(f"no room for the car width at route metre {route.metres[i]:.1f}")
+    return limits, junction
+
+
+def _racing_records(base, stations, road, circuit, mapped, route, report_returns, *, preview_sections=None, repair=True):
     """Fit a racing line inside the reference carriageway and validate every stored chord."""
     xz = base[:, XZ]
     lap = stations[-1] - stations[0] + np.linalg.norm(xz[-1] - xz[0])
@@ -1397,6 +1508,7 @@ def _racing_records(base, stations, road, circuit, mapped, route, report_returns
     failures = np.zeros(len(base), bool)
     original = _curvature(xz, 1, circuit)
     energy = airacing.bending_energy(xz, original)
+    blocked = set() if repair else None
     while True:
         offset = scale * shift
         moved = offset != 0
@@ -1412,7 +1524,7 @@ def _racing_records(base, stations, road, circuit, mapped, route, report_returns
             continue
         curvature = _curvature(xyz[:, XZ], 1, circuit)
         failed |= _steering_failures(curvature, original, moved, route.groups)
-        _check_racing_chords(xyz, dirty, moved, failed, route, half, road, circuit, free)
+        _check_racing_chords(xyz, dirty, moved, failed, route, half, road, circuit, free, blocked=blocked)
         limits, junction = _check_racing_sections(xyz, road, circuit, dirty, moved, failed, spans, sections, tracking, route, areas, free)
         if not failed.any():
             usable = np.minimum(tracking, limits)
@@ -1424,6 +1536,9 @@ def _racing_records(base, stations, road, circuit, mapped, route, report_returns
                 difference = airacing.bending_energy(xyz[:, XZ], curvature) - energy
                 rejected = airacing.worse_runs(moved, difference, circuit)
                 if not rejected.any():
+                    if blocked:
+                        limits, junction = _repair_passages(xyz, stations, blocked, moved, road, circuit, route, half,
+                                                            areas, free, spans, sections, tracking)
                     sides = _frame(xyz, circuit)[3][:, XZ]
                     painted = _painted_widths(xyz[:, XZ], sides, route.painted) if route.painted is not None else None
                     painted = _free_paint(xyz, sides, free, mapped, painted, sections[:, :2], circuit)
@@ -1471,26 +1586,30 @@ def lane_inputs(model, circuit, log, *, preview=False):
     return path, markers, _roads(model, scan["meshes"], free), mapped, rings, origin, corrections
 
 
-def move_reference(model, inputs, circuit, report_returns, *, preview_sections=None):
+def move_reference(model, inputs, circuit, report_returns, *, preview_sections=None, repair=True):
     """The validated automatic line and its exact sample-to-route correspondence for authoring."""
     path, markers, roads, mapped, rings, origin, _ = inputs
     road = _local_roads(roads)
 
-    def records(stations, xz, height, limits):
+    def records(stations, xz, height, limits, *, repair):
         xyz = _surface(stations, xz, road, height, circuit)
-        points, detail = _racing_records(xyz, stations, road, circuit, mapped, limits, report_returns, preview_sections=preview_sections)
+        points, detail = _racing_records(xyz, stations, road, circuit, mapped, limits, report_returns,
+                                         preview_sections=preview_sections, repair=repair)
         return points, detail, limits, stations, road, aicorrections.Route(path, origin, circuit)
 
     preferred = _sample(path, markers, circuit, road, mapped, rings, ownership=True)
+    if not preferred[3].groups:
+        # Without an accepted grouped turn the ungrouped reference is identical.
+        return records(*preferred, repair=repair)
     try:
-        return records(*preferred)
-    except NoLine:
-        if not mapped:
-            raise
+        return records(*preferred, repair=False)
+    except NoLine as error:
         original = _sample(path, markers, circuit, road, mapped, rings, ownership=True, grouped=False)
         if np.array_equal(original[1], preferred[1]):
-            raise
-        return records(*original)
+            if not repair or not isinstance(error, _BlockedChord):
+                raise
+            return records(*preferred, repair=True)
+        return records(*original, repair=repair)
 
 
 def check_click_levels(section, xyz, route):
@@ -1561,7 +1680,7 @@ def check_selected_road(xz, metres, ribbon, nearest, owned):
         raise NoLine(f"Outside the selected road at route metre {metres[owned[~fits][0]]:.1f}")
 
 
-def _drawn_reference(model, inputs, circuit, report_returns, *, diagnostic=False, driven=None):
+def _drawn_reference(model, inputs, circuit, report_returns, *, diagnostic=False, driven=None, repair=True):
     """Splice hand-drawn sections before a complete route ever needs to have a floor."""
     path, markers, meshes, mapped, rings, origin, corrections = inputs
     route = driven[5] if driven else aicorrections.Route(path, origin, circuit)
@@ -1665,7 +1784,7 @@ def _drawn_reference(model, inputs, circuit, report_returns, *, diagnostic=False
         records, detail = np.zeros(len(xyz), POINT), np.zeros(len(xyz), DETAIL)
         records["pos"] = xyz
     else:
-        records, detail = _racing_records(xyz, along, queries, circuit, mapped, limits, report_returns)
+        records, detail = _racing_records(xyz, along, queries, circuit, mapped, limits, report_returns, repair=repair)
         check_splits(records["pos"], limits.splits, circuit)
         aicorrections.check_centreline(records["pos"], metres, authored, circuit, obj_to_kn5.LEVEL_GAP_M)
     return records, detail, limits, along, queries, route
@@ -1753,17 +1872,17 @@ def checked_moves(reference, moves, finish, wider=None, measured=None, areas=())
     return (apply([]) if result is None else result), skipped
 
 
-def _reference_with_redraws(model, inputs, circuit, report_returns, *, diagnostic=False):
+def _reference_with_redraws(model, inputs, circuit, report_returns, *, diagnostic=False, repair=True):
     """Validate the replacements before sampling the original road inside their spans."""
     draws = [item for item in inputs[-1] if item["kind"] == "redraw"]
     def automatic():
         if diagnostic:
             return _diagnostic_reference(model, inputs, circuit)[0]
-        return move_reference(model, inputs, circuit, report_returns)
+        return move_reference(model, inputs, circuit, report_returns, repair=repair)
     if not draws:
         return automatic(), {}
     def apply(items, provisional=diagnostic):
-        return _drawn_reference(model, (*inputs[:-1], items), circuit, report_returns, diagnostic=provisional)
+        return _drawn_reference(model, (*inputs[:-1], items), circuit, report_returns, diagnostic=provisional, repair=repair)
     try:
         return apply(draws), {}
     except ValueError as first_error:
@@ -1794,17 +1913,34 @@ def _reference_with_redraws(model, inputs, circuit, report_returns, *, diagnosti
 
 def calculate(model, inputs, circuit, lane, log) -> tuple[dict, np.ndarray]:
     """Write the spline to lane and return skipped corrections and its samples' route metres."""
+    if inputs[-1]:
+        # An authored move or redraw can already cure a blocked reference. Keep
+        # every successful recipe, including its original skipped corrections.
+        try:
+            return _calculate(model, inputs, circuit, lane, log, repair=False)
+        except NoLine as error:
+            # A redraw may wrap the original reference error with its own reason.
+            # Other failures (e.g. missing timing gates) cannot benefit from this retry.
+            while error is not None and not isinstance(error, _BlockedChord):
+                error = error.__context__
+            if error is None:
+                raise
+    return _calculate(model, inputs, circuit, lane, log, repair=True)
+
+
+def _calculate(model, inputs, circuit, lane, log, *, repair):
+    """Generate an installed or temporary lane from the saved route and corrections."""
     start = perf_counter()
     needs_floor_check = False
     reference_returns = set()
     try:
-        reference, skipped_draws = _reference_with_redraws(model, inputs, circuit, reference_returns.update)
+        reference, skipped_draws = _reference_with_redraws(model, inputs, circuit, reference_returns.update, repair=repair)
     except NoLine:
         if not any(item["kind"] == "move" for item in inputs[-1]):
             raise
         # An automatic floor failure can be inside the hand-drawn footprint.
         # Start from the same provisional guide the user could pick in the Editor.
-        reference, skipped_draws = _reference_with_redraws(model, inputs, circuit, reference_returns.update, diagnostic=True)
+        reference, skipped_draws = _reference_with_redraws(model, inputs, circuit, reference_returns.update, diagnostic=True, repair=repair)
         needs_floor_check = True
     points, detail, ribbon, stations, road, route = reference
 
@@ -1822,7 +1958,7 @@ def calculate(model, inputs, circuit, lane, log) -> tuple[dict, np.ndarray]:
             approach = airacing.restore_scale(stations, fixed, circuit, lap, CURVE_HALF_WINDOW) < 1
             protected |= ~approach
         limits = ribbon._replace(fixed=protected)
-        records, details = _racing_records(moved, stations, queries, circuit, inputs[3], limits, returns.update)
+        records, details = _racing_records(moved, stations, queries, circuit, inputs[3], limits, returns.update, repair=repair)
         check_splits(records["pos"], ribbon.splits, circuit)
         aicorrections.check_centreline(records["pos"], ribbon.metres, fixed, circuit, obj_to_kn5.LEVEL_GAP_M)
         return records, details, returns
@@ -1848,7 +1984,7 @@ def calculate(model, inputs, circuit, lane, log) -> tuple[dict, np.ndarray]:
     return skipped, ribbon.metres
 
 
-def regenerate(model, *, circuit, log=print):
+def regenerate(model, *, circuit, log=print, previous=None):
     """Generate Build/Rebuild's installed line and record its inputs and result."""
     from track import ailinestate
     model = Path(model)
@@ -1856,7 +1992,15 @@ def regenerate(model, *, circuit, log=print):
     try:
         inputs = lane_inputs(model, circuit, log)
         fingerprint = ailinestate.fingerprint(inputs, circuit)
-        skipped, metres = calculate(model, inputs, circuit, model.parent / FILE, log)
+        lane = model.parent / FILE
+        if previous is not None and previous.inputs == fingerprint:
+            _write_lane(lane, previous.points, previous.detail)
+            skipped, metres = previous.skipped, previous.metres
+            log(f"AI line: reused {len(metres):,} points from the previous build")
+            for message in skipped.values():
+                log(f"AI correction skipped: {message}")
+        else:
+            skipped, metres = calculate(model, inputs, circuit, lane, log)
         ailinestate.record_ready(model.parent, fingerprint, skipped, circuit=circuit, metres=metres)
     except ailinestate.ERRORS as error:
         reason = ailinestate.reason(error)

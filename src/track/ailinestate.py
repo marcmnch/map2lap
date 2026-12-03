@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import struct
 import tempfile
+from typing import NamedTuple
 
 import numpy as np
 
@@ -16,7 +17,7 @@ FILE = Path("data/map2lap_ai.json")
 RECORDINGS = Path("data/map2lap_recordings")
 # When line code changes, bump this and update LaneCodeVersionTest in engine/tests/test_fastlane.py.
 # For comments or refactors proven to leave the generated line unchanged, update only the test's source digest.
-CODE_VERSION = 18
+CODE_VERSION = 19
 ERRORS = (AssertionError, IndexError, KeyError, OSError, ValueError, struct.error)
 
 
@@ -104,14 +105,50 @@ def checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+class BuildLane(NamedTuple):
+    inputs: str
+    points: np.ndarray
+    detail: np.ndarray
+    metres: np.ndarray
+    skipped: dict
+
+
+def previous_build_lane(folder):
+    """Capture a verified generated spline before the builder clears the old track files."""
+    try:
+        record = _record(folder)
+        if (record.get("status") != "ready" or not record.get("inputs") or record.get("recorded")
+                or recorded_key(folder) or not isinstance(record.get("skipped"), dict)):
+            return None
+        raw = (folder / fastlane.FILE).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != record.get("lane"):
+            return None
+        points, detail, tail = fastlane.decode_lane(raw)
+        # _write_lane must reproduce every byte, including the header and the absent search grid.
+        if tail != fastlane.COUNT.pack(0) or not raw.startswith(fastlane.HEADER.pack(7, len(points), 0, 0)):
+            return None
+        metres = _sample_metres(record.get("metres"), len(points))
+        if metres is not None:
+            return BuildLane(record["inputs"], points, detail, metres, record["skipped"])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def _sample_metres(values, count):
+    """Return finite route metres for exactly count samples. Pure."""
+    values = np.asarray(values, dtype=float)
+    if values.shape == (count,) and np.isfinite(values).all():
+        return values
+    return None
+
+
 def _metres(record, lane, digest):
     """Read finite recorded route metres only for the very same samples."""
     if not digest or digest != record.get("lane") or record.get("metres") is None:
         return None
     try:
-        values = np.asarray(record["metres"], dtype=float)
-        if values.shape == (len(fastlane.read_lane(lane)[0]),) and np.isfinite(values).all():
-            return values
+        return _sample_metres(record["metres"], len(fastlane.read_lane(lane)[0]))
     except (TypeError, ValueError):
         pass
     return None

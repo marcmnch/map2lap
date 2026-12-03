@@ -678,9 +678,11 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     if trees:
         log(f"TreeFX trees: {len(trees['trees']):,}")
     obj_path = os.path.join(obj_dir, "track.obj")
+    previous_lane = None
 
     def prepare_output(point_to_point, pitboxes):
         """Prepare the installed folder using the timing markers checked by the converter."""
+        nonlocal previous_lane
         log("Writing track folder ...")
         root = make_track_folder.make(name, title, obj=obj_path, preview=None, city=town, country=country,
                                       geotags=(lat0, lon0), extra_description=desc, route=None if area else xy.tolist(),
@@ -702,6 +704,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         model = os.path.join(root, name + ".kn5")
         dnfparking.remove(model)
         route_race.remove_generated_files(model)
+        if not area:
+            previous_lane = ailinestate.previous_build_lane(Path(root))
         (Path(root) / fastlane.FILE).unlink(missing_ok=True)
         (Path(root) / ailinestate.FILE).unlink(missing_ok=True)
         # An Editor Save's paint record names the kn5 it wrote: beside the new one it no longer fits, and the Editor would
@@ -746,7 +750,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     mytracks.save(root, info)
     if not area:
         progress("ai_line", 0, 0)
-        fastlane.regenerate(kn5_path, circuit=circuit, log=log)
+        fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane)
         dnfparking.install(Path(kn5_path))
     progress("clean", 0, 0)
     if cache_gb is not None:

@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import numpy as np
@@ -24,7 +25,7 @@ class LaneCodeVersionTest(unittest.TestCase):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (18, "57c17135fd2625c06bc5b912dbfba65f1e44cc5140936d0bbf82111765504f4d")
+        expected = (19, "a005487019c3fc91b78b08b78f77c9a4076883ba7eaea2f845fbbaedaf765855")
         self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
                          "Bump CODE_VERSION and update the pair for code changes. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
@@ -65,6 +66,71 @@ class AILineTest(unittest.TestCase):
         self.model = self.folder / "test.kn5"
         (self.folder / "data").mkdir()
         self.lane = self.folder / "ai/fast_lane.ai"
+
+    def grafenstein_crossing(self):
+        # 25 original 1.5 m samples and their collision meshes across the bridge end.
+        with np.load(Path(__file__).parent / "fixtures/grafenstein_ai_abutment.npz") as data:
+            meshes = {k[2:]: (None, data[k].astype(float), None, data["f_"+k[2:]])
+                      for k in data.files if k.startswith("v_")}
+            base, stations = data["base"], data["stations"]
+            fixed = np.zeros(len(base), bool)
+            fixed[[0, -1]] = True
+            ribbon = fastlane.airacing.RouteRibbon(fixed, data["start"], data["end"], data["half_width"],
+                        data["metres"], [], fixed.copy(), (), None,
+                        tuple(data["paint_" + key] for key in ("start", "end", "half")))
+        return base, stations, fastlane._local_roads(meshes), ribbon
+
+    def test_grafenstein_failed_reference_finds_a_local_passage(self):
+        base, stations, road, ribbon = self.grafenstein_crossing()
+        self.assertFalse(fastlane._fits_chord(road, base[11], base[12], fastlane.CAR_HALF_WIDTH))
+        points, detail = fastlane._racing_records(base, stations, road, False, [], ribbon, lambda _: None)
+        xyz = points["pos"].astype(float)
+        np.testing.assert_array_equal(points["pos"][[0,-1]], base[[0,-1]].astype("f4"))
+        changed = np.any(points["pos"] != base.astype("f4"), axis=1)
+        self.assertTrue(changed[11:13].any())
+        for i in range(1, len(base)):
+            moved = bool(changed[i-1:i+1].any())
+            width = fastlane.RACING_CLEARANCE if moved else fastlane.CAR_HALF_WIDTH
+            self.assertTrue(fastlane._fits_chord(road, xyz[i-1], xyz[i], width, tracking=moved), i)
+        self.assertTrue(np.all(detail["speed"] >= 0))
+
+    def test_pinned_crossing_keeps_its_original_failure(self):
+        base, stations, road, ribbon = self.grafenstein_crossing()
+        ribbon.fixed[:] = True
+        with self.assertRaisesRegex(fastlane.NoLine, r"car width at route metre 30228\.4"):
+            fastlane._racing_records(base, stations, road, False, [], ribbon, lambda _: None)
+
+    def test_adjacent_probes_share_search_but_keep_their_own_ordered_faces(self):
+        triangles = np.array([[[x, 0., 1.], [x, 0., 2.], [x + 1., 0., 1.]]
+                              for x in (11, 1, 8, 41, -2)])
+        faces = np.arange(15).reshape(-1, 3)
+        roads = {"1ROAD_ground": (None, triangles.reshape(-1, 3), None, faces)}
+        search = Mock(wraps=obj_to_kn5._road_near(roads))
+        with patch.object(obj_to_kn5, "_road_near", return_value=search):
+            local = fastlane._local_roads(roads)
+            np.testing.assert_array_equal(local(1., 1., 0).floor, triangles[[1, 2]])
+            np.testing.assert_array_equal(local(9., 1., 1).floor, triangles[[0, 2]])
+            self.assertEqual(search.call_count, 1)
+            np.testing.assert_array_equal(local(1., 1., 42).floor, triangles)
+            np.testing.assert_array_equal(local(-1., 1., 0).floor, triangles[[4]])
+
+    def test_floor_probes_only_prepare_slab_collision_when_obstacles_are_read(self):
+        face = np.array([[0, 1, 2]])
+        deck = np.array([[0., 0., 0.], [8., 0., 0.], [0., 0., 8.]])
+        ground = np.array([[0., 0., 0.], [8., 0., 0.], [0., 0., -8.]])
+        slab = np.array([deck[0], deck[1], deck[0] - [0., 1., 0.]])
+        meshes = {name: (None, vertices, None, face) for name, vertices in
+                  (("1ROAD_deck", deck), ("1ROAD_ground", ground), ("1WALL_deck_con", slab))}
+        corridor = fastlane.aicorridor
+        expected = corridor.bridge_side_barriers(slab[None], {((0., 0.), (8., 0.)): (deck[:2], deck[2])}, ground[None])
+        with patch.object(corridor, "bridge_side_barriers", wraps=corridor.bridge_side_barriers) as clip:
+            local = fastlane._local_roads(meshes)
+            area = local(2., 1., 2)
+            self.assertEqual(obj_to_kn5.road_height(area, 2., 1.), 0.)
+            clip.assert_not_called()
+            np.testing.assert_array_equal(area.barriers, expected)
+            np.testing.assert_array_equal(local(3., 1., 2).barriers, expected)
+            clip.assert_called_once()
 
     def write_track(self, route, *, circuit=False, road_start=-10, road_end=120, prefix="AC", height=9,
                     strips=None, grid=None, obstacles=(), splits=(), mapped_width=None):

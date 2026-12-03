@@ -615,7 +615,9 @@ class SideMarginTest(unittest.TestCase):
                     self.assertEqual({"start": [100., 0.], "end": [200., 0.]}, preview["guideMarks"][items[0]["id"]])
                 self.assertEqual(preview["sections"], [])
 
-    def run_generator(self, name, *args):
+    @patch("generator.system.running", lambda exe: False)
+    @patch("generator.system.trust_windows_certificates", lambda: None)
+    def run_generator(self, name, *args, fingerprint="build", calculations=1):
         """Run the build CLI and its folder/recipe writers with a stand-in tile and KN5 in this test's AC."""
         import generator
         target = self.folder / "content/tracks" / name
@@ -634,6 +636,7 @@ class SideMarginTest(unittest.TestCase):
         points = [(0, 0), (0, .002)]
         with (patch.object(sys, "argv", ["generator", "--name", name, "--cache-gb", "0", *args, "--", "0,0", "0,.002"]),
               patch.object(generator, "ROOT", str(self.folder)),
+              patch.object(generator.overturebuild, "choose", return_value=(generator.overturebuild.RELEASE, "test")),
               patch.object(generator.make_track_folder, "AC", str(self.folder)),
               patch.object(generator, "route", return_value=(points, 220)),
               patch.object(generator, "extend", return_value=[]),
@@ -647,11 +650,38 @@ class SideMarginTest(unittest.TestCase):
               patch.object(generator.settings, "load", return_value={"debug_app": False}),
               patch.object(generator.make_track_folder, "make", return_value=target),
               patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
-              patch.object(fastlane, "lane_inputs"), patch.object(ailinestate, "fingerprint", return_value="build"),
-              patch.object(fastlane, "calculate", side_effect=sample), patch.object(generator.mapcache, "trim")):
+              patch.object(fastlane, "lane_inputs"), patch.object(ailinestate, "fingerprint", return_value=fingerprint),
+              patch.object(fastlane, "calculate", side_effect=sample) as calculate, patch.object(generator.mapcache, "trim")):
             pool.return_value.__enter__.return_value.submit.return_value = tile
             generator.main()
+            self.assertEqual(calculations, calculate.call_count)
         return target
+
+    def test_rebuild_reuses_verified_lane_and_updates_hints(self):
+        from app import mytracks
+        folder = self.run_generator("existing")
+        lane = (folder / fastlane.FILE).read_bytes()
+        self.route = aicorrections.Route(*fastlane.read_route(folder), False)
+        mytracks.save(folder, {**mytracks.load(folder), "edits": {"aiMargins": [self.scalar("corner", .85)]}})
+        self.run_generator("existing", "--ai-source", "existing", calculations=0)
+        self.assertEqual(lane, (folder / fastlane.FILE).read_bytes())
+        self.assertEqual(ailinestate.status(folder, "build")["status"], "ready")
+        ini = ConfigParser()
+        ini.read(folder / aihints.FILE)
+        self.assertEqual(.85, ini["HINT_0"].getfloat("VALUE"))
+
+    def test_rebuild_recalculates_changed_geometry_or_unverified_lane(self):
+        folder = self.run_generator("existing")
+        self.run_generator("existing", fingerprint="other")
+        path = folder / fastlane.FILE
+        path.write_bytes(path.read_bytes() + b"manually changed")
+        self.run_generator("existing", fingerprint="other")
+        metadata = folder / ailinestate.FILE
+        for fields in ({"recorded": True}, {"code": 0}, {"metres": []}, {"status": "failed"}):
+            with self.subTest(fields=fields):
+                record = json.loads(metadata.read_bytes())
+                metadata.write_text(json.dumps(record | fields), encoding="utf-8")
+                self.run_generator("existing", fingerprint="other")
 
     def test_copy_rebuild_resolves_hint_recipe_on_the_new_lane(self):
         import server
