@@ -11,7 +11,7 @@ import roads as roadsmod
 
 from .settings import (
     ABUT_FILL_ON, APPROACH_ON, BETWEEN_ON, BETWEEN_WALL_CLASSES, CHAIN_ON, CLIP_MARGIN_M, COARSE_EASE_ON, COARSE_MAX_SLOPE, COARSE_MAX_STEP_M,
-    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JUNCTION_SNAP_ON, JUNCTION_TAPER_M, LONG_PART_M, PLAN_SETS_MAX,
+    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JOINT_FILL_ON, JUNCTION_SNAP_ON, JUNCTION_TAPER_M, LONG_PART_M, PLAN_SETS_MAX,
     PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
@@ -184,12 +184,13 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                         ids.append(str(feats.ids[i]))
                         clipped.append(len(pieces) > 1 or r is not ring)
             pspecs = []
-            abut = under = None
+            abut = under = ends_xy = None
             if (ABUT_FILL_ON or APPROACH_ON) and parts:
                 try:
                     pe = np.array([[r[0], r[-1]] for r, _sp in parts], np.float64).reshape(-1, 2)
                     e, n, _ = self.frame.geodetic_to_enu(pe[:, 1], pe[:, 0], 0.0)
-                    abut = self._abut_ends(key, np.stack([np.asarray(e), np.asarray(n)], axis=1)).reshape(-1, 2)
+                    ends_xy = np.stack([np.asarray(e), np.asarray(n)], axis=1)
+                    abut = self._abut_ends(key, ends_xy).reshape(-1, 2)
                     if abut.any():          # (an end joining a road going on: no approach, APPROACH_TOUCH_M)
                         abut &= ~junction_ends(self._enu_lines([r for r, _sp in parts]), ids, abut)
                     # the ends onto a single bridge part
@@ -233,10 +234,17 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             pparts = []                         # (fid, spec, lon/lat ring) of each plan (roadcorners.grade_rows)
             coarse = COARSE_EASE_ON and self._coarse(key)
             fine = self._fine(key)
+            across = None
+            if JOINT_FILL_ON and ABUT_FILL_ON and fine and under is not None and under.any():
+                try:
+                    across = self._joint_fills(ends_xy, under)
+                except Exception as e:      # each bank its own fill rather than no grading
+                    fell_back("grading: joint banks of %s: %s: %s", key, type(e).__name__, e)
             for j, (fid, part, cl, p) in enumerate(zip(ids, parts, clipped,
                                                        plan_roads(self.frame, parts, self.elev, abut, ext, pins,
                                                                   coarse=coarse, fine=fine, under=under,
                                                                   obs=self._obs(key), portal_lows=lows, ids=ids, onto=onto, portals=portals,
+                                                                  across=across,
                                                                   walls=(lambda: self._walls(key)) if BETWEEN_ON
                                                                   else None))):
                 if p is not None:

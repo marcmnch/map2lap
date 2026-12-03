@@ -250,3 +250,16 @@ ABUT_MAX_M = 8.0            # m filled at most
 ABUT_STEEP_FINE = 0.125
 ABUT_MIN_FINE_M = 0.1
 ABUT_SHORT_SAMPLES = 3      # samples of a short profile's far half: the fewest that say a grade and not one bump
+# Both banks of a single bridge filled as one stretch (profiles.joint_banks). Filled each on its own, a bank takes its own
+# road's grade from ABUT_NEAR_M to ABUT_FAR_M out; where that window still holds bank, or the road's grade changes in its
+# first ABUT_NEAR_M, the two deck ends disagree with the grades their approaches bring, and the deck laid between them at
+# both grades (roads.BridgeProfiles._tangent) carries an S over its few metres: Bielska near Międzybrodzie (an 8.1 m deck
+# between 5 % and 7.5 %, its ends 2.4 cm apart: 1.9 G at 100 km/h over a closed joint), Isterdalsvegen near Rauma (5.6 m
+# between 9.5 % and 8.4 %, ends 25 cm apart: 2.1 G). Filled as one stretch, the cubic between the measured road at both
+# banks' edges, both ends lie on one curve. Only where the per-bank ends ask the deck for an S of JOINT_MIN_G or more:
+# a crest or sag the approaches agree on asks almost none and keeps each bank's fill.
+JOINT_FILL_ON = os.environ.get("BNE_JOINT_FILL", "on") != "off"
+JOINT_MIN_G = 0.5           # G at JOINT_V_KMH of that S at the deck's ends (measure.py's limit: a radius of 157 m); the
+                            # +8 / -8 % crest over a 50 m overpass near Grafenstein asks 0.04, Bielska's deck 3.4
+JOINT_V_KMH = 100.0
+JOINT_LOCAL_M = ABUT_FAR_M - ABUT_NEAR_M    # m of road past a bank's edge its grade there is read over

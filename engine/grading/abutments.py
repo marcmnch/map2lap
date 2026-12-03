@@ -10,11 +10,12 @@ import mapcells
 import roads as roadsmod
 
 from .settings import (
-    APPROACH_CELL_M, APPROACH_MAX_LIFT, APPROACH_MAX_RUN, APPROACH_MIN_LIFT, APPROACH_TOUCH_M, DIRT_MEDIAN_M,
-    ENU_CACHE_MAX, MEDIAN_M, OBS_END_M, OBS_HALF_M, WATER_CURVE_M, WATER_LIFT_ON, WATER_MAX_LIFT, fell_back
+    ABUT_FAR_M, APPROACH_CELL_M, APPROACH_MAX_LIFT, APPROACH_MAX_RUN, APPROACH_MIN_LIFT, APPROACH_TOUCH_M, DIRT_MEDIAN_M,
+    ENU_CACHE_MAX, JOINT_LOCAL_M, MEDIAN_M, OBS_END_M, OBS_HALF_M, PROFILE_STEP, WATER_CURVE_M, WATER_LIFT_ON,
+    WATER_MAX_LIFT, fell_back
 )
 from .snap import shoulder
-from .profiles import profile_sigma
+from .profiles import joint_banks, profile_sigma
 from .bridges import _is_link, approach_add, bridge_chain, bridge_chain_ends_free, bridge_lifts
 
 
@@ -63,6 +64,64 @@ class _Abutments:
                               and bridge_chain_ends_free(line, bl, line[-1, :2]))
                     break
         return out
+
+    def _joint_fills(self, pe, under):
+        """plan_roads' across of road ends pe ((n, 2): each part's first and last) of which under ((n,) or (parts, 2): at
+        a single bridge part, _simple_abuts): per part (first, last) that bridge's joint_banks and which approach the end
+        is (0: at the bridge line's first point), or None."""
+        pe = np.asarray(pe, np.float64).reshape(-1, 2)
+        under = np.asarray(under, bool).ravel()
+        out = [None] * len(pe)
+        js = np.flatnonzero(under)
+        if len(js):
+            la, lo, _ = self.frame.enu_to_geodetic(pe[js, 0], pe[js, 1], 0.0)
+            for j, home in zip(js.tolist(), mapcells.cells_of(np.asarray(la, np.float64), np.asarray(lo, np.float64))):
+                for line in self._cell_enu(home, ground=False)["bridges"]:
+                    line = np.asarray(line, np.float64)[:, :2]
+                    d0, d1 = float(np.hypot(*(line[0] - pe[j]))), float(np.hypot(*(line[-1] - pe[j])))
+                    if min(d0, d1) <= APPROACH_TOUCH_M:
+                        jf = self._joint_of(line)
+                        out[j] = (jf, 0 if d0 <= d1 else 1) if jf is not None else None
+                        break
+        return [out[k:k + 2] for k in range(0, len(out), 2)]
+
+    def _joint_of(self, line):
+        """joint_banks of bridge line (k, 2), kept per bridge: either approach's cell asks for it."""
+        key = tuple(np.round(np.r_[line[0], line[-1]], 2).tolist())
+        with self.lock:
+            memo = self.__dict__.setdefault("joint_memo", {})
+            if key in memo:
+                return memo[key]
+        got = None
+        try:
+            got = self._joint_calc(line)
+        except Exception as e:      # each bank its own fill rather than no grading
+            fell_back("grading: joint banks at %s: %s: %s", key[:2], type(e).__name__, e)
+        with self.lock:
+            if len(memo) > 4096:
+                memo.clear()
+            return memo.setdefault(key, got)
+
+    def _joint_calc(self, line):
+        """joint_banks of bridge line (k, 2) from its two approaches: at each end the one ground part ending there (none, or
+        more, a junction at the bridge's end: None, each bank keeps its own fill), read in that end's own cell so every
+        cell asking gets the same, the elevation every PROFILE_STEP along it from that end, ABUT_FAR_M of it at least."""
+        sides = []
+        for p in (line[0], line[-1]):
+            la, lo, _ = self.frame.enu_to_geodetic(np.array([p[0]]), np.array([p[1]]), 0.0)
+            cell = self._cell_enu(mapcells.cells_of(np.asarray(la, np.float64), np.asarray(lo, np.float64))[0])
+            touch = [np.asarray(g, np.float64)[:, :2] for g, _half, _cls in cell["ground"]
+                     if min(np.hypot(*(np.asarray(g)[0, :2] - p)), np.hypot(*(np.asarray(g)[-1, :2] - p))) <= APPROACH_TOUCH_M]
+            if len(touch) != 1:
+                return None
+            g = touch[0] if np.hypot(*(touch[0][0] - p)) <= np.hypot(*(touch[0][-1] - p)) else touch[0][::-1]
+            arc = np.r_[0.0, np.cumsum(np.hypot(*np.diff(g, axis=0).T))]
+            if arc[-1] < ABUT_FAR_M:
+                return None
+            d = np.arange(0.0, min(float(arc[-1]), ABUT_FAR_M + JOINT_LOCAL_M) + 1e-9, PROFILE_STEP)
+            la, lo, _ = self.frame.enu_to_geodetic(np.interp(d, arc, g[:, 0]), np.interp(d, arc, g[:, 1]), 0.0)
+            sides.append(np.asarray(self.elev(np.asarray(la, np.float64), np.asarray(lo, np.float64)), np.float64).ravel())
+        return joint_banks(sides[0], sides[1], float(np.hypot(*np.diff(line, axis=0).T).sum()))
 
     def _enu_lines(self, rings):
         """Lon/lat polylines rings in the frame's ENU metres ((k, 2) each), with one conversion call."""

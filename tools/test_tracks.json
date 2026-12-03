@@ -150,16 +150,16 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 579,
-   "over_05g_m": 18,
-   "lanes_over_05g_m": 24,
-   "max_g": 1.89,
-   "max_g_at_m": 356.0,
+   "over_05g_m": 12,
+   "lanes_over_05g_m": 18,
+   "max_g": 1.23,
+   "max_g_at_m": 354.0,
    "edges_m": 0,
    "transitions": 4,
-   "max_g_transition": 1.89,
+   "max_g_transition": 1.23,
    "warp_m": 0,
    "max_warp": 0.0,
-   "max_warp_at_m": 380.0
+   "max_warp_at_m": 391.0
   }
  },
  "friedensbruecke_test": {
@@ -401,7 +401,7 @@
    "max_g_at_m": 5222.0,
    "edges_m": 4,
    "transitions": 14,
-   "max_g_transition": 0.78,
+   "max_g_transition": 0.69,
    "warp_m": 0,
    "max_warp": 0.01,
    "max_warp_at_m": 12830.0
@@ -444,16 +444,16 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 580,
-   "over_05g_m": 6,
-   "lanes_over_05g_m": 77,
-   "max_g": 2.1,
-   "max_g_at_m": 289.0,
+   "over_05g_m": 4,
+   "lanes_over_05g_m": 76,
+   "max_g": 1.21,
+   "max_g_at_m": 295.0,
    "edges_m": 0,
    "transitions": 2,
-   "max_g_transition": 2.1,
+   "max_g_transition": 1.21,
    "warp_m": 0,
    "max_warp": 0.01,
-   "max_warp_at_m": 291.0
+   "max_warp_at_m": 289.0
   }
  },
  "auckland_interchange_test": {
@@ -486,7 +486,7 @@
   ],
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 2,
+   "over_deck_spots": 1,
    "max_over_deck": 0.204,
    "length_m": 1396,
    "over_05g_m": 0,
@@ -495,10 +495,10 @@
    "max_g_at_m": 966.0,
    "edges_m": 0,
    "transitions": 2,
-   "max_g_transition": 0.2,
+   "max_g_transition": 0.19,
    "warp_m": 58,
-   "max_warp": 0.54,
-   "max_warp_at_m": 1049.0
+   "max_warp": 0.53,
+   "max_warp_at_m": 992.0
   }
  },
  "royal_view_road_test": {
@@ -524,17 +524,17 @@
   "reference": {
    "off_road_m": 0,
    "over_deck_spots": 1,
-   "max_over_deck": 0.143,
+   "max_over_deck": 0.194,
    "length_m": 487,
-   "over_05g_m": 37,
-   "lanes_over_05g_m": 54,
-   "max_g": 5.38,
-   "max_g_at_m": 286.0,
+   "over_05g_m": 28,
+   "lanes_over_05g_m": 47,
+   "max_g": 2.03,
+   "max_g_at_m": 287.0,
    "edges_m": 0,
    "transitions": 6,
-   "max_g_transition": 5.38,
-   "warp_m": 3,
-   "max_warp": 0.12,
+   "max_g_transition": 2.03,
+   "warp_m": 7,
+   "max_warp": 0.13,
    "max_warp_at_m": 255.0
   }
  },
@@ -619,11 +619,11 @@
   "long": true,
   "reference": {
    "off_road_m": 0,
-   "over_deck_spots": 4,
+   "over_deck_spots": 5,
    "max_over_deck": 0.386,
    "length_m": 31286,
    "over_05g_m": 18,
-   "lanes_over_05g_m": 43,
+   "lanes_over_05g_m": 48,
    "max_g": 1.25,
    "max_g_at_m": 29771.0,
    "edges_m": 0,
@@ -692,8 +692,8 @@
    "over_deck_spots": 0,
    "max_over_deck": 0.0,
    "length_m": 7999,
-   "over_05g_m": 43,
-   "lanes_over_05g_m": 174,
+   "over_05g_m": 32,
+   "lanes_over_05g_m": 165,
    "max_g": 2.83,
    "max_g_at_m": 1012.0,
    "edges_m": 5,

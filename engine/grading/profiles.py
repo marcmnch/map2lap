@@ -2,6 +2,7 @@
 end."""
 import math
 import os
+from collections import namedtuple
 
 import numpy as np
 
@@ -9,7 +10,7 @@ import roads as roadsmod
 
 from .settings import (
     ABUT_FAR_M, ABUT_FILL_ON, ABUT_MAX_M, BESIDE_LEVEL_FROM_M, BETWEEN_MIN_M, BETWEEN_ON, BETWEEN_STEP_M, ABUT_MIN_FINE_M, ABUT_MIN_M, ABUT_NEAR_M, ABUT_SHORT_SAMPLES, ABUT_STEEP,
-    ABUT_STEEP_FINE, CLASS_SIGMA_M, COARSE_SIDE_M, DIRT_MEDIAN_M, DIRT_SIGMA_M, MAJOR_CLASSES, MEDIAN_M, PROFILE_STEP,
+    ABUT_STEEP_FINE, CLASS_SIGMA_M, COARSE_SIDE_M, JOINT_LOCAL_M, JOINT_MIN_G, JOINT_V_KMH, DIRT_MEDIAN_M, DIRT_SIGMA_M, MAJOR_CLASSES, MEDIAN_M, PROFILE_STEP,
     SHARP_GRADE, SHARP_LONE_MIN_M, SHARP_MIN_M, SHARP_ON, SHARP_REACH_M, SHARP_RUN_N, SHARP_STEP_M, SIGMA_M,
     SIGMA_MAJOR_M, T_MAX, T_MIN, VERTEX_STEP
 )
@@ -265,7 +266,7 @@ def _normals(xy):
 
 
 def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, coarse=False, fine=False, under=None,
-               obs=None, walls=None, onto=None, portal_lows=(), portals=None, ids=None):
+               obs=None, walls=None, onto=None, portal_lows=(), portals=None, ids=None, across=None):
     """plan_road for many (lonlat, spec) parts with one elev call (its cost is per call); abut: per part (start, end)
     flags, the ends leading onto a bridge (fill_abutment); ext: per part (before, after), the lines (k, 2) in the frame
     from its start / end outward along the part the road goes on in (Grader._extensions), or None: their ground is in
@@ -275,7 +276,9 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
     part's samples (NaN where none) or None: they stand in for the DEM's (roadz.py, on coarse elevation: Grader._obs);
     walls: the mapped walls' lines (k, 2) in the frame near the parts (or a function giving them), for the walls
     between two roads at two levels (_between_cuts), or None: none of those; onto: per part (before, after), does that
-    extension end on a bridge's end (Grader._onto_bridge), or None: none does. Pure given elev and obs."""
+    extension end on a bridge's end (Grader._onto_bridge), or None: none does; across: per part (start, end) (JointFill,
+    side) where both banks of that end's bridge are filled as one (joint_banks), or None: its own fill_abutment. Pure given
+    elev and obs."""
     if not parts:
         return []
     ll = np.concatenate([lonlat for lonlat, _ in parts])
@@ -371,7 +374,8 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
             # down the bank, 19 %, and the deck with it, 5 G where it reached the junction: Rechberg, Carinthia)
             for at_end in (False, True):
                 if ab[int(at_end)]:
-                    zx = fill_abutment(zx, at_end, fine=fine)   # (fine)
+                    jf = across[j][int(at_end)] if across is not None else None
+                    zx = joint_fill(zx, at_end, step, *jf) if jf is not None else fill_abutment(zx, at_end, fine=fine)
         if onto is not None and ABUT_FILL_ON:
             # An extension that runs on to a bridge's end has that bank in its last samples, as an own end has: filled the
             # same, they stay in the smoothing so the parts still meet. Left in, a road split at a junction 18 m short of its
@@ -815,6 +819,99 @@ def fill_abutment(z, at_end, step=PROFILE_STEP, fine=False):
     q[:n] = np.minimum(np.maximum(p[:n], e), p[:n] + ABUT_MAX_M)
     return q[::-1] if at_end else q
 
+
+
+# Both banks of a single bridge filled as one stretch (settings JOINT_*). JointFill: the deck's length, the m of bank
+# filled at its start and at its end, and the cubic (a, b, za, zb, ga, gb) between the banks' edges on the deck's axis:
+# arc 0 at the deck's start, length at its end, heights absolute, grades along the deck.
+JointFill = namedtuple("JointFill", "length edges curve")
+
+
+def _hermite(s, a, b, za, zb, ga, gb):
+    """The cubic from (a, za, grade ga) to (b, zb, grade gb) at arcs s. Pure."""
+    span = max(float(b) - float(a), 1e-9)
+    t = (np.asarray(s, np.float64) - a) / span
+    return ((2 * t ** 3 - 3 * t ** 2 + 1) * za + (t ** 3 - 2 * t ** 2 + t) * span * ga + (-2 * t ** 3 + 3 * t ** 2) * zb
+            + (t ** 3 - t ** 2) * span * gb)
+
+
+def _road_line(d, z, m, tol):
+    """(height at d 0, grade) of the straight line through the samples z at d in mask m, those more than tol under it left
+    out (a bank or a stream lies under a road, never over it); None with fewer than four left. Pure."""
+    keep = np.asarray(m, bool).copy()
+    for _ in range(10):
+        if keep.sum() < 4:
+            return None
+        b, a = np.polyfit(d[keep], z[keep], 1)
+        ok = keep & (z - (a + b * d) >= -tol) if np.isfinite(tol) else keep
+        if (ok == keep).all():
+            break
+        keep = ok
+    return float(a), float(b)
+
+
+def bank_edge(z, step=PROFILE_STEP, tol=ABUT_MIN_FINE_M):
+    """Where the bank under a road leading onto a bridge ends: z its raw samples every step m from the bridge's end
+    outward. (samples of bank: the leading ones more than tol under the road's line from ABUT_NEAR_M to ABUT_FAR_M; the
+    height of the first sample past them, the road's; the road's grade outward over JOINT_LOCAL_M from there), or None.
+    Pure."""
+    z = np.asarray(z, np.float64)
+    d = np.arange(len(z)) * step
+    got = _road_line(d, z, (d >= ABUT_NEAR_M) & (d <= ABUT_FAR_M), tol)
+    if got is None:
+        return None
+    below = z - (got[0] + got[1] * d) < -tol
+    if below.all():
+        return None
+    n = int(np.argmin(below))
+    local = _road_line(d, z, (d >= d[n]) & (d <= d[n] + JOINT_LOCAL_M), tol)
+    return None if local is None else (n, float(z[n]), local[1])
+
+
+def joint_banks(near, far, length, step=PROFILE_STEP):
+    """Both banks of a single bridge (deck length m) filled as one stretch where filled each on its own (fill_abutment
+    on lidar) its ends ask the deck for an S of JOINT_MIN_G or more. near, far: the raw samples every step m from the
+    deck's start and from its end outward along their approaches, ABUT_FAR_M of each at least. The JointFill, or None
+    where each bank keeps its own fill: none filled, an S under JOINT_MIN_G (a crest or sag both approaches agree on),
+    a road too short to read its grade past its bank. Pure."""
+    near, far = np.asarray(near, np.float64), np.asarray(far, np.float64)
+    L = float(length)
+    if L <= 0.0 or (min(len(near), len(far)) - 1) * step < ABUT_FAR_M:
+        return None
+    fn, ff = fill_abutment(near, False, step, fine=True), fill_abutment(far, False, step, fine=True)
+    if fn is near and ff is far:
+        return None
+    d = np.arange(len(near)) * step
+    df = np.arange(len(far)) * step
+    ln = _road_line(d, near, (d >= ABUT_NEAR_M) & (d <= ABUT_FAR_M), np.inf)
+    lf = _road_line(df, far, (df >= ABUT_NEAR_M) & (df <= ABUT_FAR_M), np.inf)
+    if ln is None or lf is None:
+        return None
+    # (each bank's end as fill_abutment leaves it, at its grade line's grade; along the deck the near one falls outward)
+    miss = (float(ff[0]) - float(fn[0])) - L * (-ln[1] + lf[1]) / 2
+    if 6.0 * abs(miss) / L ** 2 * (JOINT_V_KMH / 3.6) ** 2 / 9.81 < JOINT_MIN_G:
+        return None
+    en, ef = bank_edge(near, step), bank_edge(far, step)
+    if en is None or ef is None or en[0] + ef[0] == 0:
+        return None
+    a, b = -en[0] * step, L + ef[0] * step
+    return JointFill(L, (en[0] * step, ef[0] * step), (a, b, en[1], ef[1], -en[2], ef[2]))
+
+
+def joint_fill(z, at_end, step, jf, side):
+    """The raw profile z (a sample every step m) of a road leading onto a bridge at its first (at_end False) or last
+    sample, its bank (JointFill jf's edges; side 0: the approach at the deck's start, 1: at its end) filled up to jf's
+    cubic, ABUT_MAX_M at most. Returns z itself when nothing is filled. Pure."""
+    z = np.asarray(z, np.float64)
+    p = z[::-1] if at_end else z
+    d = np.arange(len(p)) * step
+    n = int((d < jf.edges[side] - 1e-6).sum())
+    if not n:
+        return z
+    s = -d[:n] if side == 0 else jf.length + d[:n]
+    q = p.copy()
+    q[:n] = np.minimum(np.maximum(p[:n], _hermite(s, *jf.curve)), p[:n] + ABUT_MAX_M)
+    return q[::-1] if at_end else q
 
 def mapped_plan(p, fn):
     """Plan p with its vertices through fn (xy (n, 2) -> (n, 2): geotiles.world_xy_map); heights, widths, cuttings and

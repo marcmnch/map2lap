@@ -24,16 +24,17 @@ from . import settings, snap, profiles, points, bridges, ends, approaches, abutm
 
 from .settings import (
     APPROACH_CAP_GRADE, APPROACH_GAP_M, APPROACH_GRADE, APPROACH_MARGIN_M, APPROACH_ON, CHAIN_ON, COARSE_EASE_ON,
-    COARSE_MAX_SLOPE, COARSE_MAX_STEP_M, COARSE_REACH_M, COARSE_SIGMA_M, LONG_PART_M, MEDIAN_M,
+    COARSE_MAX_SLOPE, COARSE_MAX_STEP_M, COARSE_REACH_M, COARSE_SIGMA_M, JOINT_FILL_ON, JOINT_MIN_G, LONG_PART_M, MEDIAN_M,
     PROFILE_STEP, PROFILE_ZOOM, ROAD_LIFT, SEP_ON, SHARP_ON, SHOULDER_M, SIGMA_M, SIGMA_MAJOR_M, SLOPE_RUN,
     TUNNEL_KEEP_IN_M, TUNNEL_TAG, T_MAX, T_MIN, UNDER_ANY_ON, UNDER_CLEAR_M, UNDER_FLAT_M, UNDER_GRADE,
     UNDER_MAX_DROP_M, UNDER_MAX_GRADE, UNGRADED, VERTEX_STEP, WALL_CUT_M, WALL_FLAT_M, WALL_T_M
 )
 from .snap import _nearest_on, _twin_trimmed, _with_lows, shoulder, snap_junctions
 from .profiles import (
-    BANK_DESIGN, BANK_E_MAX, BANK_ON, Plan, UNDER_DECK_FALL, UNDER_DECK_M, UNDER_DECK_MIN_M, WALL_MAX_H_CITY_M,
+    BANK_DESIGN, BANK_E_MAX, BANK_ON, JointFill, Plan, UNDER_DECK_FALL, UNDER_DECK_M, UNDER_DECK_MIN_M, WALL_MAX_H_CITY_M,
     WALL_MAX_H_M, _add_cuts, _foot, _plan, _under_deck, bank, bend_zone, clip_polyline, fill_abutment, median_profile,
-    plan_roads, profile_sigma, resample, road_id, smooth_profile, trim_plan, tunnel_plan, wall_max_h
+    plan_roads, profile_sigma, resample, road_id, smooth_profile, trim_plan, tunnel_plan, wall_max_h, bank_edge,
+    joint_banks, joint_fill
 )
 from .points import PlanPack, grade_points
 from .bridges import (

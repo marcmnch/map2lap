@@ -564,6 +564,120 @@ class DeckBankTest(unittest.TestCase):
         self.assertIsNone(self.bank([]))
 
 
+class JointBanksTest(unittest.TestCase):
+    """Both banks of a short bridge filled as one stretch: the deck's ends then agree with the grades their approaches bring
+    (Bielska near Międzybrodzie: an 8 m deck between 5 % and 7.5 % in a 24 m wide stream valley)."""
+
+    SPEC = roads.Spec(6.2, "paved", False, "tertiary")
+    L = 8.0
+
+    @staticmethod
+    def road(e):
+        """The road: 5 % up to 20 m past the deck's start, 7 % from there."""
+        e = np.asarray(e, np.float64)
+        return 100.0 + 0.05 * np.minimum(e, 20.0) + 0.07 * np.maximum(e - 20.0, 0.0)
+
+    def elev(self, la, lo, valley=True):
+        """The lidar: the road, and a stream valley 2.6 m deep from 2 m before the deck's start to 24 m (its far bank
+        reaching past the deck's end by more than ABUT_NEAR_M)."""
+        e, _n, _ = FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), np.zeros(np.shape(la)))
+        e = np.asarray(e, np.float64)
+        dip = np.where((e > -2.0) & (e < 24.0), 2.6 * np.sin(np.pi * (e + 2.0) / 26.0), 0.0) if valley else 0.0
+        return self.road(e) - dip
+
+    def side(self, sign, valley=True):
+        """Raw samples every PROFILE_STEP from a deck end outward: sign -1 the approach at its start, +1 at its end."""
+        d = np.arange(0.0, 70.0, grading.PROFILE_STEP)
+        e = -d if sign < 0 else self.L + d
+        la, lo, _ = FRAME.enu_to_geodetic(e, 0 * e, 0.0)
+        return self.elev(la, lo, valley)
+
+    def plans(self, joint):
+        parts = []
+        for x in (np.array([-200.0, 0.0]), np.array([self.L, self.L + 200.0])):
+            la, lo, _ = FRAME.enu_to_geodetic(x, 0 * x, 0.0)
+            parts.append((np.c_[lo, la], self.SPEC))
+        jf = grading.joint_banks(self.side(-1), self.side(1), self.L) if joint else None
+        across = [(None, (jf, 0) if jf else None), ((jf, 1) if jf else None, None)] if joint else None
+        return grading.plan_roads(FRAME, parts, self.elev, abut=[(False, True), (True, False)], across=across,
+                                  cuts=False, fine=True)
+
+    def ridden(self, near, far):
+        """The largest G at 100 km/h (measure.py's: second difference over 2 m) within 6 m of the deck on the line: the
+        approaches' plans and the deck laid between their ends at their grades (road_end, BridgeProfiles._tangent)."""
+        xn, xf = near.xy[:, 0], far.xy[:, 0]
+        g0 = (near.z[-1] - np.interp(-10.0, xn, near.z)) / 10.0
+        gl = (np.interp(self.L + 10.0, xf, far.z) - far.z[0]) / 10.0
+        rows = np.linspace(0.0, self.L, 4)
+        deck = roads.tangent_profile(rows, near.z[-1], far.z[0], g0, gl)
+        s = np.r_[xn[xn < 0.0], rows, xf[xf > self.L]]
+        q = np.arange(-8.0, self.L + 9.0, 1.0)
+        h = np.interp(q, s, np.r_[near.z[xn < 0.0], deck, far.z[xf > self.L]])
+        return float(np.abs(h[4:] - 2 * h[2:-2] + h[:-4]).max() / 4.0 * (100 / 3.6) ** 2 / 9.81)
+
+    def test_filled_each_on_its_own_the_deck_carries_an_s(self):
+        self.assertGreater(self.ridden(*self.plans(False)), 1.5)
+
+    def test_filled_as_one_stretch_both_ends_lie_on_one_curve(self):
+        near, far = self.plans(True)
+        self.assertLess(self.ridden(near, far), 0.5)
+        jf = grading.joint_banks(self.side(-1), self.side(1), self.L)
+        curve = grading.profiles._hermite(np.array([0.0, self.L]), *jf.curve)
+        np.testing.assert_allclose([near.z[-1], far.z[0]], curve, atol=0.01)
+        # (the road the lidar shows, 40 m and more from the deck, stays where it was)
+        old = self.plans(False)[0]
+        far_off = near.xy[:, 0] < -40.0
+        np.testing.assert_allclose(near.z[far_off], old.z[far_off], atol=0.05)
+
+    def test_a_crest_both_approaches_agree_on_is_left_to_each_bank(self):
+        # (an overpass: 8 % up to a 50 m deck, 8 % down after it, both banks 2 m down)
+        d = np.arange(0.0, 70.0, grading.PROFILE_STEP)
+        bank = 2.0 * np.clip(1.0 - d / 10.0, 0.0, 1.0)
+        self.assertIsNone(grading.joint_banks(100.0 - 0.08 * d - bank, 99.8 - 0.08 * d - bank, 50.0))
+
+    def test_no_bank_nothing_to_fill(self):
+        self.assertIsNone(grading.joint_banks(self.side(-1, False), self.side(1, False), self.L))
+
+    def test_too_short_an_approach_to_read_its_grade(self):
+        self.assertIsNone(grading.joint_banks(self.side(-1), self.side(1)[:10], self.L))
+
+
+class JointBanksPlannerTest(unittest.TestCase):
+    """The planner reads a single bridge's two approaches from the map and the elevation: the same fill for either."""
+
+    L = JointBanksTest.L
+    ENDS = np.array([[-200.0, 0.0], [0.0, 0.0], [L, 0.0], [L + 200.0, 0.0]])
+    UNDER = np.array([[False, True], [True, False]])
+
+    class Planner(grading.abutments._Abutments):
+        frame = FRAME
+
+        def __init__(self, side_road=False):
+            L = JointBanksTest.L
+            self.elev = JointBanksTest().elev
+            self.lock = threading.Lock()
+            ground = [(np.c_[[-200.0, 0.0], [0.0, 0.0]], 4.0, "tertiary"), (np.c_[[L, L + 200.0], [0.0, 0.0]], 4.0, "tertiary")]
+            if side_road:           # (a lane joining at the deck's far end)
+                ground.append((np.c_[[L, L], [0.0, 60.0]], 2.0, "residential"))
+            self.cell = {"bridges": [np.c_[[0.0, L], [0.0, 0.0]]], "ground": ground}
+
+        def _cell_enu(self, home, ground=True):
+            return self.cell
+
+    def test_both_approaches_get_their_bridge_s_one_fill(self):
+        got = self.Planner()._joint_fills(self.ENDS, self.UNDER)
+        self.assertIsNone(got[0][0])
+        self.assertIsNone(got[1][1])
+        (near, a), (far, b) = got[0][1], got[1][0]
+        self.assertEqual((a, b), (0, 1))
+        self.assertIs(near, far)
+        self.assertEqual(near.edges, (2.0, 16.0))
+
+    def test_a_road_joining_at_the_bridge_s_end_leaves_each_bank_its_own_fill(self):
+        got = self.Planner(side_road=True)._joint_fills(self.ENDS, self.UNDER)
+        self.assertEqual(got, [[None, None], [None, None]])
+
+
 class CrestTest(unittest.TestCase):
     def test_no_kinks_over_a_crest(self):
         # a road over a crest (the grade falls 4 % per 10 m): the graded centreline's slope changes smoothly, not
