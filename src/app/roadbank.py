@@ -14,7 +14,7 @@ import sys
 
 import numpy as np
 
-from app import builtroad, paths, roadbend, roadregion, roadseparation, roadsurfaces, trackband, trackheights
+from app import builtroad, paths, roadbend, roadjoints, roadregion, roadseparation, roadsurfaces, trackband, trackheights
 from track import editorinfo, kn5, objectlist
 
 if paths.ENGINE not in sys.path:
@@ -631,6 +631,9 @@ def change_of(path, scan, moved, points, banking, side, limit, id_, gone=None, o
     grid, i0, j0 = trackband._ground(path, scan, moved, corners)
     op["mesh_offsets"] = level_offsets(path, scan, moved, op, own_offsets(path, scan, moved, extended, bank, gone),
                                        lambda at: trackband._on_grid(grid, i0, j0, np.asarray(at, np.float64)))
+    approach_height = held_at_edge(height, line_cut, half)
+    roadjoints.join(path, scan, extended, op, lambda xy: approach_height(xy) *
+                    roadseparation._kept_road_weight(xy, line_cut, extended), gone)
     wrong = trackheights.problem(op)
     if wrong:
         raise ValueError(wrong)

@@ -84,6 +84,23 @@ def problem(op):
         count += len(rows)
     if count > MAX_POINTS:
         return "too many surface offsets"
+    if "joint_support" in op:
+        from app import tracksurfaces
+        support = op["joint_support"]
+        if not isinstance(support, dict) or not isinstance(support.get("roads"), list):
+            return "invalid joint roads"
+        if not all(isinstance(road, str) for road in support["roads"]):
+            return "invalid joint roads"
+        surfaces = support.get("surfaces")
+        if tracksurfaces.problems(surfaces):
+            return "invalid joint surfaces"
+        total_faces = 0
+        for surface in surfaces:
+            if objectlist.kind_of(surface["mesh"]) != "ground" and not surface["mesh"].startswith("1ROAD_deck_"):
+                return "invalid joint surfaces"
+            total_faces += sum(count for _, count in surface["faces"])
+        if total_faces > MAX_POINTS:
+            return "too many joint faces"
     return None
 
 
@@ -344,38 +361,46 @@ def _road_op(op):
 def _kerb_bends(path, scan, ops, wanted):
     """[(mapped road IDs, height of [x, z] points)] of the road operations that move editor kerbs and stitches with them
     (Bend road, Bank road). Pure."""
-    from app import builtroad, roadbank, roadseparation
+    from app import builtroad, roadbank, roadjoints, roadseparation
     profiles = []
     for op in ops:
-        if isinstance(op.get("bank"), dict):
-            if wanted.intersection(op["bank"].get("road_ids", [])):
-                profiles.append((set(op["bank"]["road_ids"]), roadbank.kerb_field_of(op["bank"])))
+        support = op.get("joint_support", {})
+        bank, bend = op.get("bank"), op.get("bend") or {}
+        ids = set(support.get("roads", ())) | set((bank or bend).get("road_ids", ()))
+        if not wanted.intersection(ids):
             continue
-        bend = op.get("bend")
-        if not _road_op(op) or not wanted.intersection(bend.get("road_ids", [])):
+        if isinstance(bank, dict):
+            height = roadbank.kerb_field_of(bank)
+        elif bend.get("kind") == "road":
+            line = bend.get("line")
+            if line is None:
+                # Older bends retain their road and pins.
+                line = roadseparation._route(builtroad.pick(path, scan, bend["points"], join_near=True))
+            line = np.asarray(line, np.float64)
+            targets = [(float(roadseparation._stations(line)[-1] / 2), float(bend["delta"]))]
+            height = lambda at, line=line, targets=targets: roadseparation._deck_field(at, line, targets)
+        elif support:
+            height = lambda at: np.zeros(len(at))
+        else:
             continue
-        line = bend.get("line")
-        if line is None:
-            # A draft bend made before the route was retained still names its mapped road and pins.
-            line = roadseparation._route(builtroad.pick(path, scan, bend["points"], join_near=True))
-        line = np.asarray(line, np.float64)
-        targets = [(float(roadseparation._stations(line)[-1] / 2), float(bend["delta"]))]
-        profiles.append((set(bend.get("road_ids", [])), lambda at, line=line, targets=targets: roadseparation._deck_field(at, line, targets)))
+        profiles.append((ids, roadjoints.follower(path, scan, op, height) if support else
+                         lambda at, y, height=height: height(at)))
     return profiles
 
 
 def _kerb_bend(positions, road_ids, profiles):
     """Signed road-operation height and local slope at a kerb's vertices, only for its mapped road. Pure."""
     points = positions[:, [0, 2]].astype(np.float64)
+    y = positions[:, 1]
     d = np.zeros(len(points))
     ax, az = np.zeros(len(points)), np.zeros(len(points))
     for ids, height in profiles:
         if not ids.intersection(road_ids):
             continue
-        d += height(points)
+        d += height(points, y)
         # The generated strip is only metres wide; local derivatives preserve its lighting as it bends.
-        ax += (height(points + [0.05, 0]) - height(points - [0.05, 0])) / 0.1
-        az += (height(points + [0, 0.05]) - height(points - [0, 0.05])) / 0.1
+        ax += (height(points + [0.05, 0], y) - height(points - [0.05, 0], y)) / 0.1
+        az += (height(points + [0, 0.05], y) - height(points - [0, 0.05], y)) / 0.1
     return d, ax, az
 
 
@@ -392,7 +417,7 @@ def moved(path, scan, objects, ops, under=None):
             if number >= len(scan["meshes"]) or any(row[0] >= scan["meshes"][number]["vertices"] for row in rows):
                 raise InTheWay("The road surface changed: mark the road again")
             offsets.setdefault(number, []).extend(rows)
-    kerb_owners = _kerb_owners(path, scan) if any(_road_op(op) for op in ops) else {}
+    kerb_owners = _kerb_owners(path, scan) if any(_road_op(op) or op.get("joint_support") for op in ops) else {}
     kerb_profiles = _kerb_bends(path, scan, ops, set().union(*kerb_owners.values())) if kerb_owners else []
     vertices, grow = {}, {}
     meshes = {}
@@ -429,7 +454,7 @@ def moved(path, scan, objects, ops, under=None):
                 changed = mesh(i)[0].copy()
                 largest = _followed(changed, field)
                 if kerb_bends:
-                    d, ax, az = _kerb_bend(changed["pos"], kerb_owners[i], kerb_profiles)
+                    d, ax, az = _kerb_bend(mesh(i)[0]["pos"], kerb_owners[i], kerb_profiles)
                     lifted = _sheared(changed, d, ax, az)
                     if lifted is not None:
                         largest = (largest or 0.0) + lifted

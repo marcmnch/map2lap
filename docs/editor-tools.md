@@ -261,6 +261,14 @@ The server supplies preview and saved mesh deformation; the browser does not imp
 The Elevation brush continues to refuse decks and railways.
 New mesh kinds must be classified there (`engine/tests/test_trackheights.py`).
 
+Smooth road, Bend road and Bank road share the built end row where the selected driving surface meets the ground
+(`app/roadjoints.py`). Each side draws the same height change along that row, including between its vertices.
+Only knots represented on both sides can carry a change in cross slope. The connected approach follows the tool's
+height field into the joint, including its asphalt strip and draped markings. A lower road or the ground underneath
+the slab is a separate surface. At a shared tunnel portal Smooth road uses both parts of the actual floor row.
+The operation retains source vertex offsets and supporting face ranges so a later kerb or stitch on that road can
+follow the same surface on preview and Save. Existing saved operations replay the offsets they recorded.
+
 Bend road (J) marks A and B on one mapped road, with or without an existing bridge or crossing. The marked ends stay
 fixed. A signed Height raises or lowers the middle with a smooth correction; zero removes that correction. This works
 independently on each road level. The server checks mapped crossing clearances and refuses a bend that would reduce the

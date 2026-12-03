@@ -8,7 +8,7 @@ import threading
 
 import numpy as np
 
-from app import roadregion, roadsurfaces, trackband, trackheights
+from app import roadjoints, roadregion, roadsurfaces, trackband, trackheights
 from track import editorinfo
 
 _kept_lock, _kept = threading.Lock(), {}     # (_roads: of the networks marked last)
@@ -552,7 +552,9 @@ def change_of(path, scan, moved, net, selection, blend, strength, id, preview=Fa
         return op, None
     if any(edge.get("structure") for edge in net["segments"]):
         roadsurfaces.check_clearance(path, scan, moved, net, op, current, i0, j0)
+        full = trackheights.Field([op])
         op = roadsurfaces.scope(path, scan, moved, net, op, current, i0, j0)
+        roadjoints.join(path, scan, net, op, lambda xy: full.at(*xy.T)[0])
     wrong = trackheights.problem(op)
     if wrong:
         raise ValueError(wrong)

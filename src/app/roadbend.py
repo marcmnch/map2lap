@@ -4,7 +4,7 @@ import sys
 
 import numpy as np
 
-from app import builtroad, paths, roadseparation, roadsurfaces, trackband, trackheights
+from app import builtroad, paths, roadjoints, roadseparation, roadsurfaces, trackband, trackheights
 
 if paths.ENGINE not in sys.path:
     sys.path.insert(0, paths.ENGINE)
@@ -147,6 +147,9 @@ def change_of(path, scan, moved, points, delta, id_, gone=None, max_grade_percen
           'bend': {'points': points, 'delta': delta, 'kind': 'road', 'max_grade_percent': max_grade_percent,
                    'line': line.tolist(),
                    'road_ids': sorted({edge['road'] for edge in net['segments'] if edge.get('road')})}}
+    if upper_side:
+        roadjoints.join(path, scan, net, op, lambda xy: roadseparation._field(xy, line, net, targets) *
+                        roadseparation._kept_road_weight(xy, line, net), gone)
     wrong = trackheights.problem(op)
     if wrong:
         raise ValueError(wrong)
