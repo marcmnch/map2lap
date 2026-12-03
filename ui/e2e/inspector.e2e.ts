@@ -86,7 +86,13 @@ test.describe("for a first visit", () => {
     const bounds = (await overlay.boundingBox())!;
     const panel = (await page.getByRole("complementary", {name: "Inspector"}).boundingBox())!;
     expect(bounds.x + bounds.width).toBeLessThan(panel.x);
-    await expect(overlay.locator("dt")).toHaveText(["AC x, y, z", "Lat, lon"]);
+    await expect(overlay.locator("dt")).toHaveText(["AC x, y, z", "Route", "Lat, lon"]);
+    const metre = overlay.getByText("Route", {exact: true}).locator("+ dd");
+    await expect(metre).toHaveText(/^\d+ m$/);
+    const last = await metre.innerText();
+    await page.mouse.move(10, 10);
+    await expect(overlay.locator("[data-empty]")).toBeVisible();
+    await expect(metre).toHaveText(last);
     await expect(overlay).not.toContainText("Shader");
     await overlay.getByLabel("Expand pointer details").click();
     await expect(overlay).toContainText("Shader");

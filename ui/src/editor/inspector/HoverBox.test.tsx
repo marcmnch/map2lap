@@ -29,9 +29,12 @@ test("a merged road shows the mapped road ID without claiming it is a deletable 
   expect(html).toContain("<dt>ID</dt><dd>road-a</dd>");
 });
 
-test("collapsed pointer information contains coordinates only", () => {
-  const html = renderToStaticMarkup(<HoverBox hovered={hovered} positionOnly />);
-  expect(labels(html)).toEqual(["AC x, y, z", "Lat, lon"]);
+test("collapsed pointer information shows coordinates and the last route metre", () => {
+  const position = {...hovered, route: {metre: 124.8, off: 2.5}};
+  const html = renderToStaticMarkup(<HoverBox hovered={null} position={position} positionOnly />);
+  expect(labels(html)).toEqual(["AC x, y, z", "Route", "Lat, lon"]);
+  expect(html).toContain("<dt>Route</dt><dd>125 m</dd>");
+  expect(renderToStaticMarkup(<HoverBox hovered={hovered} positionOnly />)).toContain("<dt>Route</dt><dd>—</dd>");
   expect(html).toContain("12.35, 3.20, -40.50");
   expect(html).not.toContain("Shader"); expect(html).not.toContain("meadow.dds");
 });

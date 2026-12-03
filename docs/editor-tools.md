@@ -201,7 +201,8 @@ or the next Race with opponents refreshes stale hints from the saved recipe.
 
 The Inspector has a fixed width and Selection, Properties and Details tabs. Selection stays pinned while Under pointer
 follows the mouse. Under pointer keeps the last position on the current track when the mouse crosses the sky or leaves
-the view. It starts collapsed to the position; opening it is remembered in this browser.
+the view. The collapsed panel shows the AC coordinates, route metre and latitude/longitude.
+Opening the details is remembered in this browser.
 Selection shows Appearance then Options; Properties contains time/date, conditions and scenery; Details holds geometry,
 track statistics and edit notes. Errors outside dialogs use the page's toast stack (`editorToasts.ts`); dialogs own their errors.
 
