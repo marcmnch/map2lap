@@ -20,6 +20,9 @@ ROAD_SEAM = 0.005
 # A split edge on float32 terrain can leave a sub-millimetre slit (Heiligenblut).
 # Limit both the transverse gap and the height difference of its two lips.
 AI_FLOOR_SEAM_M = 0.001
+# At a supported road/deck joint the AI may take a 4 cm lip (3.32 cm at Daluis).
+# A higher step or a slab beside a drop still bounds the car.
+BRIDGE_LIP_M = .04
 
 
 def _swept_polygons(points, along, reach):
@@ -266,6 +269,92 @@ def _outside_triangle(poly, triangle):
             if not len(poly):
                 break
     return outside
+
+
+def _low_lip_intervals(edge, inside, ground):
+    """Distances along a deck rim within 4 cm of adjoining terrain road triangles. Pure."""
+    origin, end = edge
+    axis = (end - origin)[[0, 2]]
+    length = np.linalg.norm(axis)
+    side = axis / length
+    normal = np.array([-side[1], side[0]])
+    # Ground that only reaches the rim from underneath the deck cannot support the other side.
+    outward = normal * -np.sign((inside - origin)[[0, 2]] @ normal)
+    delta = ground[:, :, [0, 2]] - origin[[0, 2]]
+    outside = (delta @ outward).max(axis=1) > 1e-9
+    cuts = _cuts(ground[outside], origin, side, limits=(length, 0.))
+    grade = (end[1] - origin[1]) / length
+    intervals = []
+    for cut in cuts:
+        # Both surfaces are planar on this triangle. Clip at the actual crossing
+        # of the height limit, even when it falls between two AI line samples.
+        height = cut[:, 1] - grade * cut[:, 0]
+        part = _clip_half_plane(cut, BRIDGE_LIP_M + 1e-9 + height)
+        part = _clip_half_plane(part, BRIDGE_LIP_M + 1e-9 - (part[:, 1] - grade * part[:, 0]))
+        if len(part):
+            low, high = max(0., part[:, 0].min()), min(length, part[:, 0].max())
+            if high > low:
+                intervals.append((low, high))
+    merged = []
+    for low, high in sorted(intervals):
+        if merged and low <= merged[-1][1] + 1e-9:
+            merged[-1] = merged[-1][0], max(high, merged[-1][1])
+        else:
+            merged.append((low, high))
+    return merged
+
+
+def _lip_pieces(face, along, depth, length, intervals):
+    """Clip a vertical slab triangle by supported intervals along its deck rim. Pure."""
+    # Carry the along-rim distance and depth through each linear interpolation.
+    vertices = np.column_stack((face, along, depth))
+    def strip(low, high):
+        part = _clip_half_plane(vertices, vertices[:, 3] - low)
+        return _clip_half_plane(part, high - part[:, 3])
+
+    pieces = []
+    cursor = 0.
+    for low, high in intervals:
+        if low > cursor + 1e-9:
+            pieces.append(strip(cursor, low))
+        # Keep the buried body for any road below the bridge.
+        joint = strip(low, high)
+        pieces.append(_clip_half_plane(joint, joint[:, 4] - BRIDGE_LIP_M - ROAD_SEAM))
+        cursor = high
+    if cursor < length - 1e-9:
+        pieces.append(strip(cursor, length))
+    for poly in pieces:
+        for i in range(1, len(poly)-1):
+            yield poly[[0, i, i+1], :3]
+
+
+def bridge_side_barriers(walls, rims, ground):
+    """AI obstacle triangles of a slab side after low, road-supported joints are clipped. Pure."""
+    result = []
+    intervals = {}
+    for face in walls:
+        # Slab sides have two distinct X/Z positions and run down from a deck outline.
+        # A horizontal soffit, protruding parapet or unrelated wall retains its collision.
+        key = tuple(sorted({(x, z) for x, _, z in face}))
+        rim = rims.get(key)
+        if rim is None:
+            result.append(face)
+            continue
+        edge, inside = rim
+        axis = (edge[1] - edge[0])[[0, 2]]
+        length = np.linalg.norm(axis)
+        along = (face[:, [0, 2]] - edge[0, [0, 2]]) @ (axis / length)
+        depth = edge[0, 1] + along * (edge[1, 1] - edge[0, 1]) / length - face[:, 1]
+        if abs(depth.min()) > 1e-8:
+            result.append(face)
+            continue
+        if key not in intervals:
+            intervals[key] = _low_lip_intervals(edge, inside, ground)
+        if intervals[key]:
+            result.extend(_lip_pieces(face, along, depth, length, intervals[key]))
+        else:
+            result.append(face)
+    return np.asarray(result).reshape(-1, 3, 3)
 
 
 def exposed_barriers(patch, centre, side, reach, grade, width):

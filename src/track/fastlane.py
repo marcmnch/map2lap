@@ -697,13 +697,19 @@ def _local_roads(roads, free=False):
     roads = {("1ROAD_free_" + name if free and name.startswith(FREE_FLOORS) else name): mesh
              for name, mesh in roads.items() if name.startswith(ROAD_PREFIXES + aicorridor.BLOCKERS)
              or free and name.startswith(FREE_FLOORS)}
-    bounds, edges, end_rows = {}, {}, {}
+    bounds, edges, end_rows, deck_rims = {}, {}, {}, {}
     for name, (_, pos, _, faces) in roads.items():
         xz = pos[faces][:, :, XZ]
         bounds[name] = xz.min(axis=1), xz.max(axis=1)
         if name.startswith(ROAD_PREFIXES):
             pairs, opposite = aicorridor.boundary_edges(faces, with_opposite=True)
             edge = pos[pairs]
+            if name.startswith("1ROAD_deck"):
+                for rim, inside in zip(edge, pos[opposite]):
+                    key = tuple(sorted(map(tuple, rim[:, XZ])))
+                    if key[0] != key[1]:
+                        # UV splits can duplicate an interior edge. Only a unique outline qualifies.
+                        deck_rims[key] = None if key in deck_rims else (rim, inside)
             for centre, tips in aicorridor.tile_end_rows(pos, pairs, opposite):
                 end_rows.setdefault(centre, []).append(tips)
             edges[name] = edge, edge[:, :, XZ].min(axis=1), edge[:, :, XZ].max(axis=1)
@@ -721,13 +727,15 @@ def _local_roads(roads, free=False):
     def patches(ix, iz, margin):
         low = np.array([ix, iz]) * cell
         picked = _RoadPatch()
-        barriers, boundaries, built_edges, ground_edges = [], [], [], []
+        barriers, slab_sides = [], []
+        boundaries, built_edges, ground_edges = [], [], []
         for name, (_, pos, _, faces) in near(*(low + cell / 2), cell / 2 + margin).items():
             face_low, face_high = bounds[name]
             hit = ((face_low <= low + cell + margin) & (face_high >= low - margin)).all(axis=1)
             if hit.any():
                 if name.startswith(aicorridor.BLOCKERS):
-                    barriers.append(pos[faces[hit]])
+                    target = slab_sides if name.startswith("1WALL_deck_con") else barriers
+                    target.append(pos[faces[hit]])
                     continue
                 edge, e_low, e_high = edges[name]
                 nearby = ((e_low <= low + cell + margin) & (e_high >= low - margin)).all(axis=1)
@@ -745,6 +753,14 @@ def _local_roads(roads, free=False):
         picked.built = {name: mesh for name, mesh in picked.items() if name.startswith(aicorridor.BUILT)}
         picked.built_edges = np.concatenate(built_edges) if built_edges else ()
         picked.edges = np.concatenate(boundaries) if boundaries else ()
+        if slab_sides:
+            slabs = np.concatenate(slab_sides)
+            if built_edges:
+                ground = [pos[faces] for name, (_, pos, _, faces) in picked.items()
+                          if name.startswith(("1ROAD_ground", "1GRAVEL_ground"))]
+                if ground:
+                    slabs = aicorridor.bridge_side_barriers(slabs, deck_rims, np.concatenate(ground))
+            barriers.append(slabs)
         picked.barriers = np.concatenate(barriers) if barriers else ()
         if built_edges and ground_edges:
             seams = aicorridor.abutment_seams(picked.built_edges, np.concatenate(ground_edges))

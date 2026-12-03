@@ -24,7 +24,7 @@ class LaneCodeVersionTest(unittest.TestCase):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (17, "7526f656551a774872e4bf848dde837dfcc244a6742e4f8e6a51c50593339655")
+        expected = (18, "57c17135fd2625c06bc5b912dbfba65f1e44cc5140936d0bbf82111765504f4d")
         self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
                          "Bump CODE_VERSION and update the pair for code changes. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
@@ -268,6 +268,50 @@ class AILineTest(unittest.TestCase):
         del meshes["1WALL_post"]
         meshes["1WALL_slab"] = strip(-8, .5, -4, 4, -.5, -.5)
         self.assertFalse(fastlane._fits_chord(fastlane._local_roads(meshes), *chord, 1.))
+
+    def test_bridge_lip_tolerance_uses_the_adjoining_road_along_the_swept_edge(self):
+        # A skew slab edge rises along its length. Both line samples clear it,
+        # but the side of the car crosses the edge between those samples.
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        chord = np.array([[-.75, 0., 0.], [.75, 0., 0.]])
+        def mesh(vertices):
+            return None, np.array(vertices, float), None, faces
+        def fits(rise, kind="1WALL_deck_con_02", *, deck=True, ground="1ROAD_ground"):
+            tip = np.array([.1, 0., .7])
+            end = np.array([-.3, 5*rise, 2.2])
+            # At the outer wheel (z=1) the lip has reached exactly rise.
+            inset, down = [1., 0., .4/1.5], [0., .5, 0.]
+            meshes = {ground: mesh([[-4,0,-4], [4,0,-4], [4,0,4], [-4,0,4]]),
+                      kind: mesh([tip, end, end-down, tip-down])}
+            if deck:
+                meshes["1ROAD_deck"] = mesh([tip, end, end+inset, tip+inset])
+            return fastlane._fits_chord(fastlane._local_roads(meshes), *chord, 1.)
+        for rise in (0., .0332, .04):
+            with self.subTest(rise=rise):
+                self.assertTrue(fits(rise))
+        self.assertFalse(fits(.041))
+        self.assertTrue(fits(.0332, ground="1GRAVEL_ground"))
+        self.assertFalse(fits(.02, deck=False))
+        self.assertFalse(fits(.02, "1WALL_post"))
+        self.assertFalse(fits(.02, "1KERB_walkcol_test"))
+
+    def test_slab_lip_needs_road_on_the_outside_and_preserves_lower_collision(self):
+        corridor = fastlane.aicorridor
+        edge = np.array([[0., .04, 0.], [2., .04, 0.]])
+        inside = np.array([0., .04, 2.])
+        rim = {((0., 0.), (2., 0.)): (edge, inside)}
+        wall = np.array([[edge[0], edge[1], edge[0]-[0., 1., 0.]]])
+        def ground(side, gap, height):
+            return np.array([[[0., height, gap], [2., height, gap], [1., height, side]]])
+        # A lower crossing, an open slot and terrain buried under the deck all leave the face intact.
+        for floor in (ground(-2., 0., -3.), ground(-2., -.01, 0.), ground(2., 0., 0.)):
+            np.testing.assert_array_equal(corridor.bridge_side_barriers(wall, rim, floor), wall)
+        trimmed = corridor.bridge_side_barriers(wall, rim, ground(-2., 0., 0.))
+        self.assertAlmostEqual(trimmed[:, :, 1].min(), wall[:, :, 1].min())
+        self.assertLess(trimmed[:, :, 1].max(), 0.)
+        # A parapet projects above the same rim.
+        raised = wall + [0., .1, 0.]
+        np.testing.assert_array_equal(corridor.bridge_side_barriers(raised, rim, ground(-2., 0., 0.)), raised)
 
     def anchor(self, metre):
         return dict(metre=metre, level=9, origin=[0, 0],

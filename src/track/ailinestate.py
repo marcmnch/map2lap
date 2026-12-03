@@ -16,7 +16,7 @@ FILE = Path("data/map2lap_ai.json")
 RECORDINGS = Path("data/map2lap_recordings")
 # When line code changes, bump this and update LaneCodeVersionTest in engine/tests/test_fastlane.py.
 # For comments or refactors proven to leave the generated line unchanged, update only the test's source digest.
-CODE_VERSION = 17
+CODE_VERSION = 18
 ERRORS = (AssertionError, IndexError, KeyError, OSError, ValueError, struct.error)
 
 
