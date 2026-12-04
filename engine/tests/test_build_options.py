@@ -90,6 +90,7 @@ class BuildGridTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = tmp.name
         for patch in (mock.patch.object(server.settings, "is_ac", return_value=True),
+                      mock.patch.object(server.named, "exe", return_value=sys.executable),
                       mock.patch.object(server, "saved_in_editor", return_value=None),
                       mock.patch.object(server.csp, "busy", return_value=False),
                       mock.patch.object(server.trackcopy, "busy", return_value=False),
