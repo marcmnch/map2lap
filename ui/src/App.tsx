@@ -309,7 +309,7 @@ export function App() {
             <Suspense fallback={null}>
               <EditorScene routeTrack={!!editing && editing.kind !== "area"} name={shownEditTrack} title={editing?.title ?? ""} timedMode={timedMode(editing?.kind, editing?.ab_timing)}
                            taken={tracks.filter(t => t !== editing).map(t => t.title)}
-                           built={editing?.built ?? null} visible={tab === "edit"} controls={controls} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost}
+                           built={editing?.built ?? null} buildOptions={editing} visible={tab === "edit"} controls={controls} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost}
                            onStatus={reportEditLoad} onSaved={onSaved} onDelete={() => { if (editing) void deleteTrack(editing); }} />
             </Suspense>
           </ErrorBoundary>
@@ -319,7 +319,7 @@ export function App() {
       {feedbackOpen && <FeedbackDialog feedback={feedback} close={() => setFeedbackOpen(false)} />}
       {settingsOpen && (
         <SettingsDialog settings={settings} release={release} patch={patch} focusTarget={settingsTarget} busy={busy} controls={controls} onControls={saveControls}
-                        onCar={() => void reload()} onClose={closeSettings} onReportBug={() => { closeSettings(); openFeedback(); }} />
+                        onClose={closeSettings} />
       )}
       {playDialog}
       {!feedbackOpen && <ToastHost />}

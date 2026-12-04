@@ -6,8 +6,9 @@ const box = (page: import("@playwright/test").Page) => page.locator("#hover-box"
 test("the empty Editor shows its disabled panels and opens a track by search", async ({page}) => {
   await page.goto("/");
   await page.getByTestId("nav-editor").click();
-  const emptyMap = page.locator("#scene svg").first();
+  const emptyMap = page.getByTestId("editor-empty-backdrop");
   await expect(emptyMap).toBeVisible();
+  await expect(page.locator("#scene img")).toHaveCount(0, {timeout: 2000});
   await expect(page.locator("#scene button")).toHaveCount(0, {timeout: 2000});
   for (const id of ["edit-save", "edit-play", "edit-library", "edit-select", "edit-camera", "edit-smooth"]) {
     await expect(page.locator(`#${id}`)).toBeVisible();
@@ -17,6 +18,7 @@ test("the empty Editor shows its disabled panels and opens a track by search", a
   for (const tab of ["Selection", "Properties", "Details"]) {
     await expect(inspector.getByRole("tab", {name: tab})).toBeDisabled();
   }
+  await page.screenshot({path: test.info().outputPath("empty-editor.png")});
   const search = page.getByRole("combobox", {name: "Track", exact: true});
   await search.click();
   await expect(search).toBeFocused();
@@ -26,6 +28,7 @@ test("the empty Editor shows its disabled panels and opens a track by search", a
   await expect(page.getByRole("option")).toHaveText(["Beta Test"]);
   await search.press("Enter");
   await expect(page.locator("#edit-status")).toHaveText(/\d+ parts loaded/);
+  await expect(emptyMap).toBeHidden();
   await expect(page.locator("#edit-select")).toBeEnabled();
   await search.click();
   await search.fill("alpha");
@@ -36,6 +39,22 @@ test("the empty Editor shows its disabled panels and opens a track by search", a
   await expect(emptyMap).toBeVisible();
   await expect(page.locator("#scene button")).toHaveCount(0);
   await expect(page.locator("#edit-library")).toBeDisabled();
+});
+
+test("Editor Details shows the installed track's build options", async ({page}) => {
+  await page.route("**/api/tracks", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const track = body.tracks.find((entry: {name: string}) => entry.name === "alpha");
+    Object.assign(track, {terrain_cell_m: 1, ground_quality: "hd", parked_cars: false, auto_stitch: true, tree_spacing_m: 6.5, width: 140});
+    await route.fulfill({response, json: body});
+  });
+  await loadEditor(page);
+  const inspector = page.getByRole("complementary", {name: "Inspector"});
+  await inspector.getByRole("tab", {name: "Details", exact: true}).click();
+  const options = inspector.getByRole("region", {name: "Build options"});
+  await expect(options.locator("dt")).toHaveText(["Terrain grid", "Ground textures", "Parked cars", "Auto-Stitch", "Tree spacing", "Corridor each side"]);
+  await expect(options.locator("dd")).toHaveText(["1 m", "HD", "Off", "On", "Min. 6.5 m", "±140 m"]);
 });
 
 test("the Editor tools scroll at the right edge of the sidebar", async ({page}) => {

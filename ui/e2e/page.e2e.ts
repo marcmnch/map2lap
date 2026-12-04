@@ -80,8 +80,10 @@ test("the settings open as a popup and close by its x, Esc and beside it", async
   await page.getByTestId("settings-backdrop").click({position: {x: 2, y: 2}});
   await expect(dialog).toBeHidden();
   await page.getByTestId("nav-settings").click();
-  await dialog.getByTestId("settings-report-bug").click();
+  await expect(dialog.getByRole("button", {name: "Found a bug?"})).toHaveCount(0);
+  await dialog.getByTestId("settings-close").click();
   await expect(dialog).toBeHidden();
+  await page.getByRole("button", {name: "Report a bug"}).click();
   await expect(page.getByTestId("new-report")).toBeVisible();
 });
 

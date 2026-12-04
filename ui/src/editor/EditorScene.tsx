@@ -1,7 +1,7 @@
 // The 3D view over the map. Loaded on the Editor tab's first visit (with three.js: most of the page's bytes).
 import {useCallback, useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
-import type {TimedMode} from "../types";
+import type {TimedMode, TrackBuildOptions} from "../types";
 import type {Controls} from "./scene/controls";
 import styles from "./EditorScene.module.css";
 import {EditTools} from "./EditTools";
@@ -15,13 +15,14 @@ import type {SelectionRectangle} from "./scene/marquee";
 /** The track name in 3D; built: when it was built, built again it loads again (a Save leaves it: the view shows the track's
     source). title: its title, taken: the other tracks'. visible: its tab is open. controls: how it moves. fileHost, toolsHost: where in the sidebar its buttons are drawn.
     onStatus gets what is loading; onSaved the track saved, by its name (a copy: another one); onDelete: its Delete was pressed. */
-export default function EditorScene({name, title, routeTrack, timedMode, taken, built, visible, controls, fileHost, savedHost, toolsHost, onStatus, onSaved, onDelete}: {
+export default function EditorScene({name, title, routeTrack, timedMode, taken, built, buildOptions, visible, controls, fileHost, savedHost, toolsHost, onStatus, onSaved, onDelete}: {
   name: string;
   title: string;
   routeTrack: boolean;
   timedMode?: TimedMode;
   taken: string[];
   built: number | null;
+  buildOptions?: TrackBuildOptions;
   visible: boolean;
   controls: Controls;
   fileHost: HTMLElement | null;
@@ -68,7 +69,7 @@ export default function EditorScene({name, title, routeTrack, timedMode, taken, 
           style={{left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height}} />}
         {view && name && <PointerInfo key={trackKey} view={view} />}
       {view && name && <EditTools loaded={loaded === trackKey} routeTrack={routeTrack} key={`${name} ${built}`} name={name} title={title} timedMode={timedMode} visible={visible} taken={taken} view={view} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost} elevationSpeed={controls.elevationSpeed}
-                                  inspectorHost={inspectorHost}
+                                  inspectorHost={inspectorHost} buildOptions={buildOptions}
                                   reopen={() => void view.open(name, report)} onSaved={onSaved} onDelete={onDelete} />}
       </div>
       <div className={styles.inspectorHost} ref={setInspectorHost}>{!name && <InspectorPanel />}</div>

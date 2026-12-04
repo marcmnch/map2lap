@@ -36,6 +36,8 @@ export interface Track extends Partial<BuildOptions> {
   ab_timing?: boolean;
 }
 
+export type TrackBuildOptions = Pick<Track, keyof BuildOptions | "width">;
+
 export interface Progress {
   phase: string;
   done: number;

@@ -1,16 +1,42 @@
 import styles from "./EmptyWorkspace.module.css";
 
-/** A schematic mountain road marks the empty viewport while the track picker is available. */
+function drawContours(context: CanvasRenderingContext2D, x: number, y: number, angle: number, spacing: number) {
+  const hill = new Path2D("M-1 0C-1-.55-.45-.63-.05-.55C.35-.48.58-.76.91-.27C1.24.22.7.63.26.57C-.18.51-.25.75-.69.44C-.9.3-1 .16-1 0Z");
+  context.save();
+  context.translate(x, y);
+  context.rotate(angle);
+  context.strokeStyle = "rgba(117, 153, 143, .25)";
+  for (let ring = 1; ring <= 13; ring += 1) {
+    const radius = ring * spacing;
+    context.save();
+    context.scale(radius, radius);
+    context.lineWidth = (ring % 4 === 0 ? 1.8 : 1) / radius;
+    context.stroke(hill);
+    context.restore();
+  }
+  context.restore();
+}
+
+function drawBackdrop(canvas: HTMLCanvasElement | null) {
+  const context = canvas?.getContext("2d");
+  if (!canvas || !context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  drawContours(context, 262, 170, -.42, 33);
+  drawContours(context, 833, 565, -.55, 27);
+
+  const road = new Path2D("M-24 618C132 557 204 589 319 533C392 498 361 429 434 403C510 375 555 463 644 399C728 338 636 281 717 219C779 173 872 213 984 94");
+  context.lineWidth = 9;
+  context.strokeStyle = "rgba(91, 147, 136, .35)";
+  context.stroke(road);
+  context.lineWidth = 1;
+  context.strokeStyle = "rgba(127, 163, 153, .8)";
+  context.setLineDash([6, 8]);
+  context.stroke(road);
+  context.setLineDash([]);
+}
+
+/** Schematic terrain while the track picker is available. */
 export function EmptyWorkspace() {
-  const road = "M-50 330C85 302 125 202 225 210S413 312 467 252C503 212 407 199 433 161S573 167 597 107S609 24 705-17";
-  return <div className={styles.workspace}>
-    <svg className={styles.map} viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <g className={styles.contours} fill="none">
-        {Array.from({length: 21}, (_, i) => <path key={i} transform={`translate(${i * 3} ${i * 17 - 185})`}
-          d="M-120 216C-25 210 14 112 102 121S222 242 333 188S408 82 489 100S621 73 718-8" />)}
-      </g>
-      <path d={road} className={styles.road} fill="none" strokeWidth="7" />
-      <path d={road} className={styles.centreline} fill="none" strokeWidth=".9" strokeDasharray="4 5" />
-    </svg>
-  </div>;
+  return <canvas className={styles.workspace} width={960} height={720} ref={drawBackdrop}
+    aria-hidden="true" data-testid="editor-empty-backdrop" />;
 }
