@@ -14,7 +14,7 @@ import roadmesh
 
 from .style import BUILT, EDGE_DECAL, GUTTER, ROADS_IN_GROUND, SIDEWALK, SIMPLIFY_Z_M, log, look_of, terrain_surface
 from .specs import road_specs
-from .levels import PORTAL_EXTEND_MAX_M, gallery_parts, ground_parts, tunnel_parts, tunnel_specs
+from .levels import PORTAL_EXTEND_MAX_M, TWIN_FRONT_STEP_M, gallery_parts, ground_parts, tunnel_parts, tunnel_specs
 from .tiles import _along, _chunk, split
 from .walks import clip_polyline, densify, extras, simplify
 from .rows import attach_rows, continuations, end_leg
@@ -468,6 +468,74 @@ def _joint_heights(ends, degrees, stations, observed, inferred, approaches):
     return heights
 
 
+def _section_samples(values, start, end):
+    """Inclusive tunnel section of a sampled array, with interpolated ends at fractional vertex indices. Pure."""
+    if start == int(start) and end == int(end):
+        return values[int(start):int(end) + 1]
+    pos = np.r_[start, np.arange(np.floor(start) + 1, np.ceil(end)), end]
+    lo, hi = pos.astype(np.intp), np.ceil(pos).astype(np.intp)
+    fraction = (pos - lo).reshape((-1,) + (1,) * (values.ndim - 1))
+    return values[lo] + fraction * (values[hi] - values[lo])
+
+
+def _portal_front(xy, secs, end):
+    """(open section index or None, covered section index, sample, outward unit direction) of one end. Pure."""
+    order = range(len(secs) - 1, -1, -1) if end else range(len(secs))
+    first, *rest = order
+    open_i = first if secs[first][2] == 0 else None
+    covered_i = rest[0] if open_i is not None and rest else first
+    a, b, kind = secs[covered_i]
+    if kind not in (1, 2) or b <= a:
+        return None
+    at = int(b if end else a)
+    delta = xy[at] - xy[at - 1 if end else at + 1]
+    length = np.linalg.norm(delta)
+    if length <= 1e-9:
+        return None
+    return open_i, covered_i, at, delta / length
+
+
+def _align_open_fronts(parts, sections, stations):
+    """Extend each shorter covered carriageway to its shared bore's outermost portal row. Changes sections."""
+    for twin in twin_tunnels(parts):
+        for end in (0, 1):
+            fronts = []
+            for index, rev in zip(twin.indices, twin.reversed):
+                fid, _, xy, _, _ = parts[index]
+                at_end = end ^ rev
+                front = _portal_front(xy, sections[fid], at_end)
+                if front is not None:
+                    fronts.append((fid, xy, at_end, *front))
+            if len(fronts) < 2 or not any(f[3] is not None for f in fronts):
+                continue
+            outward = np.sum([f[-1] for f in fronts], axis=0)
+            _, ref_xy, _, _, _, ref_at, normal = max(fronts, key=lambda f: f[1][f[-2]] @ outward)
+            for fid, xy, at_end, open_i, covered_i, at, direction in fronts:
+                if open_i is None or direction @ normal <= 0.:
+                    continue
+                rel = (xy - ref_xy[ref_at]) @ normal
+                if rel[at] >= -TWIN_FRONT_STEP_M:
+                    continue
+                # Carry on along this lane's own floor until it meets the other lane's transverse row.
+                # A distant portal across a fork or a mapped stagger beyond this part stays where it is.
+                step = 1 if at_end else -1
+                ahead = np.flatnonzero(rel[at::step] >= 0.)
+                if not len(ahead):
+                    continue
+                i = at + step * int(ahead[0])
+                j = i - step
+                frac = -rel[j] / (rel[i] - rel[j])
+                s = stations[fid]
+                if abs(s[j] + frac * (s[i] - s[j]) - s[at]) > PORTAL_EXTEND_MAX_M:
+                    continue
+                boundary = j + frac * step
+                secs = sections[fid]
+                a, b, kind = secs[covered_i]
+                secs[covered_i] = (a, boundary, kind) if at_end else (boundary, b, kind)
+                a, b, _ = secs[open_i]
+                secs[open_i] = (boundary, b, 0) if at_end else (a, boundary, 0)
+
+
 class TunnelProfiles(BridgeProfiles):
     """Floor heights per tunnel part for one anchor frame, each chain (joined parts: a tunnel split over several
     segments) resolved once, as BridgeProfiles; each part cut into its sections (tunnel_sections): open roads
@@ -495,7 +563,7 @@ class TunnelProfiles(BridgeProfiles):
         self._gal = {}              # feature id -> its galleries' lines in the frame (gallery_parts; _load)
         self.heights = {}           # sub-part fid -> a low arch's tube height
         self.ups = {}               # sub-part fid -> its portal faces' reach over the vault at its start and end
-        self.sections = {}          # part fid -> [(i0, i1, kind)] (inclusive sample ranges, sharing their ends)
+        self.sections = {}          # part fid -> [(i0, i1, kind)] (inclusive sample ranges, possibly fractional at a shared portal)
         self.caps = {}              # sub-part fid -> a low arch's stone top's depth at its start and end (None: the
                                     # full roadmesh.LOW_CAP_M), stopping short of a road over its mouth (_road_caps)
         self._hw = {}               # (fid, "g") -> half the carriageway of a ground road in `ground` (_load)
@@ -608,7 +676,7 @@ class TunnelProfiles(BridgeProfiles):
         if self.solution_dir is None:
             return self._solve_chain(comp, pool, ground)
         keys = sorted(comp)
-        digest = hashlib.sha256(f"floor-3:{self.region}".encode())
+        digest = hashlib.sha256(f"floor-4:{self.region}".encode())
         for key in keys:
             digest.update(str(key).encode())
             digest.update(np.ascontiguousarray(pool[key][1], np.float64).tobytes())
@@ -634,7 +702,7 @@ class TunnelProfiles(BridgeProfiles):
         import roadmesh
         self._mark_drowned(comp, pool)
         gfn = self._raw_ground if self.raw is not None else self._ground
-        out = []
+        floors, sections = {}, {}
         self._tls.staged = {}           # (committed by parts() right after, the rest dropped with the next solve)
         nk = _EndJoin()                 # (the parts' ends another part of the chain goes on from: no portal there)
         jends = {k: (nk(np.asarray(pool[k][1])[0]), nk(np.asarray(pool[k][1])[-1])) for k in comp
@@ -658,7 +726,7 @@ class TunnelProfiles(BridgeProfiles):
         for k in comp:
             xy = np.asarray(pool[k][1], np.float64)
             if k not in jends:
-                out.append(np.full(len(xy), np.nan))
+                floors[k] = np.full(len(xy), np.nan)
                 continue
             s, g = stations[k], grounds[k]
             apps, (inside, owners, hulls) = approaches[k], facts[k]
@@ -684,7 +752,20 @@ class TunnelProfiles(BridgeProfiles):
                 secs.append((i, j, int(kinds[i])))
                 i = j + 1
             # neighbouring sections share their end sample (no gap between a portal and the open road)
-            secs = [(a if n == 0 else a - 1, b, kd) for n, (a, b, kd) in enumerate(secs)]
+            sections[k] = [(a if n == 0 else a - 1, b, kd) for n, (a, b, kd) in enumerate(secs)]
+            floors[k] = floor
+
+        # A few centimetres of cover can move only one lane's portal by an entire sample. A staggered opening
+        # at the Weblinger Gürtel left a gap beside the vault in the terrain cut.
+        if any(len(secs) > 1 and (secs[0][2] == 0 or secs[-1][2] == 0) for secs in sections.values()):
+            parts = [(k, pool[k][0], pool[k][1], floors[k], pool[k][2]) for k in sorted(sections)
+                     if any(kind in (1, 2) for _, _, kind in sections[k]) and not self._drowned.get(self._part_id(k))]
+            _align_open_fronts(parts, sections, stations)
+
+        for k, secs in sections.items():
+            xy = np.asarray(pool[k][1], np.float64)
+            s, g, floor = stations[k], grounds[k], floors[k]
+            apps, (inside, owners, hulls) = approaches[k], facts[k]
             cover = g - floor
             log.debug("tunnel %s: sections %s over %.0f m", k, secs, s[-1])
             subs = {}
@@ -692,15 +773,14 @@ class TunnelProfiles(BridgeProfiles):
                 if kd in (0, GALLERY_KIND):
                     subs[n] = (kd, None, None, None, None)
                     continue
+                s_, c_ = _section_samples(s, a, b), _section_samples(cover, a, b)
                 th = roadmesh.TUNNEL_H
                 if kd == 1:
-                    c_ = cover[a:b + 1]
                     k0, k1 = int(len(c_) * 0.2), max(int(len(c_) * 0.8), int(len(c_) * 0.2) + 1)
                     base = float(np.percentile(c_[k0:k1], 20))
                     # nor over the thinnest cover along it (ARCH_SIZE_SKIP_M at its mouths aside, where the ground
                     # rises over it): the vault follows a sloping floor, and sized from the middle it rose out of the
                     # ground near a mouth, its stone top 2 m over the E6 beside it (an underpass in Norway)
-                    s_ = s[a:b + 1]
                     inner = (s_ >= s_[0] + ARCH_SIZE_SKIP_M) & (s_ <= s_[-1] - ARCH_SIZE_SKIP_M)
                     if inner.any():
                         base = min(base, float(c_[inner].min()))
@@ -708,14 +788,15 @@ class TunnelProfiles(BridgeProfiles):
                         else TUNNEL_LOW_H         # (a motorway's box clears a truck, its top in a mound if need be)
                     th = float(np.clip(base - TUNNEL_SOIL_M, low_h, roadmesh.TUNNEL_H))
                 ups = []
-                for near in (s[a:b + 1] <= s[a] + PORTAL_LOOK_M, s[a:b + 1] >= s[b] - PORTAL_LOOK_M):
-                    cv = float(np.max(cover[a:b + 1][near])) if near.any() else th
+                for near in (s_ <= s_[0] + PORTAL_LOOK_M, s_ >= s_[-1] - PORTAL_LOOK_M):
+                    cv = float(np.max(c_[near])) if near.any() else th
                     ups.append(float(np.clip(cv + PORTAL_GROUND_M - th, PORTAL_UP_MIN, roadmesh.PORTAL_FRAME)))
                 mouths = (n == 0 or secs[n - 1][2] in (0, GALLERY_KIND),
                           n == len(secs) - 1 or secs[n + 1][2] in (0, GALLERY_KIND))
                 caps = None
                 if kd == 1:
-                    caps, ups = self._road_caps(xy[a:b + 1], floor[a:b + 1], th, ups, mouths, pool[k][0].width, ground)
+                    caps, ups = self._road_caps(_section_samples(xy, a, b), _section_samples(floor, a, b),
+                                               th, ups, mouths, pool[k][0].width, ground)
                 subs[n] = (kd, th, ups, mouths, caps)
             lows = []
             # Carry a surveyed tunnel endpoint onto an unsurveyed approach.
@@ -740,8 +821,7 @@ class TunnelProfiles(BridgeProfiles):
                 owner = owners[int(at == -1)]
                 portals.append((owner, altitude) if owner is not None and jdeg[node] == 1 else None)
             self._tls.staged[k] = (secs, subs, lows, portals)
-            out.append(floor)
-        return out, None
+        return [floors[k] for k in comp], None
 
     def _surveyed_floor(self, key, pool, xy):
         """Surveyed underground pavement in the chain frame, with NaN at unmeasured stations."""
@@ -906,7 +986,8 @@ class TunnelProfiles(BridgeProfiles):
                 continue
             for n, (a, b, kd) in enumerate(secs):
                 if b > a:
-                    out.append((f"{fid}#{n}", spec, np.asarray(xy)[a:b + 1], np.asarray(z)[a:b + 1], lon))
+                    out.append((f"{fid}#{n}", spec, _section_samples(np.asarray(xy), a, b),
+                                _section_samples(np.asarray(z), a, b), lon))
         return out
 
     def open_parts(self, cells_feats, box):

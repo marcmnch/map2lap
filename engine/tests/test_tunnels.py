@@ -214,6 +214,32 @@ class OpenUnderpass(unittest.TestCase):
         self.assertTrue(any(c.get("tunnel") for c in ch))
 
 
+class OpenTwinPortal(unittest.TestCase):
+    def test_straddling_the_cover_threshold_keeps_one_shared_portal(self):
+        from test_roads import FRAME, features, flat
+
+        f = features([[(-100, -4), (100, -4)], [(100, 4), (-100, 4)]], ["primary", "primary"],
+                     widths=[(0, 8.), (1, 8.)], flags=[(0, "is_tunnel"), (1, "is_tunnel")])
+        tp = roads.TunnelProfiles(FRAME, lambda _: f, flat)
+
+        def ground(xy):
+            x, y = xy.T
+            threshold = roads.tunnels.TUNNEL_OPEN_COVER + np.where(y < 0, -.02, .02)
+            return np.where(x < 72., 6., np.where(x < 76., threshold, 1.))
+
+        box = (-128., -128., 128., 128.)
+        with patch.object(tp, "_ground", ground), \
+             patch.object(tp, "_surveyed_floor", side_effect=lambda _k, _pool, xy: np.zeros(len(xy))):
+            covered, opened = tp.parts([f], box), tp.open_parts([f], box)
+        self.assertEqual(len(covered), 2)
+        self.assertEqual(len(opened), 2)
+        east = [xy[np.argmax(xy[:, 0])] for _, _, xy, _, _ in covered]
+        self.assertAlmostEqual(east[0][0], east[1][0], places=2)
+        self.assertGreater(east[0][0], 73., "the shorter bore reaches the longer one")
+        for _, _, xy, _, _ in opened:
+            self.assertAlmostEqual(xy[:, 0].min(), east[0][0], places=2)
+
+
 class GalleryTest(unittest.TestCase):
     """An avalanche gallery (osmtags.GALLERY_FLAG) is a tunnel whose covered sections (the elevation data's cover over
     its line) are open roads under a roof (roads.GALLERY_KIND): the map's way runs on past the roof (the Grossglockner
