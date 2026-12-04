@@ -280,9 +280,9 @@ test("cutout model replacement, shared resources and pose undo", async ({page, b
   expect(delta(draggedBefore, draggedAfter)).toBeGreaterThan(15);
   expect(draggedAfter[1]).toBeGreaterThan(draggedAfter[0] * 2);
   await page.getByRole("button", {name: /Undo/}).click(); await saved(page);
-  expect(delta((await sample(page, await picture(page), [draggedPoint]))[0], draggedBefore)).toBeLessThanOrEqual(1);
+  await expect.poll(async () => delta((await sample(page, await picture(page), [draggedPoint]))[0], draggedBefore)).toBeLessThanOrEqual(1);
   await page.getByRole("button", {name: /Redo/}).click(); await saved(page);
-  expect((await sample(page, await picture(page), [draggedPoint]))[0]).toEqual(draggedAfter);
+  await expect.poll(async () => (await sample(page, await picture(page), [draggedPoint]))[0]).toEqual(draggedAfter);
   await scene(page).focus(); await page.keyboard.press("c");
   await expect(page.locator("#edit-copy-set")).toContainText("Click to place");
   await scene(page).click({position: {x: 650, y: 600}});

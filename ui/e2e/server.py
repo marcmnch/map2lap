@@ -314,7 +314,8 @@ def _make_track(name, title, files=True, built=None, track_version=None, north=4
         a = (np.arange(x.shape[0] - 1)[:, None] * cols + np.arange(cols - 1)).ravel()
         tris = np.r_[np.c_[a, a + cols, a + 1], np.c_[a + 1, a + cols, a + cols + 1]]
         tree.children.extend(obj_to_kn5.mesh_nodes('1WALL_deck_con_0_0' if structure == 'tunnel' else '1ROAD_deck_0_0', 0, True, points, points[:, [0, 2]] / TILE, tris, up=True))
-        skin = points.copy(); skin[:, 1] += roadmesh.DECK_SKIN
+        # Older KN5s have a separate asphalt skin 1 cm above the collision floor.
+        skin = points.copy(); skin[:, 1] += 0.01
         skin_nodes = obj_to_kn5.mesh_nodes('nocol_road_asphalt_2lane_0_0', 0, True, skin, skin[:, [0, 2]] / TILE, tris, up=True)
         for node in skin_nodes:
             node.lod_out = 100000.0

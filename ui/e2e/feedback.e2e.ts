@@ -86,6 +86,8 @@ test("the report button works in My tracks and when the Editor cannot start", as
   await page.keyboard.press("Escape");
   faultsAllowed.on = true;
   await page.getByTestId("nav-editor").click();
+  await page.getByRole("combobox", {name: "Track", exact: true}).click();
+  await page.getByRole("option", {name: "Alpha Test"}).click();
   await expect(page.getByText(/The 3D view could not start/)).toBeVisible();
   await page.getByTestId("report-bug").click({timeout: 5000});
   await expect(page.getByTestId("new-report")).toBeVisible();

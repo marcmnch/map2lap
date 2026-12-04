@@ -213,10 +213,13 @@ test("Redraw finishes on the line, Escape discards the stroke, and a saved free 
   const bounds=(await scene(page).boundingBox())!, three=await import("three");
   const camera=new three.PerspectiveCamera(55,bounds.width/bounds.height,.5,10000);
   camera.position.set(128,22,5); camera.lookAt(128,0,-40); camera.updateMatrixWorld();
+  const screen = ([x, y, z]: number[]): [number, number] => {
+    const q = new three.Vector3(x, y + .38, z).project(camera);
+    return [bounds.x + (q.x + 1) * bounds.width / 2, bounds.y + (1 - q.y) * bounds.height / 2];
+  };
   const position = (metre:number, off=0): [number,number] => {
     const row=guide.rows.find((r:number[])=>r[3]>=metre);
-    const q=new three.Vector3(row[0]+off,row[1]+.38,row[2]).project(camera);
-    return [bounds.x+(q.x+1)*bounds.width/2,bounds.y+(1-q.y)*bounds.height/2];
+    return screen([row[0] + off, row[1], row[2]]);
   };
   const click = (metre:number, off=0) => page.mouse.click(...position(metre,off));
   const moves=async () => (await (await page.request.get("/api/editor/alpha/edits")).json()).aiCorrections;
@@ -237,8 +240,22 @@ test("Redraw finishes on the line, Escape discards the stroke, and a saved free 
   const markers = page.waitForResponse(r => r.url().endsWith("/move-preview") &&
     r.request().postDataJSON()?.aiCorrections?.[0]?.id === straight.id);
   await page.keyboard.press("2");
-  expect((await (await markers).json()).controls[straight.id]).toHaveLength(2);
-  await click(62);
+  const controls = (await (await markers).json()).controls[straight.id];
+  expect(controls).toHaveLength(2);
+  const [x, y] = screen(controls[0]);
+  const clip = {x: Math.floor(x), y: Math.floor(y), width: 1, height: 1};
+  // The response can arrive before the restored endpoint is drawn and ready for clicks.
+  await expect.poll(async () => {
+    const pixel = await page.screenshot({clip});
+    return page.evaluate(async png => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.drawImage(bitmap, 0, 0);
+      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+      return red > 230 && green > 170 && blue < 140;
+    }, pixel.toString("base64"));
+  }, {message: "The amber endpoint is visible before clicking it"}).toBe(true);
+  await page.mouse.click(x, y);
   await expect(page.locator("#edit-tool-toasts")).toContainText("Click the line between markers to edit this stroke.");
   await click(125);
   await expect(page.locator("#edit-tool-toasts")).toContainText("Click the ground to add points, then click a remaining marker or the AI line ahead to finish.");
