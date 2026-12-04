@@ -65,8 +65,9 @@ info carry source paths) and puts a module in place only when it names no user, 
 
 - **Windows:** Rust `stable-x86_64-pc-windows-gnu` (no Visual Studio); `dlltool` = a copy of `llvm-ar.exe` as
   `%USERPROFILE%\.cargo\dlltool-llvm\dlltool.exe` (an `llvm-ar` called `dlltool` works as `llvm-dlltool`).
-- **Linux:** WSL Ubuntu-24.04 with `build-essential` and rustup. The module needs glibc 2.35 (the distro it is built on
-  sets that: Ubuntu 22.04, Debian 12 and newer).
+- **Linux:** WSL Ubuntu-24.04 with `build-essential` and rustup. Use `readelf --version-info` on the release's
+  `engine/earthfast.abi3.so` and `src/bin/modelconvert-linux-x64` to check the required GLIBC versions against the
+  supported 2.35 baseline. Import the extension with the packaged Python during the Linux [update check](release.md#making-a-release).
 
 ### Changing earthfast
 

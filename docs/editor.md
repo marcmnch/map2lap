@@ -35,6 +35,9 @@ and rendered-image checks live in `ui/e2e/`. Experimental texture-array code in 
 
 ## Loading and lifetime
 
+The File panel's track picker searches the titles and folder names of installed Built and Edited tracks. The current
+track stays open while typing. A click on a result or Enter confirms the selection.
+
 `app/trackview.py` scans offsets/materials/start points without loading the whole KN5. Mesh/image requests carry its
 revision; changed or partially written files return HTTP 409. Meshes load nearest first, six concurrently, textures twelve.
 Up to four browser workers prepare ray-search trees and material-face regions with the portable Rust/WASM kernel.
@@ -70,7 +73,9 @@ Changes autosave the draft; writes are refused if another tab/build changed its 
 without renumbering others. Undo/Redo (100 steps, at most 10 MB, the oldest go first) is kept beside the draft: each save
 sends the steps' order and only steps and objects the server lacks, written just before the draft, so a cut between the
 two files leaves the steps unread, never the draft wrong. Reopening restores the draft with its steps, or a valid saved
-recipe when no draft exists; a new build and deleting the track drop them, Save as copy hands them to the copy. Build facts, source data and asset snapshots are distinct from disposable caches.
+recipe when no draft exists. Successfully replacing the installed KN5 on rebuild clears its draft and Undo/Redo history.
+Deleting the track also clears both. Save as new track hands the draft and history to the copy. Build facts, source
+data and asset snapshots are distinct from disposable caches.
 
 `app/trackcopy.py` stages a complete track in a hidden folder, applies the draft to the retained source, writes/validates
 the replacement KN5, object list and recipe, then swaps it into place. Placement precedes height changes. Repeated Saves

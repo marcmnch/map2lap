@@ -37,7 +37,8 @@ between rows. At a tile cut both pieces take their cross direction from the full
 edges and centre use coordinates representable in both tile-local float32 meshes, so the terrain cut follows
 a closed slab even on a banked bend. The slab top carries the road material, collision and road ID. Markings follow their own
 deck's triangles. At a fork the junction surface fills the space between incident carriageways.
-Mapped layers keep crossing decks separate.
+Mapped layers keep crossing decks separate. An Overture level of exactly 1 can describe an approach still on the ground.
+It gets a deck only where a bridge flag or independent crossing inference supplies bridge evidence (`roads.tags.tag_level_ranges`).
 
 The ground is clipped against the exported floor and vault geometry. The vertical extent of the cut
 preserves other roads with sufficient clearance, including the road over an underpass.
@@ -230,6 +231,12 @@ The median barrier follows this seam at floor height, using the country's barrie
 `1WALL_guardrailcol_` collision faces. The AI corridor reads those faces. The terrain cut takes the same floor and
 vault triangles as the road exporter. `tools/measure.py --roof-holes` measures unsupported area below each
 exported vault on a world-aligned 0.125 m grid, including physical shoulder support and adjoining OBJ tiles.
+
+When cover changes at the open end of a shared bore, `TunnelProfiles` aligns the covered ends on one transverse row
+where both carriageways reach it. This keeps the terrain cut against the vault and preserves the solved floor heights.
+Outdoors, the graded ground supplies the open floor's road material and collision in the normal build. A standalone
+asphalt ribbon would duplicate that surface. Fence clearance uses the solved open sections along with ground roads
+and bridges, keeping fences off the carriageway wherever it is exposed.
 
 ## Coordinates
 

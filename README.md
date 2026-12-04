@@ -42,13 +42,14 @@ These features describe the current source tree. For a downloaded build, see its
 - **Driving sessions.** Play offers Practice on all tracks. On a Route with start and finish gates, Hotlap times a flying
   start and Race runs once from A to B. On a Circuit, Race lets you choose the lap count. Track details show your best
   stage time or lap. Race offers AI opponents up to the available grid capacity.
-- **Editor:** inspect a track in 3D, move/copy/delete objects, import models and textures, paint object groups,
+- **Editor.** Search installed Built and Edited tracks by title, then inspect them in 3D. Move, copy and delete objects,
+  import models and textures, paint object groups,
   adjust tree spacing, raise terrain, edit roads and add racing kerbs. Move or redraw the AI line and mark danger zones
-  to reserve passing space along either edge. Changes are kept automatically as a draft;
-  Undo restores the previous step. **Save** writes the track without rebuilding, **▾** offers Save as new track,
-  and **▶ Play** saves if needed before driving. Keep the retained source to restore deleted built objects after Save.
-- **Controls:** The tool list shows the current shortcuts. Ctrl adds to a selection; Shift selects all matching
-  objects or ground regions. Help below the tools explains the active tool and its modifiers.
+  to reserve passing space along either edge. Changes are kept automatically as a draft. Undo restores the previous step.
+  **Save** writes the track without rebuilding. Overwriting adds `_edit` to its title, and **▾** offers **Save as new track**.
+  **▶ Play** saves if needed before driving. Keep the retained source to restore deleted built objects after Save.
+- **Controls.** The tool list shows the current shortcuts. Ctrl adds to a selection and Shift selects all matching
+  objects or ground regions. **Help** in the lower-right corner of the 3D view explains the active tool and its modifiers.
 - **Conditions:** preview time of day, seasons and weather, then use them for the next Play, with independent air/road
   temperatures and wind. These session controls do not change the saved track.
 - **My tracks.** Search Built or Edited tracks by name and filter by Route, Circuit or Area. Built tracks offer
@@ -123,6 +124,7 @@ Chrome setup and test commands are in [ui/AGENTS.md](ui/AGENTS.md).
 | Tree heights | Meta and World Resources Institute | CC BY 4.0 |
 | Routes, place names | [OSRM](https://project-osrm.org/), [Nominatim](https://nominatim.org/) | usage policies |
 | Textures | [ambientCG](https://ambientcg.com/) | CC0 |
+| Parked car models | ProbablyNotG, Ultimate Low-Poly Car Packs ([credits](assets/parked-cars/LICENSE.txt)) | CC BY 4.0 |
 
 Tracks you build contain this data; the attribution is written into each track's description.
 

@@ -19,14 +19,15 @@ first and stop the generator server before replacing earthfast: it locks the `.p
 Push-Location ui
 bun install --frozen-lockfile
 bun run check
-bun run e2e                    # builds src/web, then tests Chrome
+bun run build                  # rebuilds src/web from the newly compiled WASM
+bun --bun x playwright test e2e/editor.e2e.ts --project=chrome  # example targeted browser check
 Pop-Location
 ```
 
 Stop on any failed command. Check the generated files and commit them with their sources before packing the intended
 release revision. Changing native or UI inputs afterwards requires rebuilding the affected artifacts and repeating the
 relevant checks. **Editor WASM → UI build → release packaging** is mandatory: packaging does not compile them.
-`bun run build` alone builds the UI but does not satisfy the release browser checks.
+Choose browser test files or `-g` cases covering the changes in the release. Run those checks against the rebuilt bundle.
 
 Each archive includes its platform's earthfast module and model converter/notices; the Linux converter is executable.
 The tracked `engine/buildings/styles.json` is packed with the engine modules; changing it needs no Python code edit, but
@@ -50,9 +51,10 @@ Failed downloads or archive checks remove their staging files. Editor saves and 
 is running, so the update restart cannot interrupt a Save.
 
 Map2Lap's own generated library objects are enabled by the tracked `assets/builtin-objects.json` manifest and the shipped
-scenery builders. Their content-addressed packages are prepared into `cache/builtin-objects` on first use; `build_library.py`
-is not needed for these entries. Each includes Map2Lap/zabooz MIT credit and the Map2Lap/BeamNG.Earth licence notices.
-Native library trees also retain their TreeFX `.bin` in saved model bundles; user tracks never depend on the generated cache.
+scenery builders. Their content-addressed packages are prepared into `cache/builtin-objects` on first use and carry the
+Map2Lap and BeamNG.Earth MIT notices. Both archives also ship the parked car models and their CC BY 4.0 credits in
+`assets/parked-cars`. The Library prepares vehicle packages from those models. Native library trees retain their TreeFX
+`.bin` in saved model bundles. Saved tracks keep their applied models independently of the generated cache.
 
 Both start scripts stop on an installation copy error and keep `update/ready` and the downloaded files for retry on the
 next start. Windows retries each failed robocopy operation five times, two seconds apart; codes 8 and above fail the update.
@@ -64,8 +66,11 @@ contains them. An older starter, including 0.5.7, still has its original retry a
 (python.org's embeddable Python) and `dist\Map2Lap-<version>-linux-x64.tar.gz` (python-build-standalone with the packages'
 manylinux wheels), each with all packages, BeamNG.Earth and the textures. `tools/` and the tests stay out.
 
-`.venv\Scripts\python.exe tools\test_update.py --linux` then installs them over the last published release, as a user's
-"Install update" does (the old start script's own lines), and starts the result: run it before publishing.
+Before publishing, run `.venv\Scripts\python.exe tools\test_update.py --linux` to test the Windows and Linux packages.
+Use `--from v<version>` to select a published starting version. The tool installs the new archives in temporary copies
+using the installed version's starter commands. It checks the bundled Python, app version, native module import and
+settings preservation. Linux runs on WSL's own filesystem. To check the entire update path, also verify download staging
+and start the updated generator from an isolated installation on each platform.
 
 A GitHub release `v<version>` carries both as its assets under exactly these names: the page's update check and "Install
 update" look for the one of their system (`--target` of `gh release create` takes the full commit hash).
