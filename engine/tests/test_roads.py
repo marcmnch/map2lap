@@ -215,7 +215,7 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(s[0][:2], (roads.STYLE["residential"][0] + 2 * roads.EDGE_STRIP_M, "paved"), "rural: edge strips")
         self.assertIsNone(s[1], "footways left out")
         self.assertEqual(s[2][:2], (14.0, "paved"), "width rule")
-        self.assertIsNone(s[3], "off ground level (bridge / tunnel) left out")
+        self.assertIsNotNone(s[3], "a road at level 1 alone stays on the terrain")
         self.assertEqual(s[4][:2], (roads.STYLE["track"][0], "gravel"))
         self.assertIsNone(s[5], "bridge flag left out")
 
@@ -786,6 +786,14 @@ class BuildTileTest(unittest.TestCase):
         self.assertTrue(any(c["m"] == roads.SIDEWALK["m"] for c in chunks), "cobbled city streets keep sidewalks")
         self.assertFalse(any(c["m"].startswith("line_") for c in chunks), "no lines painted on cobbles")
 
+    def test_level_one_keeps_only_the_flagged_bridge_range(self):
+        f = features([[(0, 0), (200, 0)]] * 3, ["trunk"] * 3,
+                     levels=[(0, 1.0), (1, 1.0), (2, 2.0)],
+                     flags=[(1, "is_bridge", 0.25, 0.5)])
+        self.assertEqual(roads.tag_level_ranges(f, 0), [])
+        self.assertEqual(roads.tag_level_ranges(f, 1), [(0.25, 0.5, "bridge")])
+        self.assertEqual(roads.tag_level_ranges(f, 2), [(0.0, 1.0, "bridge")])
+
     def test_tower_passages_stay_bridge(self):
         """Tower Bridge: level 1 over 0.03-0.88, flags bridge / tunnel (through a tower, ~10 m) / bridge / tunnel /
         bridge: one bridge (the touching ranges merged, tunnel winning, made it a tunnel left out under water)."""
@@ -822,9 +830,9 @@ class BuildTileTest(unittest.TestCase):
         self.assertEqual(roads.BridgeProfiles.levels_of(f, 0), [1.0])
 
     def test_partial_bridge_kept_and_decked(self):
-        # 400 m street; level 1 on 40-60 % of it (a bridge in the middle): ground parts drawn, the
+        # 400 m street with a mapped bridge on 40-60 % of it: ground parts drawn, the
         # bridge part a deck between the two abutments' heights (the ground slopes 5 % east)
-        f = features([[(-200, 50), (200, 50)]], ["secondary"], levels=[(0, 1.0, 0.4, 0.6)])
+        f = features([[(-200, 50), (200, 50)]], ["secondary"], flags=[(0, "is_bridge", 0.4, 0.6)])
         (a, b, k), = roads.level_ranges(f, 0)
         self.assertAlmostEqual(a, 0.4, places=5)
         self.assertAlmostEqual(b, 0.6, places=5)
@@ -835,7 +843,7 @@ class BuildTileTest(unittest.TestCase):
         self.assertIsNotNone(roads.bridge_specs(f)[0])
         # (OpenStreetMap's lane count makes the deck as wide as the road: a 4-lane bridge drawn at its class's 8 m,
         #)
-        f4 = features([[(-200, 50), (200, 50)]], ["secondary"], levels=[(0, 1.0, 0.4, 0.6)])
+        f4 = features([[(-200, 50), (200, 50)]], ["secondary"], flags=[(0, "is_bridge", 0.4, 0.6)])
         f4.attrs["osm_lanes"] = np.array([4.0])
         self.assertEqual(roads.bridge_specs(f4)[0].lanes, 4)
         self.assertAlmostEqual(roads.bridge_specs(f4)[0].width, roads.road_specs(f4)[0].width, places=6)

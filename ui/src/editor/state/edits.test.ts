@@ -450,7 +450,7 @@ const historyOf = (s: ReturnType<typeof server>, k: number) => (s.asked[k].body 
 /** A reopened track whose server hands back these steps with the draft. */
 async function reopened(deleted: ReturnType<typeof tree>[], history: Sent["history"]) {
   const s = server(deleted);
-  const send = (url: string, options?: RequestInit) => options ? s.send(url, options) : Promise.resolve(json({base: "b", revision: 4, deleted, outdated: 0, history: {revision: 4, ...history}}));
+  const send = (url: string, options?: RequestInit) => options ? s.send(url, options) : Promise.resolve(json({base: "b", revision: 4, deleted, history: {revision: 4, ...history}}));
   const edits = new TrackEdits("t", send);
   edits.bind("b");
   await edits.start();

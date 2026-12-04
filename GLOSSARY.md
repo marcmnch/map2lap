@@ -144,7 +144,7 @@ its recipe matches, allowing baked deletions to be restored; it belongs to one A
 
 **Edit list**:
 The draft at `out/edits/<track>.json`, bound to the shown source revision (`app/trackedits.py`). It records object,
-scenery, surface, road and AI edits. Changing the underlying source makes the draft outdated.
+scenery, surface, road and AI edits. A new build drops the draft and its Undo history.
 
 **Build facts**:
 A track’s KN5-bound `data/map2lap_editor` manifest and tile archives: lossless paint masks, map features and original

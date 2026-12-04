@@ -724,6 +724,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     # A refused placement must leave the installed track intact, including during a Rebuild.
     progress("kn5", 0, 0)
     kn5_path = obj_to_kn5.convert(obj_path, None, anchor_path, log=log, parts=kn5_parts, prepare_output=prepare_output)
+    from app import trackedits
+    trackedits.clear(name)   # The installed KN5 now owns the Editor's object IDs and model bindings.
     if anc.get("auto_stitch"):          # (before the AI line, which drives the stitched road)
         _auto_stitch(kn5_path, tiles_dir, kn5_parts, log)
     from app import parkedmodels

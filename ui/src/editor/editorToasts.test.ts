@@ -1,8 +1,8 @@
 import {expect, test} from "bun:test";
 import {editorToasts, loadingToast, type EditorProblems} from "./editorToasts";
 
-const none: EditorProblems = {viewFailed: null, copyFailed: null, saveFailed: null, save: "saved", error: null, outdated: 0};
-const actions = {reopen: () => {}, readAgain: () => {}, giveUp: () => {}};
+const none: EditorProblems = {viewFailed: null, copyFailed: null, saveFailed: null, save: "saved", error: null};
+const actions = {reopen: () => {}, readAgain: () => {}};
 
 test("a working Editor shows no toast", () => {
   expect(editorToasts(none, new Set(), actions)).toEqual([]);
@@ -15,18 +15,16 @@ test("a rejected group remains visible as a placement error after its brush clos
 
 test("each problem without a window of its own is a toast with its way out", () => {
   const all = editorToasts({viewFailed: "The models exceed the Editor memory limit", copyFailed: "Copy was refused",
-    saveFailed: "The track could not be kept", save: "stuck", error: "This track was changed elsewhere", outdated: 2}, new Set(), actions);
+    saveFailed: "The track could not be kept", save: "stuck", error: "This track was changed elsewhere"}, new Set(), actions);
   expect(all.map(t => [t.id, t.tone, t.action?.label])).toEqual([
     ["edit-view-failed", "warning", "Load again"],
     ["edit-copy-failed", "error", undefined],
     ["edit-made", "error", undefined],
     ["edit-stuck", "error", undefined],
-    ["edit-outdated", "warning", "Give up"],
   ]);
   expect(all[0].title).toBe("The view doesn't show the last change");
   expect(all[0].message).toContain("The models exceed the Editor memory limit");
   expect(all[1].message).toBe("Copy was refused");
-  expect(all[4].title).toBe("2 older changes not applied");
   expect(all[3].message).toContain("Reading the track's changes again");
 });
 

@@ -9,7 +9,7 @@ const points: Pin[] = [[0, 0, 0], [100, 0, 0]];
 async function setup(heights: HeightChange[] = []) {
   let revision = 0;
   const edits = new TrackEdits("test", async (_url, options) => new Response(JSON.stringify(options
-    ? {revision: ++revision, meshes: []} : {base: "source", revision, deleted: [], outdated: 0, heights})));
+    ? {revision: ++revision, meshes: []} : {base: "source", revision, deleted: [], heights})));
   edits.bind("source"); await edits.start();
   return edits;
 }

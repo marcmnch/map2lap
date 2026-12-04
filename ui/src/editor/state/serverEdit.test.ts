@@ -8,7 +8,7 @@ const wall = (id: string): WallEdit => ({id, rise: 1, material: null});
 async function draft() {
   let revision = 0, refusing = false;
   const edits = new TrackEdits("test", async (_url, options) => {
-    if (!options) return new Response(JSON.stringify({base: "source", revision, deleted: [], outdated: 0}));
+    if (!options) return new Response(JSON.stringify({base: "source", revision, deleted: []}));
     if (refusing) return new Response(JSON.stringify({error: "never possible"}), {status: 400});
     return new Response(JSON.stringify({revision: ++revision, meshes: []}));
   });

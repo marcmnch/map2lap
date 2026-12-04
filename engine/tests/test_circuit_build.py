@@ -19,7 +19,7 @@ import from_debug
 import generator
 import measure
 import server
-from app import circuitlap, mytracks, trackcode
+from app import circuitlap, mytracks, trackcode, trackedits, trackhistory
 
 
 PINS = [(46.65, 14.62), (46.66, 14.63)]
@@ -35,6 +35,14 @@ class CircuitBuildTest(unittest.TestCase):
         self.work = self.root / "out/tracks/test"
         self.anchor = self.work / "tiles/anchor.json"
         self.installed = self.root / "content/tracks/test"
+        self.enterContext(mock.patch.object(mytracks, "ROOT", str(self.root)))
+
+    def draft_files(self):
+        paths = [Path(trackedits.path_of("test")), Path(trackhistory.path_of("test"))]
+        paths[0].parent.mkdir(parents=True, exist_ok=True)
+        for path in paths:
+            path.write_text("{}", encoding="utf-8")
+        return paths
 
     def build_anchor(self, *, kind="circuit", area=None, line=None, route_result=None, **settings):
         """Run the generator through its anchor write with the tile work isolated."""
@@ -191,6 +199,29 @@ class CircuitBuildTest(unittest.TestCase):
                               0, lambda msg: None, lambda *progress: None, False, None)
         converted.assert_called_once()
 
+    def test_installed_rebuild_drops_draft_and_history(self):
+        files = self.draft_files()
+        anchor, _ = self.build_anchor(kind="route", line=(COORDS, len(COORDS) - 1))
+        self.assertTrue(all(path.exists() for path in files), "OBJ-only builds keep the draft")
+        (self.installed / "data").mkdir(parents=True)
+
+        def convert(*args, prepare_output, **kwargs):
+            model = Path(prepare_output(True, 1))
+            self.assertTrue(all(path.exists() for path in files))
+            model.write_bytes(b"new kn5")
+            return str(model)
+
+        with (mock.patch.object(generator.farview, "build", return_value=None),
+              mock.patch.object(generator, "where", return_value=("", "")),
+              mock.patch.object(generator.settings, "load", return_value={"debug_app": False}),
+              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+              mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
+              mock.patch.object(generator.fastlane, "regenerate"),
+              mock.patch.object(generator.dnfparking, "install")):
+            generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
+                              0, lambda msg: None, lambda *progress: None, False, None)
+        self.assertEqual([], [path for path in files if path.exists()])
+
     def test_build_progress_counts_only_phases_for_this_build(self):
         for area, phase, step, steps in [(False, "ai_line", 6, 7), (False, "clean", 7, 7),
                                          (True, "tiles", 1, 5), (True, "clean", 5, 5)]:
@@ -199,6 +230,7 @@ class CircuitBuildTest(unittest.TestCase):
                                  {"phase": phase, "done": 0, "total": 0, "step": step, "steps": steps})
 
     def test_refused_start_finish_keeps_the_installed_track(self):
+        files = self.draft_files()
         anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
                   "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,
                   "timing": {"start_m": 0.0, "twice": [[0., 242.]]}}
@@ -224,6 +256,7 @@ class CircuitBuildTest(unittest.TestCase):
         self.assertTrue(previous_kn5.exists(), "Placement refusal removed the installed KN5")
         self.assertEqual(previous_kn5.read_bytes(), b"installed track")
         self.assertEqual(previous_route.read_bytes(), b"installed route")
+        self.assertTrue(all(path.exists() for path in files))
 
     def post_build(self, path, body):
         """Send a build POST to the handler and capture the worker arguments without starting it."""

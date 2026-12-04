@@ -59,7 +59,7 @@ test("a failed save stays to be saved", async () => {
 test("stopping saves what is left, and asks the browser to finish it", async () => {
   const seen: RequestInit[] = [];
   const edits = new TrackEdits("t", (_url, options) => {
-    if (!options) return Promise.resolve(json({base: "b", revision: 0, deleted: [], outdated: 0}));
+    if (!options) return Promise.resolve(json({base: "b", revision: 0, deleted: []}));
     seen.push(options);
     return Promise.resolve(json({revision: 1}));
   });
@@ -70,24 +70,6 @@ test("stopping saves what is left, and asks the browser to finish it", async () 
   await settle();
   expect(seen).toHaveLength(1);
   expect(seen[0].keepalive).toBe(true);
-});
-
-test("changes from an older build block editing until given up", async () => {
-  const seen: RequestInit[] = [];
-  const edits = new TrackEdits("t", (_url, options) => {
-    if (!options) return Promise.resolve(json({base: "b", revision: 2, deleted: [], outdated: 5}));
-    seen.push(options);
-    return Promise.resolve(json({revision: 3}));
-  });
-  edits.bind("b");
-  await edits.start();
-  expect(edits.state().outdated).toBe(5);
-  edits.remove([tree(1)]);
-  expect(edits.state().removed).toEqual([]);
-  edits.discardOutdated();
-  await settle();
-  expect(JSON.parse(String(seen[0].body)).deleted).toEqual([]);
-  expect(edits.canEdit()).toBe(true);
 });
 
 test("a list of another build than the view shows changes nothing, whichever came first", async () => {
@@ -130,7 +112,7 @@ test("a page closing with a save under way doesn't wait: its save goes at once, 
 
 test("an answer lost on the way: the next save names it, and goes through", async () => {
   const send = (_url: string, options?: RequestInit) => {
-    if (!options) return Promise.resolve(json({base: "b", revision: 3, deleted: [], outdated: 0}));
+    if (!options) return Promise.resolve(json({base: "b", revision: 3, deleted: []}));
     bodies.push(JSON.parse(String(options.body)));
     return bodies.length === 1 ? Promise.reject(new Error("connection lost")) : Promise.resolve(json({revision: 5}));
   };

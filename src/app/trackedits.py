@@ -66,9 +66,9 @@ def clear(name, revision=None):
     if not NAME.fullmatch(name):
         return
     with _saving:
-        if os.path.exists(path_of(name)) and revision in (None, _stored(path_of(name))["revision"]):
+        if revision is None or (os.path.exists(path_of(name)) and revision == _stored(path_of(name))["revision"]):
             trackhistory.remove(name)
-            os.remove(path_of(name))
+            Path(path_of(name)).unlink(missing_ok=True)
 
 
 def changes(ac, name):
@@ -185,23 +185,20 @@ def _stored(path, saved=None):
     return {"base": None, "revision": 0, "deleted": [], "broken": True}
 
 
-def _old(stored, revision):
-    """How many changes in a list don't hold for the kn5 in this revision. Pure."""
-    if stored.get("broken"):
-        return 1
-    return 0 if stored["base"] == revision else _count(stored)
-
-
-def load(ac, name):
+def load(ac, name, *, for_write=False):
     """The list for the page: "base" the served kn5's revision now, "revision" to send back with a save, "deleted", "object_sorts"
-    (of listed objects and of TreeFX trees' models), "heights" and "placed" what holds for it, "outdated" how many changes don't, "saved"
+    (of listed objects and of TreeFX trees' models), "heights" and "placed" what holds for it, "saved"
     what the last Save was made of while that counts (the page tells by it whether the track is as the list: "at", the ids and sorts, the
     height changes' ids, the placements), else None; "trees" the TreeFX trees it adds, "trees_next" the first number never given to one."""
     path = _file(ac, name)
     revision = trackview.deletable(ac, name)[0]
     saved = trackview.recipe(ac, name)
     s = _stored(path, saved)
+    if s.get("broken"):
+        raise Invalid("The Editor draft or saved recipe could not be read")
     same = s["base"] == revision
+    if for_write and not same and s["base"] is not None:
+        raise Conflict(name)
     trees = s.get("trees", []) if same else []
     return {"base": revision, "revision": s["revision"], "deleted": s["deleted"] if same else [],
             "object_sorts": s.get("object_sorts", []) if same else [],
@@ -216,22 +213,22 @@ def load(ac, name):
             'tree_spacing': s.get('tree_spacing') if same else None,
             'car_density': s.get('car_density') if same else None,
             "trees_next": tracktrees.next_of(trackview.treefx_of(trackview.served(ac, name)[0]), trees, s.get("trees_next", 0) if same else 0),
-            "outdated": _old(s, revision), "saved": saved and {
+            "saved": saved and {
                 "at": saved["saved"], "needs_save": _needs_material_save(saved), "deleted": [d["id"] for d in saved["deleted"]],
                 "object_sorts": saved["object_sorts"],
-                "heights": [h["id"] for h in saved.get("heights", [])] if not s.get("broken") else [],
-                "placed": saved.get("placed", []) if not s.get("broken") else [], "copies": saved.get("copies", []) if not s.get("broken") else [],
-                "paints": saved.get("paints", []) if not s.get("broken") else [], "models": saved.get("models", []) if not s.get("broken") else [],
-                "surfaces": saved.get("surfaces", []) if not s.get("broken") else [],
-                "trees": saved.get("trees", []) if not s.get("broken") else [],
-                "walls": saved.get("walls", []) if not s.get("broken") else [],
-                "kerbs": saved.get("kerbs", []) if not s.get("broken") else [],
-                "stitches": saved.get("stitches", []) if not s.get("broken") else [],
-                "aiCorrections": saved.get("aiCorrections", []) if not s.get("broken") else [],
-                "aiLine": saved.get("aiLine") if not s.get("broken") else None,
-                "aiMargins": saved.get("aiMargins", []) if not s.get("broken") else [],
-                'tree_spacing': saved.get('tree_spacing') if not s.get('broken') else None,
-                'car_density': saved.get('car_density') if not s.get('broken') else None}}
+                "heights": [h["id"] for h in saved.get("heights", [])],
+                "placed": saved.get("placed", []), "copies": saved.get("copies", []),
+                "paints": saved.get("paints", []), "models": saved.get("models", []),
+                "surfaces": saved.get("surfaces", []),
+                "trees": saved.get("trees", []),
+                "walls": saved.get("walls", []),
+                "kerbs": saved.get("kerbs", []),
+                "stitches": saved.get("stitches", []),
+                "aiCorrections": saved.get("aiCorrections", []),
+                "aiLine": saved.get("aiLine"),
+                "aiMargins": saved.get("aiMargins", []),
+                'tree_spacing': saved.get('tree_spacing'),
+                'car_density': saved.get('car_density')}}
 
 
 def history(ac, name):
@@ -328,8 +325,8 @@ def grounded(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid("No move request")
     with _saving:
-        now = load(ac, name)
-        if body.get("base") != now["base"] or body.get("revision") != now["revision"] or now["outdated"]:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
             raise Conflict(name)
         path, scan, objects = context(ac, name, now["base"])
         counts, _sorts = trackview.counts_of(scan, objects)
@@ -351,8 +348,8 @@ def copy_template(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid("No copy request")
     with _saving:
-        now = load(ac, name)
-        if body.get("base") != now["base"] or body.get("revision") != now["revision"] or now["outdated"]:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
             raise Conflict(name)
         try:
             if isinstance(body.get("template"), dict) and "model" in body["template"]:
@@ -686,8 +683,7 @@ def save(ac, name, body):
 def save_telling(ac, name, body):
     """The page's list {"base", "revision", "deleted", "object_sorts", "heights", "placed", "surfaces", "id", "unanswered"} instead
     of the one on disk, if it was made from that one and for this kn5 (else Conflict). No "heights", "placed" or "surfaces": those on disk stay. "unanswered": the ids of its saves it heard nothing back from: the last save on disk being one
-    of them, the page's revision is only behind by an answer lost on the way (or a page closing with a save under way). An outdated
-    or broken list goes only by an empty one, asked for. Returns {"revision": the new one, "meshes": the numbers of those it changed
+    of them, the page's revision is only behind by an answer lost on the way (or a page closing with a save under way). Returns {"revision": the new one, "meshes": the numbers of those it changed
     the height changes or placements of, for the view to fetch anew}."""
     if not isinstance(body, dict):
         raise Invalid("no list")
@@ -787,7 +783,7 @@ def save_telling(ac, name, body):
         change = body.get("history")
         if change is not None and (wrong := trackhistory.problem(change)):
             raise Invalid(wrong)
-        if not known or ((deleted or object_sorts or heights or placed or copies or paints or models or surfaces or added or walls or kerbs or stitches or corrections or margins or line or spacing or density) and _old(s, revision)):
+        if not known or s.get("broken") or (s["base"] is not None and s["base"] != revision):
             raise Conflict(name)
         new = s["revision"] + 1
         # All material validation/version publication happens before committing the draft. Pixel rendering belongs to GET.
@@ -830,8 +826,8 @@ def car_density(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid('No car density request')
     with _saving:
-        now = load(ac, name)
-        if body.get('base') != now['base'] or body.get('revision') != now['revision'] or now['outdated']:
+        now = load(ac, name, for_write=True)
+        if body.get('base') != now['base'] or body.get('revision') != now['revision']:
             raise Conflict(name)
         _path, _scan, objects = context(ac, name, now['base'])
         try:
@@ -846,8 +842,8 @@ def tree_spacing(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid('No tree spacing request')
     with _saving:
-        now = load(ac, name)
-        if body.get('base') != now['base'] or body.get('revision') != now['revision'] or now['outdated']:
+        now = load(ac, name, for_write=True)
+        if body.get('base') != now['base'] or body.get('revision') != now['revision']:
             raise Conflict(name)
         path, _scan, objects = context(ac, name, now['base'])
         points = treespacing.candidates(trackview.treefx_of(path), objects, now)
@@ -870,8 +866,8 @@ def wall_edit(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid("Select a wall")
     with _saving:
-        now = load(ac, name)
-        if now["outdated"] or body.get("base") != now["base"] or body.get("revision") != now["revision"]:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
             raise Conflict(name)
         path, scan = trackview._scan_of(ac, name, now["base"])
         try:
@@ -890,8 +886,8 @@ def paint(ac, name, body, progress=None):
     if not isinstance(body, dict):
         raise Invalid("Select a ground area and a material")
     with _saving:
-        now = load(ac, name)
-        if now["outdated"] or body.get("base") != now["base"] or body.get("revision") != now["revision"]:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
             raise Conflict(name)
     try:
         id = trackpaint.create(ac, name, now["base"], body.get("material"), body.get("points"), body.get("variation"), body.get("tiles"),
@@ -908,8 +904,8 @@ def restyle(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid("Choose a texture edit and its settings")
     with _saving:
-        now = load(ac, name)
-        if now["outdated"] or body.get("base") != now["base"] or body.get("revision") != now["revision"]:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
             raise Conflict(name)
     if body.get("paint") not in now.get("paints", []):
         raise Invalid("This texture edit is no longer in the track; select the ground again")
@@ -927,8 +923,8 @@ def model(ac, name, body):
     if not isinstance(body, dict):
         raise Invalid("Choose a model and a place")
     with _saving:
-        now = load(ac, name)
-        if now["outdated"] or body.get("base") != now["base"] or body.get("revision") != now["revision"]:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
             raise Conflict(name)
         try:
             return trackmodels.create(ac, name, now, body)

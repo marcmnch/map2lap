@@ -721,7 +721,7 @@ class BridgeProfilesTest(unittest.TestCase):
         # a bridge in two parts (two features) over a street at x = 0; the ground is flat at 10 m
         f = features([[(-300, 0), (0, 0)], [(0, 0), (300, 0)], [(0, -200), (0, 200)]],
                      ["primary", "primary", "residential"],
-                     levels=[(0, 1.0, 0.5, 1.0), (1, 1.0, 0.0, 0.5)], ids=["a", "b", "street"])
+                     flags=[(0, "is_bridge", 0.5, 1.0), (1, "is_bridge", 0.0, 0.5)], ids=["a", "b", "street"])
         calls = []
 
         def cell_fn(key):
@@ -747,6 +747,7 @@ class BridgeProfilesTest(unittest.TestCase):
         from test_roads import features
         # two bridges crossing at (0, 0): level 1 east-west, level 2 north-south; ground flat at 10 m
         f = features([[(-300, 0), (300, 0)], [(0, -300), (0, 300)]], ["primary", "motorway"],
+                     flags=[(0, "is_bridge", 0.2, 0.8), (1, "is_bridge", 0.2, 0.8)],
                      levels=[(0, 1.0, 0.2, 0.8), (1, 2.0, 0.2, 0.8)], ids=["low", "high"])
         flat = lambda la, lo: np.full(np.shape(la), 10.0)
         bp = roads.BridgeProfiles(FRAME, lambda key: f, flat)
@@ -765,8 +766,9 @@ class BridgeProfilesTest(unittest.TestCase):
         from test_roads import features
         flat = lambda la, lo: np.full(np.shape(la), 10.0)     # noqa: E731
         short, long_ = (-2600, -50, -2560, 50), (2550, -50, 2590, 50)
-        f = features([[(-3000, 0), (3000, 0)]], ["primary"], levels=[(0, 1.0, 400 / 6000, 420 / 6000), (0, 1.0, 5550 / 6000, 5590 / 6000)],
-                     ids=["road"])
+        f = features([[(-3000, 0), (3000, 0)]], ["primary"],
+                     flags=[(0, "is_bridge", 400 / 6000, 420 / 6000),
+                            (0, "is_bridge", 5550 / 6000, 5590 / 6000)], ids=["road"])
 
         def depths(bp, box):
             return {c["dd"] for c in roads.deckmesh._bridge_chunks(FRAME, None, flat, box, bp, [f]) if c.get("deck") and "dd" in c}
@@ -784,7 +786,7 @@ class BridgeProfilesTest(unittest.TestCase):
         import roads
         from test_roads import features
         flat = lambda la, lo: np.full(np.shape(la), 10.0)     # noqa: E731
-        f = features([[(-300, 0), (300, 0)]], ["primary"], levels=[(0, 1.0, 0.3, 0.7)], ids=["deck"])
+        f = features([[(-300, 0), (300, 0)]], ["primary"], flags=[(0, "is_bridge", 0.3, 0.7)], ids=["deck"])
 
         class Overlapped(roads.BridgeProfiles):
             def _solve(self, comp, pool, ground):
@@ -811,7 +813,7 @@ class BridgeProfilesTest(unittest.TestCase):
         import roads
         from test_roads import features
         f = features([[(-300, 0), (300, 0)], [(0, -200), (0, 200)]], ["primary", "residential"],
-                     levels=[(0, 1.0, 0.3, 0.7)], ids=["deck", "street"])
+                     flags=[(0, "is_bridge", 0.3, 0.7)], ids=["deck", "street"])
         flat = lambda la, lo: np.full(np.shape(la), 10.0)     # noqa: E731
 
         def solve():

@@ -29,7 +29,7 @@ import furniture  # noqa: E402
 import roadmesh  # noqa: E402
 import server  # noqa: E402
 import server_editor  # noqa: E402
-from app import circuitlap, mapcache, materiallibrary, objectlibrary, mytracks, settings, system, trackcode, updater, version  # noqa: E402
+from app import circuitlap, mapcache, materiallibrary, objectlibrary, mytracks, parkedmodels, settings, system, trackcode, trackedits, updater, version  # noqa: E402
 from scenery import cars, treefx  # noqa: E402
 from track import ailinestate, buildscenery, editorinfo, fastlane, kn5, make_track_folder, objectlist, obj_to_kn5, surfaceindex  # noqa: E402
 from track.textures import dds_mipmaps  # noqa: E402
@@ -259,7 +259,7 @@ def _make_track(name, title, files=True, built=None, track_version=None, north=4
         fine = obj_to_kn5.mesh_nodes("1ROAD_ground_0_0", 0, True, points, points[:, [0, 2]] / TILE, faces, up=True)
         tree.children = fine + tree.children[1:]
     listed = {}
-    if car and parked_cars:
+    if car and car != "generated" and parked_cars:
         materials.append(material("cars", "ground_far.dds"))
         node, entry = parked_car(sum(c.cls == 2 for c in tree.children), len(materials) - 1)
         tree.children.insert(-1, node)
@@ -320,6 +320,14 @@ def _make_track(name, title, files=True, built=None, track_version=None, north=4
             node.lod_out = 100000.0
         tree.children.extend(skin_nodes)
     kn5.write(os.path.join(root, name + ".kn5"), textures, materials, tree)
+    trackedits.clear(name)
+    if car == "generated" and parked_cars:
+        part = Path(root, ".parked.obj")
+        tile = objectlist.TileList()
+        tile.parked.append({"key": "p3_the_pantheress_a", "paint": "White", "at": [138, 0, -70],
+                            "basis": np.eye(3).ravel().tolist()})
+        tile.save(part)
+        parkedmodels.finish_build(Path(root, name + ".kn5"), [part])
     plants = {"next": 2, "trees": {"0": tree_at("spruce", 40.0, -200.0, 12.0), "1": tree_at(tree_model, 128.0, -130.0, tree_height)}} if with_trees else None
     if tree_positions is not None:
         plants = {"next": len(tree_positions), "trees": {str(i): tree_at("spruce", x, z, 12.) for i, (x, z) in enumerate(tree_positions)}}

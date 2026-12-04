@@ -167,6 +167,10 @@ def tag_level_ranges(feats, i):
                     lv = float(v)
                 except (TypeError, ValueError):
                     lv = 0.0
+                # Level 1 alone can be an at-grade approach (Oborniki). Only the flagged span or an
+                # independently inferred crossing gets a deck there.
+                if lv == 1:
+                    continue
                 kind = "bridge" if lv > 0 else "tunnel" if lv < 0 else None
             if kind is not None and t.end[j] > t.start[j]:
                 got[name].append((float(t.start[j]), float(t.end[j]), kind))

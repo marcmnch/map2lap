@@ -143,7 +143,7 @@ class Base(unittest.TestCase):
 class ListTest(Base):
     def test_a_track_without_changes(self):
         now = self.load()
-        self.assertEqual((0, [], 0), (now["revision"], now["deleted"], now["outdated"]))
+        self.assertEqual((0, []), (now["revision"], now["deleted"]))
         self.assertFalse(os.path.exists(self.file))
 
     def test_a_saved_list_comes_back_with_its_kinds(self):
@@ -205,41 +205,16 @@ class ListTest(Base):
             with self.assertRaises(trackedits.Invalid):
                 self.save([], object_sorts=bad)
 
-    def test_built_again_a_sort_counts_as_older_too(self):
-        self.save([], object_sorts=["bush"])
-        self.rebuild()
-        now = self.load()
-        self.assertEqual(([], 1), (now["object_sorts"], now["outdated"]))
-
-    def test_built_again_the_list_stays_but_is_not_applied(self):
-        self.save([item(0), item(1)])
-        self.rebuild()
-        now = self.load()
-        self.assertEqual(([], 2), (now["deleted"], now["outdated"]))
-        with self.assertRaises(trackedits.Conflict):        # (never mixed into new changes)
-            self.save([item(0)])
-        self.assertEqual(2, self.load()["outdated"])
-
-    def test_an_outdated_list_goes_when_given_up(self):
-        self.save([item(0)])
-        self.rebuild()
-        self.save([])
-        now = self.load()
-        self.assertEqual(([], 0), (now["deleted"], now["outdated"]))
-        self.save([item(0)])
-        self.assertEqual(1, len(self.load()["deleted"]))
-
     def test_a_broken_file_is_said_and_not_overwritten_by_new_changes(self):
         os.makedirs(os.path.dirname(self.file), exist_ok=True)
         with open(self.file, "w", encoding="utf-8") as f:
             f.write("{ not json")
-        self.assertEqual(1, self.load()["outdated"])
-        with self.assertRaises(trackedits.Conflict):
+        with self.assertRaises(trackedits.Invalid):
+            self.load()
+        with self.assertRaises(trackedits.Invalid):
             self.save([item(0)])
         with open(self.file, encoding="utf-8") as f:
             self.assertEqual("{ not json", f.read())
-        self.save([])
-        self.assertEqual(0, self.load()["outdated"])
 
     def test_a_file_of_the_wrong_shape_is_said_like_a_broken_one(self):
         os.makedirs(os.path.dirname(self.file), exist_ok=True)
@@ -249,7 +224,8 @@ class ListTest(Base):
                     {**base, "base": 5}, {k: v for k, v in base.items() if k != "base"}):
             with open(self.file, "w", encoding="utf-8") as f:
                 json.dump(bad, f)
-            self.assertEqual(1, self.load()["outdated"], bad)
+            with self.assertRaises(trackedits.Invalid):
+                self.load()
             self.assertEqual(1, trackedits.changes(self.ac, self.name), bad)
 
     def test_saving_breaks_nothing_when_writing_fails_halfway(self):

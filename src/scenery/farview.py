@@ -283,7 +283,7 @@ def build(tiles_dir, obj_dir, log=print, progress=None):
     groups = {}
     for t in tiles:
         sh = max(0, GROUP_LEVEL - t.level)
-        groups.setdefault((max(t.level, GROUP_LEVEL), t.i >> sh, t.j >> sh), [])
+        groups.setdefault((max(t.level, GROUP_LEVEL), t.i >> sh, t.j >> sh), {})
     near = {key for key in groups if key[0] == GROUP_LEVEL and
             _box_dist((key[1] * S, key[2] * S, (key[1] + 1) * S, (key[2] + 1) * S), boxes) < FADE_M[1]}
     materials = {(level, i, j): (f"ground_far_{i}_{j}" if (level, i, j) in near else f"ground_far_{level}_{i}_{j}")
@@ -308,15 +308,17 @@ def build(tiles_dir, obj_dir, log=print, progress=None):
             else:
                 level, i, j, P, UV, T = got
                 sh = max(0, GROUP_LEVEL - level)
-                groups[(max(level, GROUP_LEVEL), i >> sh, j >> sh)].append((P, UV, T))
+                groups[(max(level, GROUP_LEVEL), i >> sh, j >> sh)][level, i, j] = P, UV, T
             if progress is not None:
                 progress("distant", k, len(futs) + len(texs))
             if k == len(futs) + len(texs) or k % max(1, (len(futs) + len(texs)) // 10) == 0:
                 log(f"Distant terrain: {k}/{len(futs) + len(texs)}")
     path = os.path.join(obj_dir, "parts", "far.obj")
     obj = make_obj.Obj(path, header=False)
-    for key, parts in sorted(groups.items()):
+    for key, by_tile in sorted(groups.items()):
         level, i, j = key
+        # Obj.add splits by triangle count, so tile order also determines which triangles each named part owns.
+        parts = [by_tile[tile] for tile in sorted(by_tile)]
         P = np.concatenate([p for p, _, _ in parts])
         off = np.cumsum([0] + [len(p) for p, _, _ in parts[:-1]])
         T = np.concatenate([t + o for (_, _, t), o in zip(parts, off)])

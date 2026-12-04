@@ -161,7 +161,7 @@ export function App() {
     if (busy) void build.stop();
     else if (picked?.edited) editPickedTrack();
     else if (mine) {
-      const warning = picked?.draft ? `This track has ${picked.draft} unsaved ${picked.draft === 1 ? "change" : "changes"} in the Editor.\n\nThey no longer fit a new build and stay out until you give them up. Go on?` : null;
+      const warning = picked?.draft ? `This track has ${picked.draft} unsaved ${picked.draft === 1 ? "change" : "changes"} in the Editor.\n\nRebuilding discards these changes and their Undo history. Rebuild this track?` : null;
       if (picked && (!warning || confirm(warning))) void start("/api/rebuild", {name: picked.name, ...options,
         ...(picked.area ? {} : {width})});
     }

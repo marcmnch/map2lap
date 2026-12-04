@@ -9,7 +9,7 @@ const points: [number, number][] = [[0, 0], [100, 0]];
 async function setup() {
   let revision = 0;
   const edits = new TrackEdits("test", async (_url, options) => new Response(JSON.stringify(options
-    ? {revision: ++revision, meshes: []} : {base: "source", revision, deleted: [], outdated: 0})));
+    ? {revision: ++revision, meshes: []} : {base: "source", revision, deleted: []})));
   edits.bind("source"); await edits.start();
   return edits;
 }

@@ -4,7 +4,7 @@ import type {EditState} from "./state/edits";
 import type {EditorLoadStatus} from "../types";
 
 /** What can go wrong in the Editor outside any window. viewFailed: why the view is behind. copyFailed: a placement the server
-    refused, also after Copy ended. saveFailed: why a Save wrote nothing. save, error, outdated: of the draft (EditState). saving: a Save is writing the track.
+    refused, also after Copy ended. saveFailed: why a Save wrote nothing. save, error: of the draft (EditState). saving: a Save is writing the track.
     waiting: Save or Play was pressed while changes are still on their way, how many, and whether AC starts after. */
 export interface EditorProblems {
   viewFailed: string | null;
@@ -13,7 +13,6 @@ export interface EditorProblems {
   saveFailed: string | null;
   save: EditState["save"];
   error: string | null;
-  outdated: number;
   saving?: boolean;
   waiting?: {changes: number; play: boolean} | null;
   refused?: {message: string; n: number} | null;
@@ -24,7 +23,7 @@ export type EditorToast = Posted & {key: string};
 
 /** The Editor's problems as toasts, those in dismissed (by key) left out. Pure. */
 export function editorToasts(p: EditorProblems, dismissed: ReadonlySet<string>,
-  actions: {reopen: () => void; readAgain: () => void; giveUp: () => void}): EditorToast[] {
+  actions: {reopen: () => void; readAgain: () => void}): EditorToast[] {
   const w = p.waiting, changes = w && (w.changes === 1 ? "1 change still on its way" : `${w.changes} changes still on their way`);
   const all: (Omit<EditorToast, "key"> | false)[] = [
     // (a Save or Play waits for the strokes still being placed: the click shows at once what it waits for, in the place Saving then takes)
@@ -40,9 +39,6 @@ export function editorToasts(p: EditorProblems, dismissed: ReadonlySet<string>,
     p.save === "failed" && {id: "edit-kept", tone: "warning", title: "Changes not kept: trying again"},
     p.save === "stuck" && {id: "edit-stuck", tone: "error", title: "Changes not kept", message: `${p.error ?? ""} Reading the track's changes again …`},
     !!p.refused && {id: `edit-refused-${p.refused.n}`, tone: "error", title: "Change taken back", message: p.refused.message},
-    p.outdated > 0 && {id: "edit-outdated", tone: "warning",
-      title: `${p.outdated} older ${p.outdated === 1 ? "change" : "changes"} not applied`,
-      message: `${p.outdated === 1 ? "It belongs" : "They belong"} to an earlier build of this track.`, action: {label: "Give up", run: actions.giveUp}},
   ];
   return all.filter(t => t !== false).map(t => ({...t, key: `${t.id}:${t.title}:${t.message ?? ""}`}))
     .filter(t => !dismissed.has(t.key));

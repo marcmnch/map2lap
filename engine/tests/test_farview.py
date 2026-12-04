@@ -1,6 +1,9 @@
 """Distant terrain colours with in-memory map and elevation inputs."""
+import json
 import sys
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -9,6 +12,35 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from scenery import farview
+
+
+class FarBuildTest(unittest.TestCase):
+    def test_completion_order_keeps_far_obj_identical_across_split_parts(self):
+        tiles = [farview.farfield.Tile(0, i, 0) for i in (1, 2)]
+
+        def tile(lat, lon, level, i, j, zoom):
+            points = np.array([[i, 0, 0], [i + 1, 0, 0], [i, 1, 0]], dtype=float)
+            return level, i, j, points, points[:, :2], np.array([[0, 1, 2]])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "anchor.json").write_text(json.dumps({"lat": 0, "lon": 0, "dem_zoom": 12, "tiles": [[0, 0]]}))
+            (root / "parts").mkdir()
+            (root / "textures").mkdir()
+            with (
+                mock.patch.object(farview, "select", return_value=tiles),
+                mock.patch.object(farview.parallel, "pool", side_effect=lambda *args: ThreadPoolExecutor(2)),
+                mock.patch.object(farview, "_tile", side_effect=tile),
+                mock.patch.object(farview, "_texture", return_value=(True, [])),
+                mock.patch.object(farview.make_obj, "MAX_VERTS", 3),
+            ):
+                outputs = []
+                for order in (iter, reversed):
+                    with mock.patch.object(farview, "as_completed", order):
+                        obj = farview.build(root, root, log=lambda message: None)
+                    outputs.append(Path(obj).read_bytes())
+            self.assertIn(b"o nocol_far_3_0_0_1", outputs[0])
+            self.assertEqual(outputs[0], outputs[1])
 
 
 class FarColoursTest(unittest.TestCase):

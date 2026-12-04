@@ -125,7 +125,6 @@ export interface EditState {
   canUndo: boolean;
   canRedo: boolean;
   save: SaveState;
-  outdated: number;             // changes kept from an older build of the track, not applied
   error: string | null;
   inTurn: number;               // changes still on their way (inTurn): a stroke's placement, its draft write
   refused?: {message: string; n: number} | null;    // the last change the server refused and that was taken back, n counting them
@@ -209,7 +208,7 @@ const sameEdits = (a: Edits, b: Edits) =>
     them. bind() says which state of the track file the view shows: the numbers in a list only mean anything for one, so nothing can
     be changed while the two differ. */
 export class TrackEdits {
-  private now: EditState = {...NONE, keptRevision: 0, recipe: null, canUndo: false, canRedo: false, save: "loading", outdated: 0, error: null, inTurn: 0};
+  private now: EditState = {...NONE, keptRevision: 0, recipe: null, canUndo: false, canRedo: false, save: "loading", error: null, inTurn: 0};
   private onMeshes: (meshes: number[], revision: number, more: boolean, trees: TreeFxChange | null) => void = () => {};
   private onTextures: (textures: {i: number; version: string; size: number}[], paints: string[]) => void = () => {};
   private turns: Promise<unknown> = Promise.resolve();
@@ -298,7 +297,7 @@ export class TrackEdits {
 
   /** Whether changes can be made now. */
   canEdit() {
-    return !this.held && !["loading", "stuck"].includes(this.now.save) && !this.now.outdated && this.bound === this.base && this.bound !== null;
+    return !this.held && !["loading", "stuck"].includes(this.now.save) && this.bound === this.base && this.bound !== null;
   }
 
   /** While on, nothing changes: the track is being written from these edits, and "saved" is to mean these. */
@@ -356,7 +355,7 @@ export class TrackEdits {
       this.unanswered = [];
       const s = d.saved;
       const recipe = s ? {at: s.at, deleted: s.deleted, objectSorts: s.object_sorts, heights: s.heights ?? [], placed: s.placed ?? [], copies: s.copies ?? [], paints: s.paints ?? [], models: s.models ?? [], surfaces: s.surfaces ?? [], trees: s.trees ?? [], walls: s.walls ?? [], kerbs: s.kerbs ?? [], stitches: s.stitches ?? [], aiCorrections: s.aiCorrections ?? [], aiLine: s.aiLine ?? null, aiMargins: s.aiMargins ?? [], treeSpacing: s.tree_spacing ?? null, carDensity: s.car_density ?? null, needsSave: !!s.needs_save} : null;
-      this.set({...edits, keptRevision: d.revision, recipe, canUndo: this.past.length > 0, canRedo: this.future.length > 0, outdated: d.outdated, save: "saved"});
+      this.set({...edits, keptRevision: d.revision, recipe, canUndo: this.past.length > 0, canRedo: this.future.length > 0, save: "saved"});
       this.savedEdits = recipe && !hasUnsavedChanges(this.now) ? edits : null;
       this.compare();
     } catch (e) {
@@ -626,13 +625,6 @@ export class TrackEdits {
   private edits(): Edits {
     return {removed: this.now.removed, objectSorts: this.now.objectSorts, heights: this.now.heights, placed: this.now.placed, copies: this.now.copies, paints: this.now.paints, models: this.now.models,
             surfaces: this.now.surfaces, trees: this.now.trees, walls: this.now.walls, kerbs: this.now.kerbs, stitches: this.now.stitches, aiCorrections: this.now.aiCorrections, aiLine: this.now.aiLine ?? null, aiMargins: this.now.aiMargins, treeSpacing: this.now.treeSpacing, carDensity: this.now.carDensity};
-  }
-
-  /** The changes kept from an older build are given up. */
-  discardOutdated() {
-    this.onServer = null;
-    this.set({outdated: 0, ...NONE});
-    this.saveNow();
   }
 
   undo() {

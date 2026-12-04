@@ -1,29 +1,23 @@
 // The Editor's draft: kept by itself, over a new build, in two tabs, when a save fails; where its keys count.
 import {expect, openEditor, test} from "./fixtures";
-import {NEAR_TREE, deleteTree, findTree, picture, saved, stored} from "./edit-helpers";
+import {NEAR_TREE, deleteTree, findTree, saved, stored} from "./edit-helpers";
 
-test("built again, older changes stay but are not applied, and nothing is mixed with them", async ({page, backend}) => {
+test("a rebuild drops the draft and Undo history and opens its generated car for editing", async ({page, backend}) => {
   await openEditor(page);
-  const before = await picture(page);
   await deleteTree(page);
-  await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test"});
+  await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test", car: "generated"});
   await page.reload();
   await expect(page.locator("#edit-status")).toHaveText(/\d+ parts loaded/);
-  await expect(page.locator("#edit-outdated")).toContainText("1 older change not applied");
-  await expect(page.locator("#edit-count")).toHaveCount(0);
-  await expect.poll(async () => (await picture(page)).equals(before)).toBe(true);
-  const at = await findTree(page);
-  await page.mouse.click(at.x, at.y);
-  await expect(page.locator("#edit-click-deletes")).toBeDisabled();
-  expect((await stored(page)).outdated).toBe(1);
-  await page.getByRole("tab", {name: "Details", exact: true}).click();
-  await page.getByRole("button", {name: "Give up"}).click();
-  await expect(page.locator("#edit-outdated")).toHaveCount(0);
-  await saved(page);
-  expect((await stored(page)).outdated).toBe(0);
-  const next = await findTree(page);
-  await page.mouse.click(next.x, next.y);
-  await expect(page.locator("#edit-click-deletes")).toBeEnabled();
+  const draft = await stored(page);
+  expect(draft.deleted).toEqual([]);
+  expect(draft.history).toBeNull();
+  expect(draft.models).toHaveLength(1);
+  await expect.poll(() => page.evaluate(() =>
+    (performance.getEntriesByName("map2lap.models.resources").at(-1) as PerformanceMark)?.detail.instances)).toBe(1);
+  await deleteTree(page);
+  const edited = await stored(page);
+  expect(edited.deleted.map(d => d.id)).toEqual([NEAR_TREE]);
+  expect(edited.models).toEqual(draft.models);
 });
 
 test("built again under an open view: nothing is saved for a track not shown; the new build loads automatically", async ({page, backend}) => {

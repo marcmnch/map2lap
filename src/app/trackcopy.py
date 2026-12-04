@@ -178,11 +178,12 @@ def _check_room(tracks, size, source_too, extra=0):
 
 
 def _save(ac, name, copy_to, title, revision):
-    edits = trackedits.load(ac, name)
+    try:
+        edits = trackedits.load(ac, name, for_write=True)
+    except trackedits.Conflict as error:
+        raise Refused("The track changed since these edits were made") from error
     if revision is not None and edits["revision"] != revision:
         raise Refused("The changes on the disk are not the ones shown: read them again")
-    if edits["outdated"]:
-        raise Refused("The changes belong to an earlier build of this track")
     own = trackview.kn5_path(ac, name)
     path, source = trackview.served(ac, name)
     if edits["base"] != objectlist.state_of(path):

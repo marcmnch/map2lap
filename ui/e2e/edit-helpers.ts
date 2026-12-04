@@ -39,7 +39,7 @@ export async function points(page: Page, at: {x: number; y: number}) {
 
 /** The list as the server has it. */
 export async function stored(page: Page, name = "alpha") {
-  return (await (await page.request.get(`/api/editor/${name}/edits`)).json()) as {base: string; revision: number; outdated: number; object_sorts: string[];
+  return (await (await page.request.get(`/api/editor/${name}/edits`)).json()) as {base: string; revision: number; history: unknown; models: {id: string}[]; object_sorts: string[];
     deleted: {id: string; kind: string; position: number[]}[]; surfaces: {mesh: string; faces: [number, number][]}[]; placed: Placement[]};
 }
 
@@ -104,7 +104,7 @@ export async function findPole(page: Page, wire: {x: number; y: number}, step: n
   throw new Error("no pole found");
 }
 
-/** Right click at, then the menu's "Mark all …" (label: what it says, at its start), then Delete: all of that sort gone, as a rule. */
+/** Right click at, then the menu's "Mark all â€¦" (label: what it says, at its start), then Delete: all of that sort gone, as a rule. */
 export async function deleteAllOf(page: Page, at: {x: number; y: number}, label: RegExp | string = /^Mark all /) {
   await page.mouse.click(at.x, at.y, {button: "right"});
   const mark = page.getByRole("menuitem", {name: label});

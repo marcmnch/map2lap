@@ -7,7 +7,7 @@ export const json = (body: object, status = 200) => new Response(JSON.stringify(
 export function server(deleted: Removed[] = []) {
   const asked: {method: string; body: {revision: number; deleted: Removed[]}; answer: (r: Response) => void}[] = [];
   const send = (_url: string, options?: RequestInit) => {
-    if (!options) return Promise.resolve(json({base: "b", revision: 3, deleted, outdated: 0}));
+    if (!options) return Promise.resolve(json({base: "b", revision: 3, deleted}));
     return new Promise<Response>(answer => asked.push({method: options.method!, body: JSON.parse(String(options.body)), answer}));
   };
   return {send, asked};

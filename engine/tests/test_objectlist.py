@@ -620,7 +620,7 @@ class OnTheTrackTest(unittest.TestCase):
         with self.assertRaises(trackedits.Invalid):
             trackedits.save(self.ac, "t", {"base": now["base"], "revision": 1, "deleted": [{"id": "t_0_0#2", "position": [1, 0, 0]}], "id": "b"})
 
-    def test_all_of_a_listed_sort_is_saved_as_a_rule_and_counts_as_older_on_another_build(self):
+    def test_all_of_a_listed_sort_is_saved_as_a_rule_and_only_applies_to_its_source(self):
         objectlist.write(self.kn5, {"t_0_0": {**self.objects["t_0_0"], "sorts": ["house", "shop sign"]}})
         now = trackedits.load(self.ac, "t")
         trackedits.save(self.ac, "t", {"base": now["base"], "revision": 0, "deleted": [], "object_sorts": ["shop sign"], "id": "a"})
@@ -630,7 +630,7 @@ class OnTheTrackTest(unittest.TestCase):
             trackedits.save(self.ac, "t", {"base": now["base"], "revision": 1, "deleted": [], "object_sorts": ["house sign"], "id": "b"})
         stat = os.stat(self.kn5)
         os.utime(self.kn5, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1000))
-        self.assertEqual(([], 1), (trackedits.load(self.ac, "t")["object_sorts"], trackedits.load(self.ac, "t")["outdated"]))
+        self.assertEqual([], trackedits.load(self.ac, "t")["object_sorts"])
 
     def test_a_list_of_another_file_counts_for_nothing_of_the_same_size_too(self):
         objectlist.write(self.kn5, self.objects)

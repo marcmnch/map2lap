@@ -205,7 +205,7 @@ class OsmAheadOfClassTest(unittest.TestCase):
         """a bridge drawn at its class's 8 m instead of OSM's 4 lanes. Here the bridge's own way has no
         lane count; it takes the street's (4), and the deck is as wide as 4 lanes."""
         f = features([[(-300, 0), (-100, 0)], [(-100, 0), (100, 0)]], ["primary"] * 2,
-                     levels=[(1, 1.0, 0.0, 1.0)])
+                     flags=[(1, "is_bridge", 0.0, 1.0)])
         f.attrs["src_record"] = np.array(["w1@1", "w2@1"])
         f.attrs["name"] = np.array(["Kommunalny"] * 2)
         osmtags.join(f, {1: dict(self.box(-300, -90), name="Kommunalny", lanes=4),

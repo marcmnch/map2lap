@@ -175,10 +175,12 @@ class SideMarginSaveTest(Base):
         path = Path(trackedits.path_of("t"))
         data = json.loads(path.read_text())
         path.write_text(json.dumps({**data, "aiMargins": bad}))
-        self.assertEqual(1, trackedits.load(self.ac, "t")["outdated"])
+        with self.assertRaises(trackedits.Invalid):
+            trackedits.load(self.ac, "t")
         path.unlink()
         mytracks.save(self.root, {**mytracks.load(self.root), "edits": {"aiMargins": bad}})
-        self.assertEqual(1, trackedits.load(self.ac, "t")["outdated"])
+        with self.assertRaises(trackedits.Invalid):
+            trackedits.load(self.ac, "t")
 
     def test_draft_counts_and_preserves_margins_in_recipe_order(self):
         margins = [self.margin, {**self.margin, "id": "m2", "right": 0}]
@@ -427,7 +429,7 @@ class SaveTest(Base):
         self.assertEqual([[2, 2, 2], [2, 8, 2]], trackview.objects(self.ac, "t")["t_0_0"]["faces"][1])
         now = trackedits.load(self.ac, "t")
         self.assertEqual(["t_0_0#1"], [d["id"] for d in now["deleted"]])
-        self.assertEqual((["t_0_0#1"], 0), (now["saved"]["deleted"], now["outdated"]))
+        self.assertEqual(["t_0_0#1"], now["saved"]["deleted"])
 
     def test_undone_after_a_save_and_saved_again_the_object_is_back(self):
         self.edits(["t_0_0#1"])
@@ -492,7 +494,7 @@ class SaveTest(Base):
         os.utime(self.kn5, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1000))
         self.assertEqual((self.kn5, None), trackview.served(self.ac, "t"))
         now = trackedits.load(self.ac, "t")
-        self.assertEqual(([], 1, None), (now["deleted"], now["outdated"], now["saved"]))
+        self.assertEqual(([], None), (now["deleted"], now["saved"]))
         os.remove(trackedits.path_of("t"))          # (and no draft: none from the recipe either)
         self.assertEqual([], trackedits.load(self.ac, "t")["deleted"])
 
@@ -501,7 +503,7 @@ class SaveTest(Base):
         trackcopy.save(self.ac, "t")
         shutil.rmtree(tracksource.root())
         self.assertEqual((self.kn5, None), trackview.served(self.ac, "t"))
-        self.assertEqual(1, trackedits.load(self.ac, "t")["outdated"])      # (its ids were of the source)
+        self.assertEqual([], trackedits.load(self.ac, "t")["deleted"])
 
     def test_the_route_comes_from_the_track_s_own_folder(self):
         with open(os.path.join(self.root, "data", "map2lap_route.txt"), "w", encoding="utf-8") as f:
@@ -717,8 +719,8 @@ class SaveTest(Base):
             draft = json.load(f)
         with open(path, "w", encoding="utf-8") as f:
             json.dump({**draft, "heights": [self.UP, self.UP]}, f)
-        now = trackedits.load(self.ac, "t")
-        self.assertEqual(([], 1), (now["heights"], now["outdated"]))
+        with self.assertRaises(trackedits.Invalid):
+            trackedits.load(self.ac, "t")
 
     def test_a_recipe_edited_by_hand_is_no_list_to_act_on(self):
         self.lift(self.UP)
@@ -728,8 +730,8 @@ class SaveTest(Base):
         state = objectlist.state_of(self.kn5)
         mytracks.save(self.root, {**info, "edits": {**info["edits"], "heights": [{"id": "bad"}]}})
         self.assertEqual(state, objectlist.state_of(self.kn5))
-        now = trackedits.load(self.ac, "t")
-        self.assertEqual(([], 1, []), (now["heights"], now["outdated"], now["saved"]["heights"]))
+        with self.assertRaises(trackedits.Invalid):
+            trackedits.load(self.ac, "t")
 
     def test_a_draft_refuses_a_height_change_it_can_not_hold(self):
         now = trackedits.load(self.ac, "t")
