@@ -44,13 +44,6 @@ select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
              font-weight: var(--sidebar-label-weight, 600); font-size: var(--sidebar-label, 13px); }
 .label-row .val { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 500; }
 
-/* Settings tabs share the whole width. */
-.tabs { display: flex; border-bottom: 1px solid var(--line); margin-bottom: -2px; }
-.tabs button { flex: 1; border: 0; background: none; padding: 0 0 9px; margin-bottom: -1px; cursor: pointer; font-weight: 600;
-               color: var(--muted); border-bottom: 2px solid transparent; display: flex; gap: 6px; align-items: center;
-               justify-content: center; }
-.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
-
 /* A tab's content below the head of the sidebar */
 .view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sidebar-section-gap, 14px); }
 /* Leave a scrollable field visible beside the fixed status, log and appearance controls in a short desktop window. */

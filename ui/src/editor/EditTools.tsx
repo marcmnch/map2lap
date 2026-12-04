@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {createPortal} from "react-dom";
-import type {TimedMode} from "../types";
+import type {TimedMode, TrackBuildOptions} from "../types";
 import {useKerbs} from "./tools/useKerbs";
 import {useStitch} from "./tools/useStitch";
 import {ToolToasts, useToolToasts} from "./tools/ToolToasts";
@@ -54,7 +54,7 @@ import {editorToasts} from "./editorToasts";
     to be said below them (EditNotes in the tools panel), while the state stays here by the view; over the view the bar of the tool on (its controller's options) and the right-click menu.
     Each tool hook hands its controller to useToolHost, which routes the view's input and the keys (toolDefs.globalKey; they count on the active Editor page outside fields and dialogs). A new tool: its definition (toolDefs), its hook called here and its controller in `controllers`. Mounted anew per track and build (a key in EditorScene). title: the track's; taken: the other
     tracks' titles. elevationSpeed: Elevation's while held, cm a second. onSaved: the track is saved as name (a copy: another one). onDelete: Delete was pressed. */
-export function EditTools({name, title, routeTrack, loaded, timedMode, visible, taken, view, fileHost, savedHost, toolsHost, inspectorHost,
+export function EditTools({name, title, routeTrack, loaded, timedMode, visible, taken, view, fileHost, savedHost, toolsHost, inspectorHost, buildOptions,
   elevationSpeed, reopen, onSaved, onDelete}: {
   name: string;
   title: string;
@@ -68,6 +68,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   savedHost: HTMLElement | null;
   toolsHost: HTMLElement | null;
   inspectorHost: HTMLElement | null;
+  buildOptions?: TrackBuildOptions;
   elevationSpeed: number;
   reopen: () => void;
   onSaved: (name: string) => void;
@@ -330,7 +331,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
           picked={(working("smooth") && !picked?.id) || (tool === "select" && picked?.surface) ? null : picked} sort={sort}
           markedName={marked.length ? marked.map(g => sortName(g.sort)).join(", ") : null}
         />}
-        marked={marked} view={view} state={state} onSurface={selection.onSurface}
+        marked={marked} view={view} state={state} onSurface={selection.onSurface} buildOptions={buildOptions}
         onMaterialOpen={() => setMaterialOpen(true)} restyling={editable ? painting : null} textureRevision={textureRevision}
         transform={editable && (wallIds.length ? <WallFields rise={wallSettings?.rise ?? 0} textured={!!wallSettings?.material} busy={walls.busy} error={walls.error}
           onHeight={rise => walls.change(wallIds, {rise})} onTexture={() => { setMenu(null); setLibraryTab("textures"); }}

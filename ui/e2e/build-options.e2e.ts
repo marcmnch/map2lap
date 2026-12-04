@@ -21,6 +21,7 @@ test("new builds start at 2 m tree spacing with half-metre steps from Original t
 test("Auto-Stitch starts off, joins the track code and the build, and a rebuild keeps it", async ({page, backend}) => {
   await page.goto("/");
   const toggle = page.getByTestId("build-options").getByRole("switch", {name: "Auto-Stitch"});
+  await expect(toggle).toHaveAccessibleDescription("Experimental. Smooths bridge and tunnel joins along the route.");
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   await page.getByLabel("Track name").fill("Stitched");

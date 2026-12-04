@@ -12,6 +12,8 @@ import {TrackStatistics} from "./TrackStatistics";
 import {TextureLookFields} from "../library/TextureSettings";
 import {LOOK, lookSummary, type TextureLook, type TextureMaps} from "../library/textureLook";
 import type {Tool} from "../tools/toolDefs";
+import type {TrackBuildOptions} from "../../types";
+import {buildOptionRows} from "../../format";
 
 function Row({label, children}: {label: string; children: ReactNode}) {
   return <><dt>{label}</dt><dd>{children}</dd></>;
@@ -225,7 +227,7 @@ export function InspectorPanel({tab, setTab, children}: {tab?: InspectorTab; set
 }
 
 export function Inspector({name, picked, surfaces, marked, view, state, onSurface,
-  onMaterialOpen, restyling = null, notes, transform, kerbControls, standaloneAppearance, activeTool, scenery}: {
+  onMaterialOpen, restyling = null, notes, transform, kerbControls, standaloneAppearance, activeTool, scenery, buildOptions}: {
   name: string; picked: Picked | null; surfaces: SurfacePoint[]; marked: Marked[]; view: TrackView; state: EditState;
   onSurface: (selection: SurfaceSelection | null) => void; onMaterialOpen: () => void; textureRevision: number;
   restyling?: Restyling | null;      // (null: the track can't be edited now)
@@ -235,6 +237,7 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
   standaloneAppearance?: Pick<TextureAppearance, "name" | "preview"> | null; // selected without a picked mesh
   activeTool?: Tool;
   scenery?: ReactNode;
+  buildOptions?: TrackBuildOptions;
 }) {
   const [tab, setTab] = useState<(typeof INSPECTOR_TABS)[number]>("selection");
   const [previous, setPrevious] = useState({picked, tool: activeTool});
@@ -278,6 +281,13 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
       </div>
       <div id="inspector-details" role="tabpanel" aria-labelledby="inspector-tab-details" hidden={tab !== "details"}>
       <TrackStatistics name={name} revision={state.keptRevision} active={tab === "details" && state.save === "saved"} />
+      {buildOptions && <section className={styles.section} aria-label="Build options">
+        <h3>Build options</h3>
+        <dl className={styles.rows}>
+          {buildOptionRows(buildOptions).map(([label, value]) => <Row key={label} label={label}>{value}</Row>)}
+          {buildOptions.width != null && <Row label="Corridor each side">±{buildOptions.width} m</Row>}
+        </dl>
+      </section>}
       <section className={styles.section} aria-label="Editor changes"><h3>Editor changes</h3>{notes}</section>
       {chosen?.id && chosen.inspection && <ObjectDetails key={`${name} ${chosen.id}`} name={name} picked={chosen} view={view} state={state} />}
       {chosen?.inspection && <details className={styles.details}><summary>Selected mesh details</summary>

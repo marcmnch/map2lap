@@ -12,11 +12,6 @@ import type {InstallationTarget} from "./installationNotice";
 
 const CACHE_CAPS = [5, 10, 20, 50, 100, 0];     // GB (0: no limit)
 
-interface Cars {
-  cars: {id: string; name: string}[];
-  last: string | null;
-}
-
 function Group({title, children}: {title: string; children: ReactNode}) {
   return <div className={styles.group}><h3 data-testid="settings-group-title">{title}</h3>{children}</div>;
 }
@@ -45,28 +40,6 @@ function Installation({settings: s, release, patch}: {settings: ReturnType<typeo
       </div>
       <p id="ac-status" data-testid="settings-ac-status" className={`small ${s.ac?.ok ? styles.good : styles.fault}`}>{s.ac?.text}</p>
       {s.settings?.ac_ok && <CspSettings key={s.settings.ac_path} path={s.settings.ac_path} patch={patch} />}
-    </Group>
-  );
-}
-
-function Play({settings: s, onCar}: {settings: ReturnType<typeof useSettings>; onCar: () => void}) {
-  const [cars, setCars] = useState<Cars | null>(null);
-
-  useEffect(() => {             // (every installed car's ui_car.json: only when the settings open)
-    let alive = true;
-    get<Cars>("/api/cars").then(r => { if (alive) setCars(r); });
-    return () => { alive = false; };
-  }, []);
-
-  return (
-    <Group title="Play">
-      <div className="label-row"><span>Car</span></div>
-      <select aria-label="Car" value={cars ? s.settings?.car ?? "" : ""}
-              onChange={e => { void s.save({car: e.target.value}).then(onCar); }}>
-        <option value="">{cars?.last ? `Last driven (${cars.last})` : "Last driven"}</option>
-        {cars?.cars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select>
-      <p className="small muted">Default car for Play. You can choose another car for each drive.</p>
     </Group>
   );
 }
@@ -287,7 +260,7 @@ const TABS = [["general", "General"], ["map2lap", "Map2Lap"], ["editor", "Editor
 
 /** Settings: the gear's popup over the page, always the same height (switching its tabs doesn't jump); closed by its ×, a
     click beside it or Esc. Mounted while open; all its tabs stay mounted (what the server counted stays). */
-export function SettingsDialog({settings, release, patch, focusTarget, busy, controls, onControls, onCar, onClose, onReportBug}: {
+export function SettingsDialog({settings, release, patch, focusTarget, busy, controls, onControls, onClose}: {
   settings: ReturnType<typeof useSettings>;
   release: ReturnType<typeof useRelease>;
   patch: ReturnType<typeof useCspStatus>;
@@ -295,8 +268,6 @@ export function SettingsDialog({settings, release, patch, focusTarget, busy, con
   busy: boolean;
   controls: Controls;
   onControls: (c: Controls) => void;
-  onCar: () => void;
-  onReportBug: () => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("general");
@@ -325,21 +296,20 @@ export function SettingsDialog({settings, release, patch, focusTarget, busy, con
           <b id="settings-title">Settings</b>
           <button id="settings-close" data-testid="settings-close" className={styles.close} title="Close" aria-label="Close settings" onClick={onClose}>×</button>
         </div>
-        <nav className={`tabs ${styles.tabs}`} role="tablist">
+        <nav className={styles.tabs} data-active={tab} role="tablist">
           {TABS.map(([id, text]) => (
-            <button key={id} id={`set-${id}`} data-testid={`settings-tab-${id}`} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""}
+            <button key={id} id={`set-${id}`} data-testid={`settings-tab-${id}`} role="tab" aria-selected={tab === id}
                     onClick={() => setTab(id)}>{text}</button>
           ))}
+          <span className={styles.indicator} data-testid="settings-tab-indicator" aria-hidden="true" />
         </nav>
         <div className={styles.tab} role="tabpanel" hidden={tab !== "general"}>
-          <button type="button" className={styles.bugLink} data-testid="settings-report-bug" aria-haspopup="dialog" onClick={onReportBug}>Found a bug?</button>
           <Installation settings={settings} release={release} patch={patch} />
           <BuildSpeed settings={settings} />
           <Storage settings={settings} busy={busy} />
           <Testing settings={settings} />
         </div>
         <div className={styles.tab} role="tabpanel" hidden={tab !== "map2lap"}>
-          <Play settings={settings} onCar={onCar} />
           <Group title="Weather">
             <label className={styles.check}>
               <input type="checkbox" checked={settings.settings?.weather_effects ?? true}

@@ -1,5 +1,5 @@
 // The settings: what is saved reaches the server, storage, updates, the controls.
-import {expect, openSettings, test} from "./fixtures";
+import {centre, expect, openSettings, test} from "./fixtures";
 
 const saved = async (page: import("@playwright/test").Page) => (await page.request.get("/api/settings")).json();
 
@@ -56,13 +56,33 @@ test("Editor settings put build files and view first, with enough room for the g
   await expect(page.getByLabel("Memory limit")).toHaveValue("12");
 });
 
-test("the car is saved", async ({page}) => {
+test("Map2Lap settings no longer choose a car", async ({page}) => {
   await page.goto("/");
   await openSettings(page, "Map2Lap");
-  await page.getByLabel("Car", {exact: true}).selectOption({label: "Test Car"});
-  await expect.poll(async () => (await saved(page)).car).toBe("car_a");
-  await page.getByLabel("Car", {exact: true}).selectOption("");
-  await expect.poll(async () => (await saved(page)).car).toBe(null);
+  const panel = page.getByRole("dialog", {name: "Settings"}).getByRole("tabpanel");
+  await expect(panel.getByRole("heading", {level: 3})).toHaveText(["Weather"]);
+  await expect(panel.getByRole("combobox", {name: "Car"})).toHaveCount(0);
+});
+
+test("the settings tab line slides to the active tab and respects reduced motion", async ({page}) => {
+  await page.goto("/");
+  const railLine = page.getByTestId("nav-indicator");
+  const duration = await railLine.evaluate(line => getComputedStyle(line).transitionDuration);
+  await openSettings(page, "General");
+  const tabs = page.getByRole("dialog", {name: "Settings"}).getByRole("tablist");
+  const line = tabs.getByTestId("settings-tab-indicator");
+  const checkPosition = async (name: string) => {
+    const button = tabs.getByRole("tab", {name, exact: true});
+    await button.click();
+    await expect(button).toHaveAttribute("aria-selected", "true");
+    const target = await centre(button);
+    await expect.poll(async () => Math.abs((await centre(line)).x - target.x)).toBeLessThan(1);
+  };
+  await expect(line).toHaveCSS("transition-duration", duration);
+  await checkPosition("Editor");
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await expect(line).toHaveCSS("transition-duration", "0s");
+  await checkPosition("Map2Lap");
 });
 
 test("the CPU share is saved when let go, its line follows", async ({page}) => {

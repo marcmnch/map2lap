@@ -45,7 +45,7 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
       </div>
       <div className={`${styles.row} ${styles.stitch}`}>
         <div><b className={styles.label}>Auto-Stitch</b><span id="auto-stitch-hint" className={styles.detail}>
-          Smooths bridge and tunnel joins along the route; part of the built road, not editable</span></div>
+          Experimental. Smooths bridge and tunnel joins along the route.</span></div>
         <div className={styles.choice}>
           <span className={!autoStitch ? styles.active : ""}>Off</span>
           <button type="button" role="switch" aria-label="Auto-Stitch" aria-checked={autoStitch} aria-describedby="auto-stitch-hint"

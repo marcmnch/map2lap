@@ -37,6 +37,7 @@ and rendered-image checks live in `ui/e2e/`. Experimental texture-array code in 
 
 The File panel's track picker searches the titles and folder names of installed Built and Edited tracks. The current
 track stays open while typing. A click on a result or Enter confirms the selection.
+The Inspector's Details tab shows the options recorded for that track's build. A dash marks an option missing from an older track.
 
 `app/trackview.py` scans offsets/materials/start points without loading the whole KN5. Mesh/image requests carry its
 revision; changed or partially written files return HTTP 409. Meshes load nearest first, six concurrently, textures twelve.

@@ -1,4 +1,5 @@
 // Numbers and names as the page shows them. Pure.
+import type {BuildOptions} from "./types";
 
 export function slug(s: string) {
   return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
@@ -26,6 +27,18 @@ export function fmtDate(unix: number | null) {
 export function fmtSize(t: {area_m: [number, number] | null; length_m: number}) {
   return t.area_m ? `${(t.area_m[0] / 1000).toFixed(1)} × ${(t.area_m[1] / 1000).toFixed(1)} km`
                   : `${(t.length_m / 1000).toFixed(2)} km`;
+}
+
+export function buildOptionRows(options: Partial<BuildOptions>) {
+  const {terrain_cell_m: grid, ground_quality: textures, parked_cars: cars, auto_stitch: stitch, tree_spacing_m: spacing} = options;
+  const onOff = (value?: boolean) => value === undefined ? "—" : value ? "On" : "Off";
+  return [
+    ["Terrain grid", grid === undefined ? "—" : `${grid} m`],
+    ["Ground textures", textures?.toUpperCase() ?? "—"],
+    ["Parked cars", onOff(cars)],
+    ["Auto-Stitch", onOff(stitch)],
+    ["Tree spacing", spacing === undefined ? "—" : spacing === 0 ? "Original" : `Min. ${spacing} m`],
+  ] as const;
 }
 
 export const fmtLatLon = (lat: number, lon: number) => `${lat.toFixed(5)}, ${lon.toFixed(5)}`;

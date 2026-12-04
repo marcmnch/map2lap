@@ -1,5 +1,5 @@
 import {useId, type ReactNode} from "react";
-import {fmtBytes, fmtDate, fmtLap, fmtSize, fmtTime} from "../format";
+import {buildOptionRows, fmtBytes, fmtDate, fmtLap, fmtSize, fmtTime} from "../format";
 import {MAX_KM, type Selection} from "../hooks/useNewTrack";
 import type {BestLap, BuildOptions, BuildStatus, Mode, Tab, Track, TrackGroup} from "../types";
 import {CodeField} from "./CodeField";
@@ -45,11 +45,7 @@ const big = (title: ReactNode, note: ReactNode) => (
 
 function OptionsSummary({options}: {options: BuildOptions}) {
   return <dl className={styles.stats}>
-    <Stat label="Terrain grid" value={`${options.terrain_cell_m} m`} />
-    <Stat label="Ground textures" value={options.ground_quality.toUpperCase()} />
-    <Stat label="Parked cars" value={options.parked_cars ? "On" : "Off"} />
-    <Stat label="Auto-Stitch" value={options.auto_stitch ? "On" : "Off"} />
-    <Stat label="Tree spacing" value={options.tree_spacing_m ? `Min. ${options.tree_spacing_m} m` : "Original"} />
+    {buildOptionRows(options).map(([label, value]) => <Stat key={label} label={label} value={value} />)}
   </dl>;
 }
 
