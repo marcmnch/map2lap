@@ -12,7 +12,7 @@ import mapcells
 import mapgeom
 import roadmesh
 
-from .style import BUILT, EDGE_DECAL, GUTTER, SIDEWALK, SIMPLIFY_Z_M, log, look_of, terrain_surface
+from .style import BUILT, EDGE_DECAL, GUTTER, ROADS_IN_GROUND, SIDEWALK, SIMPLIFY_Z_M, log, look_of, terrain_surface
 from .specs import road_specs
 from .levels import PORTAL_EXTEND_MAX_M, gallery_parts, ground_parts, tunnel_parts, tunnel_specs
 from .tiles import _along, _chunk, split
@@ -1475,15 +1475,14 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True, median_seams=None)
             if not np.isfinite(z).all():
                 continue
             pts = np.c_[xy, z]
-            for look, w, line in [(look_of(spec), spec.width, pts)] + [
-                    (lk, w2, ln) for lk, w2, ln in extras(spec, pts, lon)
-                    if lk["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"])]:
+            # The graded ground already carries the open road's material and grip.
+            lines = [] if ROADS_IN_GROUND or (terrain_paint and terrain_surface(spec)) else [(look_of(spec), spec.width, pts)]
+            lines.extend((look, w, line) for look, w, line in extras(spec, pts, lon)
+                         if look["m"] not in (SIDEWALK["m"], GUTTER["m"], EDGE_DECAL["m"]))
+            for look, w, line in lines:
                 for piece in clip_polyline(line, *exact):
                     for c in split(densify(simplify(piece))):
                         if len(c) >= 2:
-                            # on the ground as any road (the grading lays the ground at its floor, Grader._open_tunnels:
-                            # at the floor's own heights the ground graded from the grader's profile covered it
-                            # outside 97th Street's arch)
                             out.append(_chunk(look, w, c))
     parts = [p for p in tunnels.parts(cells, exact) if np.isfinite(p[3]).all()]
     banks = [_tunnel_bank(tunnels, xy, fid) for fid, _, xy, _, _ in parts]

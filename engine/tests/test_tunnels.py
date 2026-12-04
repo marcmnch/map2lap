@@ -3,6 +3,7 @@ terrain block's holes at the portals."""
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -188,8 +189,8 @@ class Mesh(unittest.TestCase):
 
 class OpenUnderpass(unittest.TestCase):
     def chunks(self, elev):
-        from test_roads import features, FRAME, M_LAT
-        f = features([[(-100, 0), (100, 0)]], ["residential"], flags=[(0, "is_tunnel")])
+        from test_roads import features, FRAME
+        f = features([[(-100, 0), (100, 0)]], ["primary"], flags=[(0, "is_tunnel")])
         tp = roads.TunnelProfiles(FRAME, lambda key: f, elev)
         return roads._tunnel_chunks(tp, [f], (-128.0, -128.0, 128.0, 128.0))
 
@@ -198,7 +199,10 @@ class OpenUnderpass(unittest.TestCase):
         ch = self.chunks(lambda la, lo: np.full(np.shape(la), 10.0))
         self.assertTrue(ch)
         self.assertFalse(any(c.get("tunnel") for c in ch), "no tube or portals")
-        self.assertTrue(any(c["m"] == roads.LOOK["paved"]["m"] for c in ch), "the road on the ground")
+        self.assertFalse(any(c["m"] == roads.LOOK["paved"]["m"] for c in ch), "the ground already carries asphalt")
+        with patch.object(roads, "ROADS_IN_GROUND", False):
+            ch = self.chunks(lambda la, lo: np.full(np.shape(la), 10.0))
+        self.assertTrue(any(c["m"] == roads.LOOK["paved"]["m"] for c in ch), "the separate asphalt ribbon")
 
     def test_under_a_hill_keeps_its_tube(self):
         from test_roads import LON, M_LON
@@ -239,7 +243,11 @@ class GalleryTest(unittest.TestCase):
         tp = roads.TunnelProfiles(FRAME, lambda key: f, self.hill)
         ch = roads._tunnel_chunks(tp, [f], box)
         self.assertFalse(any(c.get("tunnel") for c in ch), "no tube, portals or holes")
-        self.assertTrue(ch, "the road drawn at its floor")
+        self.assertTrue(ch, "markings at the floor")
+        self.assertFalse(any(c["m"] == roads.LOOK["paved"]["m"] for c in ch))
+        with patch.object(roads, "ROADS_IN_GROUND", False):
+            separate = roads._tunnel_chunks(tp, [f], box)
+        self.assertTrue(any(c["m"] == roads.LOOK["paved"]["m"] for c in separate))
         g = roads.tile_galleries(FRAME, tp, [f], self.hill, box)
         self.assertTrue(g, "the roof over the covered section")
         z = np.concatenate([q["pts"][:, 2] for q in g])
