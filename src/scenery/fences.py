@@ -251,27 +251,23 @@ def _tags(attrs, i):
     return v if isinstance(v, dict) else {}
 
 
-def _roads(frame, md, tx, ty, urban, widths):
+def _roads(frame, md, tx, ty, urban, widths, open_tunnels=None):
     """(segments (m, 4) ENU, half widths (m,), wild (m,): a motorway/trunk) of the carriageways near the tile."""
-    segs, hws, wild, seen = [], [], [], set()
-    for key in roadsmod.cells_of_tile(frame, tx, ty, REACH_M + 20.0):
-        f = md.cell(key, layers=("roads",), kind="demand").layers.get("roads")
-        if f is None or len(f) == 0:
-            continue
-        specs = roadsmod.road_specs(f, urban, widths)
-        for i in range(len(f)):
-            sp, fid = specs[i], str(f.ids[i])
-            if sp is None or fid in seen:
-                continue
-            seen.add(fid)
-            for ring in list(roadsmod.ground_parts(f, i)) + list(roadsmod.bridge_parts(f, i)):
-                e, n = mapgeom.enu_xy(f, frame, ring)
-                if len(e) < 2:
-                    continue
-                e, n = np.asarray(e, float), np.asarray(n, float)
-                segs.append(np.stack([e[:-1], n[:-1], e[1:], n[1:]], 1))
-                hws.append(np.full(len(e) - 1, sp.width / 2))
-                wild.append(np.full(len(e) - 1, sp.cls in WILD_ROADS))
+    segs, hws, wild = [], [], []
+    margin = REACH_M + 20.0
+    keys = roadsmod.cells_of_tile(frame, tx, ty, margin)
+    cells = (md.cell(key, layers=("roads",), kind="demand").layers.get("roads") for key in keys)
+    opened = ()
+    if open_tunnels is not None:
+        x0, y0, x1, y1 = roadsmod.tile_bbox(tx, ty)
+        east = np.array([x0 - margin, x1 + margin, x0 - margin, x1 + margin])
+        north = np.array([y0 - margin, y0 - margin, y1 + margin, y1 + margin])
+        lat, lon, _ = frame.enu_to_geodetic(east, north, np.zeros(4))
+        opened = open_tunnels(lat, lon)
+    for spec, xy in roadsmod.outdoor_carriageways(frame, cells, urban, widths, opened):
+        segs.append(np.column_stack((xy[:-1], xy[1:])))
+        hws.append(np.full(len(xy) - 1, spec.width / 2))
+        wild.append(np.full(len(xy) - 1, spec.cls in WILD_ROADS))
     if not segs:
         return np.zeros((0, 4)), np.zeros(0), np.zeros(0, bool)
     return np.concatenate(segs), np.concatenate(hws), np.concatenate(wild)
@@ -319,9 +315,9 @@ def _kind(cls, tags, ground, wild, fid):
     return kind, None
 
 
-def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None):
+def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_tunnels=None):
     """(visible mesh, collision mesh) of the tile's fences, walls and hedges, each None when there are none; elev(lat,
-    lon): the visible ground's height."""
+    lon): the visible ground's height; open_tunnels(lat, lon): the grader's solved open sections near the tile."""
     x0, y0, x1, y1 = roadsmod.tile_bbox(tx, ty)
     lines, gates, seen = [], [], set()
     for key in roadsmod.cells_of_tile(frame, tx, ty, 10.0):
@@ -349,7 +345,7 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None):
                         lines.append((c, fid, _tags(f.attrs, i), r))
     if not lines:
         return None, None
-    segs, hws, wild = _roads(frame, md, tx, ty, urban, widths)
+    segs, hws, wild = _roads(frame, md, tx, ty, urban, widths, open_tunnels)
     mats = groundcover.materials(frame, md, tx, ty, CELL_M)
     gates = np.asarray(gates, float).reshape(-1, 2)
     deco, col = Builder(), Builder()

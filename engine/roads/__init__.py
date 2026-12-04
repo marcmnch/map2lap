@@ -82,7 +82,7 @@ from .walls import WALL_DECK_MARGIN_M, _on_carriageways, _under_decks, _wall_run
 from .build import (
     SOUND_BRIDGE, SOUND_EXTEND_M, SOUND_GARAGE, SOUND_PORTAL, SOUND_PORTAL_IN_M, SOUND_PORTAL_UP, SOUND_POWER_PLANT,
     SOUND_REFINERY, SOUND_TUNNEL, SOUND_TUNNEL_OPEN, SOUND_UNDER_M, _going_on, _on_box, build_tile, collider_boxes,
-    shape_files, sound_boxes, tile_galleries, write_tile
+    outdoor_carriageways, shape_files, sound_boxes, tile_galleries, write_tile
 )
 
 

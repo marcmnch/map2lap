@@ -15,7 +15,7 @@ from .style import (
 )
 from .tags import _rule_value
 from .specs import is_ring, road_specs
-from .levels import bridge_specs, ground_parts
+from .levels import bridge_parts, bridge_specs, ground_parts
 from .tiles import _along, _chunk, box_owns, lane_layout, lane_tags, split, tile_bbox
 from .walks import (
     _on_level, clip_polyline, cut_outside, densify, drape_walks, extras, has_sidewalks, join_walk_ends, offset_polyline,
@@ -29,6 +29,27 @@ from .walls import _off_wall_tops, cliff_rows, retaining_walls
 
 CUT_MARGIN = 0.5                # m: a sidewalk / line stops this far outside a crossing road's carriageway
 COVER_MARGIN_M = 30.0   # m past the tile: the ground carriageways a deck's parapet is tested against (build_tile cover_out)
+
+
+def outdoor_carriageways(frame, cells, urban=None, widths=None, opened=()):
+    """Yield (Spec, centreline (k, 2) in frame metres) of ground, bridge and solved open tunnel parts."""
+    seen = set()
+    for feats in cells:
+        if feats is None or len(feats) == 0:
+            continue
+        for i, spec in enumerate(road_specs(feats, urban, widths)):
+            fid = str(feats.ids[i])
+            if spec is None or fid in seen:
+                continue
+            seen.add(fid)
+            rings = (*ground_parts(feats, i, urban, widths), *bridge_parts(feats, i))
+            for ring in rings:
+                if len(ring) >= 2:
+                    yield spec, np.column_stack(mapgeom.enu_xy(feats, frame, ring))
+    for lat, lon, spec in opened:
+        if len(lat) >= 2:
+            e, n, _ = frame.geodetic_to_enu(lat, lon, np.zeros(len(lat)))
+            yield spec, np.column_stack((e, n))
 
 
 def _on_box(p, box, eps=1e-6):

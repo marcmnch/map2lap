@@ -1108,8 +1108,9 @@ def _scenery_tile(tx, ty, part_path):
             log(f"Road signs, tile {tx},{ty}: {type(e).__name__}: {e}")
     try:                        # fences, walls and hedges from OSM (fences.py), standing on our ground
         marks = []
+        grader = _ctx["g"]
         deco, col = fences.build(frame, blockworker._s.md, tx, ty, elev, blockworker._s.surface.urban,
-                                 blockworker._s.widths, marks)
+                                 blockworker._s.widths, marks, open_tunnels=grader.open_tunnels if grader else None)
         of_deco, of_col = _marked_in_two(obj.listed, "fence", marks, deco, col)
         for name, mesh, vertex in ((f"nocol_fence_{tx}_{ty}", deco, of_deco), (f"1WALL_fencecol_{tx}_{ty}", col, of_col)):
             if mesh is not None:
