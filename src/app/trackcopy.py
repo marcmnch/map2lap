@@ -130,7 +130,7 @@ def tidy(ac):
 def save(ac, name, copy_to=None, title=None, revision=None, may_start=lambda: None):
     """The track name as the Editor shows it, its draft applied to its source: {"name", "title", "left_out"}. In its place, or (copy_to:
     a folder name not in use) as a new track beside it, which takes the draft along (the track's own goes back to its recipe). title:
-    the new one's (None: as it is). revision: the draft's revision the page saved;
+    the requested display title (None: the current title, with _edit on in-place saves). revision: the draft's revision the page saved;
     another one on disk is refused, so what is written is what the page shows. may_start: raises Refused while a build runs (the
     server's), asked with this module's lock held. Refused: nothing to do, the draft or the kn5 changed, the disk is too full, or the
     file is in use. Busy: another one is being saved. Nothing is left behind when it fails."""
@@ -258,7 +258,10 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
         path = tracksource.kn5_of(source)
     info, new = mytracks.load(folder), copy_to or name
     kind = mytracks._kind(info)
-    title = title or info["title"]
+    if not title:
+        title = info["title"]
+        if not copy_to and not title.endswith("_edit"):
+            title += "_edit"
     temporary, target = (os.path.join(os.path.dirname(folder), prefix + new) for prefix in (TEMPORARY, ""))
     if copy_to and os.path.exists(target):
         raise Refused(f"A track called {copy_to} is there already")

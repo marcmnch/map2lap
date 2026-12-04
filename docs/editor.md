@@ -75,6 +75,8 @@ recipe when no draft exists; a new build and deleting the track drop them, Save 
 `app/trackcopy.py` stages a complete track in a hidden folder, applies the draft to the retained source, writes/validates
 the replacement KN5, object list and recipe, then swaps it into place. Placement precedes height changes. Repeated Saves
 never add a deformation twice. Save refuses while AC holds the KN5; unchanged data is reused where possible.
+An in-place Save adds `_edit` once to the title shown in Map2Lap and Assetto Corsa. The track ID stays the same and
+continues to identify its draft and Undo/Redo history.
 
 The first in-place Save on one disk retains the old file as a hardlink, undone on failure; Save as a new track needs a true
 source copy because the original remains installed. `trackview.served` uses this source while the recipe matches, allowing

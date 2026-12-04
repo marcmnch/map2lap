@@ -112,6 +112,7 @@ test("Save: asked once, then written at once; the trees AC gets are without the 
   await expect(page.locator("#save-name")).toHaveValue("Alpha Test");
   await page.locator("#save-dialog").getByRole("button", {name: "Overwrite"}).click();
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved \d/);
+  await expect(page.locator('#edit-track option[value="alpha"]')).toHaveText("Alpha Test_edit");
   await expect(page.locator("#edit-save")).toBeDisabled();       // (saved: nothing more to save)
   expect((await treeCount(page))).toBe(trees - 1);
   expect((await picture(page)).equals(preview)).toBe(true);
@@ -139,6 +140,7 @@ test("Save: asked once, then written at once; the trees AC gets are without the 
   await deleteTree(page);
   await page.keyboard.press("Control+s");       // (Ctrl+S: Save)
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved \d/);
+  await expect(page.locator('#edit-track option[value="alpha"]')).toHaveText("Alpha Test_edit");
   expect((await treeCount(page))).toBe(trees - 1);
 });
 
@@ -323,13 +325,13 @@ test("Edited offers editing and Play without build controls; no build replaces i
   await deleteTree(page);
   await saveTrack(page);
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved \d/);
-  await expect(page.locator('#edit-track optgroup[label="Edited"] option')).toHaveText(["Alpha Test"]);
+  await expect(page.locator('#edit-track optgroup[label="Edited"] option')).toHaveText(["Alpha Test_edit"]);
   await Promise.all([page.waitForResponse("**/api/tracks"), page.getByTestId("nav-my-tracks").click()]);
   const alpha = page.locator("#pane-mine button", {hasText: "Alpha Test"});
   await expect(alpha).toHaveCount(0);
   await button(page, "Edited").click();
   await expect(alpha).toHaveAttribute('aria-pressed', 'true');
-  await expect(card(page)).toContainText('Alpha Test');
+  await expect(card(page)).toContainText('Alpha Test_edit');
   await page.reload();
   await expect(alpha).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page)).toContainText("then edited");
@@ -348,7 +350,10 @@ test("Edited offers editing and Play without build controls; no build replaces i
   await page.locator("#go").click();
   await expect(page.locator("#edit-track")).toHaveValue("alpha");
   await expect(page.locator("#edit-status")).toHaveText(/\d+ parts loaded/);
-
+  await page.getByRole("button", {name: /Undo/}).click();
+  await expect(page.locator("#edit-count")).toHaveCount(0);
+  await page.getByRole("button", {name: /Redo/}).click();
+  await expect(page.locator("#edit-count")).toHaveText("1 object deleted");
 });
 
 test("a track with unsaved changes stays under Built, and warns before a build", async ({page}) => {

@@ -420,7 +420,9 @@ class SaveTest(Base):
     def test_overwritten_in_place_the_editor_shows_the_unchanged_source_with_every_object(self):
         self.edits(["t_0_0#1"])
         made = trackcopy.save(self.ac, "t")
-        self.assertEqual(("t", "Tee"), (made["name"], made["title"]))
+        self.assertEqual(("t", "Tee_edit"), (made["name"], made["title"]))
+        self.assertEqual("Tee_edit", mytracks.load(self.root)["title"])
+        self.assertEqual("Tee_edit", json.loads(Path(self.root, "ui", "ui_track.json").read_text(encoding="utf-8"))["name"])
         self.assertEqual(["t"], os.listdir(os.path.join(self.ac, "content", "tracks")))
         self.assertEqual({10.0, 12.0}, self.cars())                     # (AC drives it without the car)
         path, source = trackview.served(self.ac, "t")
@@ -435,7 +437,7 @@ class SaveTest(Base):
         self.edits(["t_0_0#1"])
         trackcopy.save(self.ac, "t")
         self.edits([])
-        trackcopy.save(self.ac, "t")
+        self.assertEqual("Tee_edit", trackcopy.save(self.ac, "t")["title"])
         self.assertEqual({10.0, 11.0, 12.0}, self.cars())
         self.edits(["t_0_0#0"])
         trackcopy.save(self.ac, "t")
@@ -764,7 +766,7 @@ class SaveTest(Base):
             chain.reset_mock()
             trackcopy.save(self.ac, "t")
             for into_ac in (lambda: generator.build([(1, 2), (3, 4)], 100, "T"), lambda: generator.finish_obj("t")):
-                with self.assertRaisesRegex(RuntimeError, "saved in the Editor as “Tee”"):
+                with self.assertRaisesRegex(RuntimeError, "saved in the Editor as “Tee_edit”"):
                     into_ac()
             chain.assert_not_called()
             self.assertEqual("built", generator.build([(1, 2), (3, 4)], 100, "t", upto="obj"))      # (nothing goes into AC)
@@ -796,6 +798,7 @@ class SaveTest(Base):
                 trackcopy.save(self.ac, "t")
         self.assertIn("close Assetto Corsa", str(refused.exception))
         self.assertEqual(before, objectlist.state_of(self.kn5))
+        self.assertEqual("Tee", mytracks.load(self.root)["title"])
         self.assertEqual(["t"], os.listdir(os.path.join(self.ac, "content", "tracks")))
         self.assertEqual(1, len(trackedits.load(self.ac, "t")["deleted"]))      # (the draft stays for another try)
         self.assertEqual({"t_0_0#0"}, {d["id"] for d in trackedits.load(self.ac, "t")["deleted"]})
