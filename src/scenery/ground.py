@@ -7,7 +7,8 @@ As in BeamNG.Earth:
 - Surface per terrain cell (surface.classify + surface.paint_roads + paint_lots): asphalt, cobbles, gravel, grass ...
   Here it decides the AC object name (1ROAD / 1GRAVEL / 1GRASS), so grip and sound.
 - Looks: one texture per tile (TEX_PX): comic ground (groundcover) with the roads on top in BeamNG.Earth's road shapes
-  and widths (surface._road_segments, earthfast.paint_lines; anti-aliased).
+  and widths (surface._road_segments, earthfast.paint_lines; anti-aliased). With BNE_AERIAL, a German state
+  orthophoto replaces that colour where it was downloaded (dop_de.cover); a miss keeps this drawing.
 
 Unlike BeamNG.Earth: the mapped paths (PATHS), which it leaves out, are painted in under the roads.
 
@@ -358,6 +359,21 @@ def terrain_mesh(frame, aid, tx, ty, g, dem, zoom, depth, md, walls, log):
     return p, faces, owners, lift, keep
 
 
+def _aerial(img, frame, x0, y0, out_tex, log):
+    """img with the real orthophoto where BNE_AERIAL downloaded one (dop_de). A miss keeps img."""
+    if os.environ.get("BNE_AERIAL") != "1":
+        return img
+    cache = getattr(blockworker._s, "cache_dir", None)
+    if not cache:
+        return img
+    try:
+        import dop_de
+        return dop_de.cover(img, frame, x0, y0, TILE, cache, out_tex + ".aerial.json")
+    except Exception as error:
+        log(f"Aerial imagery failed, drawn ground kept: {error}")
+        return img
+
+
 def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=(), paint_rows=(), approach_strips=None):
     """Terrain of tile (tx, ty): (ENU vertices, UV, triangles by AC prefix,
     texture file). Vertices start with the lattice, then wall cuts and tunnel
@@ -556,5 +572,7 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
             _paint_looks(img, np.ascontiguousarray(segs, np.float64), np.ascontiguousarray(hws, np.float64),
                          np.ascontiguousarray(look, np.uint8), wx, wy, sp, gc_dir, worn=True, paint=paint, dry=dry, t=t,
                          cuts=cuts)
+    # The photo is the real asphalt, paint and ground. Lane ribbons, decks and physics stay as drawn.
+    img = _aerial(img, frame, x0, y0, out_tex, log)
     Image.fromarray(phased(np.clip(img, 0, 255).astype(np.uint8), (tx, ty))).save(out_tex, quality=88)
     return P, UV, groups, out_tex

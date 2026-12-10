@@ -8,7 +8,7 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
   corridor?: {width: number; onWidth: (width: number) => void};
 }) {
   const {terrain_cell_m: terrainCell, parked_cars: parkedCars, tree_spacing_m: treeSpacing, ground_quality: groundQuality,
-         auto_stitch: autoStitch} = options;
+         auto_stitch: autoStitch, aerial} = options;
   return (
     <section className={styles.panel} data-testid="build-options" aria-labelledby="build-options-title">
       <h2 id="build-options-title" data-testid="build-options-title" className={styles.title}>Build options</h2>
@@ -32,6 +32,16 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
                   aria-describedby="ground-quality-hint" disabled={disabled} className={styles.toggle}
                   onClick={() => onOptions({ground_quality: groundQuality === "sd" ? "hd" : "sd"})}><span /></button>
           <span className={groundQuality === "hd" ? styles.active : ""}>HD</span>
+        </div>
+      </div>
+      <div className={`${styles.row} ${styles.aerial}`}>
+        <div><b className={styles.label}>Aerial photos</b><span id="aerial-hint" className={styles.detail}>
+          Germany: official orthophotos on the road and nearby ground. Elsewhere, or if a download fails, the drawn ground stays.</span></div>
+        <div className={styles.choice}>
+          <span className={!aerial ? styles.active : ""}>Off</span>
+          <button type="button" role="switch" aria-label="Aerial photos" aria-checked={aerial} aria-describedby="aerial-hint"
+                  disabled={disabled} className={styles.toggle} onClick={() => onOptions({aerial: !aerial})}><span /></button>
+          <span className={aerial ? styles.active : ""}>On</span>
         </div>
       </div>
       <div className={`${styles.row} ${styles.cars}`}>

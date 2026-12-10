@@ -1,0 +1,182 @@
+{
+  "checked": "2026-12-10",
+  "note": "Each service answered a WMS 1.3.0 GetMap (EPSG:3857, JPEG) for a point in that state. The nationwide BKG DOP20 service is not listed: it needs a licence agreement. Services are tried in this order; the first one with pixels wins. City-states come before the Land around them.",
+  "services": [
+    {
+      "id": "de_be",
+      "state": "Berlin",
+      "endpoint": "https://gdi.berlin.de/services/wms/truedop_2024",
+      "layer": "truedop_2024",
+      "resolution_m": 0.2,
+      "license": "dl-de/zero-2.0",
+      "attribution": "Geoportal Berlin TrueDOP 2024 (dl-de/zero-2.0)",
+      "bounds": [52.316438, 13.047582, 52.685406, 13.767418]
+    },
+    {
+      "id": "de_hh",
+      "state": "Hamburg",
+      "endpoint": "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt",
+      "layer": "dop_zeitreihe_unbelaubt",
+      "time": "2025",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), dl-de/by-2-0 (Daten geändert)",
+      "bounds": [53.385582, 9.721766, 53.750431, 10.349556],
+      "note": "TIME=2025 is the open leaf-off year. The same time series also offers 2023, which the service credits to Maxar under a closed licence; that year is not requested."
+    },
+    {
+      "id": "de_hb",
+      "state": "Bremen",
+      "endpoint": "https://geodienste.bremen.de/wms_dop20_2023",
+      "layer": "DOP20_2023_HB",
+      "resolution_m": 0.2,
+      "license": "CC BY",
+      "attribution": "© Landesamt GeoInformation Bremen, CC BY (Daten geändert)",
+      "bounds": [53.006162, 8.459819, 53.232026, 9.013903]
+    },
+    {
+      "id": "de_hbh",
+      "state": "Bremen",
+      "endpoint": "https://geodienste.bremen.de/wms_dop20_2023",
+      "layer": "DOP20_2023_BHV",
+      "resolution_m": 0.2,
+      "license": "CC BY",
+      "attribution": "© Landesamt GeoInformation Bremen, CC BY (Daten geändert)",
+      "bounds": [53.468364, 8.478513, 53.612829, 8.661046]
+    },
+    {
+      "id": "de_sl",
+      "state": "Saarland",
+      "endpoint": "https://geoportal.saarland.de/freewms/dop2020",
+      "layer": "sl_dop2020",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© GeoBasis-DE/LVGL-SL, dl-de/by-2-0 (Daten geändert)",
+      "bounds": [49.082884, 6.340597, 49.659757, 7.438171]
+    },
+    {
+      "id": "de_nw",
+      "state": "North Rhine-Westphalia",
+      "endpoint": "https://www.wms.nrw.de/geobasis/wms_nw_dop",
+      "layer": "nw_dop_rgb",
+      "resolution_m": 0.1,
+      "license": "dl-de/zero-2.0",
+      "attribution": "© GeoBasis-DE/NRW (dl-de/zero-2.0)",
+      "bounds": [50.32, 5.86, 52.53, 9.46],
+      "note": "Published at 10 cm. A 256 m tile at that zoom needs more than 81 Web-Mercator tiles, so the bake uses zoom 19 (about 20 cm at 50°N)."
+    },
+    {
+      "id": "de_he",
+      "state": "Hesse",
+      "endpoint": "https://www.gds-srv.hessen.de/cgi-bin/lika-services/ogc-free-images.ows",
+      "layer": "he_dop20_rgb",
+      "resolution_m": 0.2,
+      "license": "HVGG §18",
+      "attribution": "© Hessische Verwaltung für Bodenmanagement und Geoinformation (Daten geändert)",
+      "bounds": [49.39, 7.77, 51.66, 10.24]
+    },
+    {
+      "id": "de_rp",
+      "state": "Rhineland-Palatinate",
+      "endpoint": "https://geo4.service24.rlp.de/wms/rp_dop20.fcgi",
+      "layer": "rp_dop20",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© GeoBasis-DE/LVermGeoRP, dl-de/by-2-0 (Daten geändert)",
+      "bounds": [48.97, 6.11, 50.94, 8.51]
+    },
+    {
+      "id": "de_bw",
+      "state": "Baden-Württemberg",
+      "endpoint": "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C",
+      "layer": "IMAGES_DOP_20_RGB",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© LGL-BW, dl-de/by-2-0 (Daten geändert)",
+      "bounds": [47.53, 7.51, 49.79, 10.50]
+    },
+    {
+      "id": "de_by",
+      "state": "Bavaria",
+      "endpoint": "https://geoservices.bayern.de/od/wms/dop/v1/dop20",
+      "layer": "by_dop20c",
+      "resolution_m": 0.2,
+      "license": "CC BY 4.0",
+      "attribution": "© Landesamt für Digitalisierung, Breitband und Vermessung Bayern, CC BY 4.0 (Daten geändert)",
+      "bounds": [47.27, 8.97, 50.57, 13.84]
+    },
+    {
+      "id": "de_ni",
+      "state": "Lower Saxony",
+      "endpoint": "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms",
+      "layer": "ni_dop20",
+      "resolution_m": 0.2,
+      "license": "CC BY 4.0",
+      "attribution": "© LGLN, CC BY 4.0 (Daten geändert)",
+      "bounds": [51.29, 6.65, 53.90, 11.60]
+    },
+    {
+      "id": "de_sh",
+      "state": "Schleswig-Holstein",
+      "endpoint": "https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD",
+      "layer": "sh_dop20_rgb",
+      "resolution_m": 0.2,
+      "license": "CC BY 4.0",
+      "attribution": "© GeoBasis-DE/LVermGeo SH, CC BY 4.0 (Daten geändert)",
+      "bounds": [53.36, 7.87, 55.06, 11.31]
+    },
+    {
+      "id": "de_mv",
+      "state": "Mecklenburg-Vorpommern",
+      "endpoint": "https://www.geodaten-mv.de/dienste/adv_dop",
+      "layer": "mv_dop",
+      "resolution_m": 0.2,
+      "license": "CC BY 4.0",
+      "attribution": "© GeoBasis-DE/M-V, CC BY 4.0 (Daten geändert)",
+      "bounds": [53.11, 10.59, 54.74, 14.41]
+    },
+    {
+      "id": "de_st",
+      "state": "Saxony-Anhalt",
+      "endpoint": "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest",
+      "layer": "lsa_lvermgeo_dop20_2",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© GeoBasis-DE/LVermGeo ST, dl-de/by-2-0 (Daten geändert)",
+      "bounds": [50.892719, 10.509230, 53.076941, 13.323255],
+      "note": "The WMS capabilities name this the OpenData DOP20 and do not repeat the licence line. Sachsen-Anhalt publishes its open geodata under dl-de/by-2.0."
+    },
+    {
+      "id": "de_sn",
+      "state": "Saxony",
+      "endpoint": "https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest",
+      "layer": "sn_dop_020",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© GeoBasis-DE/GeoSN, dl-de/by-2-0 (Daten geändert)",
+      "bounds": [50.17, 11.87, 51.69, 15.04]
+    },
+    {
+      "id": "de_th",
+      "state": "Thuringia",
+      "endpoint": "https://www.geoproxy.geoportal-th.de/geoproxy/services",
+      "layer": "th_dop",
+      "resolution_m": 0.2,
+      "license": "CC BY 4.0",
+      "attribution": "© GDI-Th, CC BY 4.0 (Daten geändert)",
+      "bounds": [50.154427, 9.854840, 51.663670, 12.711884],
+      "note": "Layer th_dop (title DOP Farbe). The separate layer th_dop200rgb is the 2 m photo and is not used. A GetMap at about 16 cm/px was as sharp as Saarland's DOP20."
+    },
+    {
+      "id": "de_bb",
+      "state": "Brandenburg",
+      "endpoint": "https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms",
+      "layer": "bebb_dop20c",
+      "resolution_m": 0.2,
+      "license": "dl-de/by-2.0",
+      "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0; © Geoportal Berlin, dl-de/by-2-0 (Daten geändert)",
+      "bounds": [51.263517, 11.152769, 53.610049, 15.009069],
+      "note": "One layer covers Brandenburg and Berlin. Berlin's own TrueDOP is tried first. This credit names both, as the publisher asks whenever the layer's Berlin pixels are used."
+    }
+  ]
+}

@@ -100,18 +100,20 @@ def build_log(name, clean):
 
 
 def run_build(args, name, clean, started, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
-              auto_stitch=False):
+              auto_stitch=False, aerial=False):
     model = Path(settings.ac_path(), "content", "tracks", name, name + ".kn5")
     with ailanejobs.changing(model, drain=True):
-        _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch)
+        _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch,
+                   aerial)
 
 
-def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch):
+def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch,
+               aerial):
     code, result, keep, pid = None, None, None, None
     try:
         keep = build_log(name, clean)
         options = {"terrain_cell_m": terrain_cell_m, "parked_cars": parked_cars, "tree_spacing_m": tree_spacing_m, "ground_quality": ground_quality,
-                   "auto_stitch": auto_stitch}
+                   "auto_stitch": auto_stitch, "aerial": aerial}
         p = subprocess.Popen([named.exe("build"), "-u", os.path.join(SRC, "generator.py"), "--result", *args], cwd=ROOT,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                              errors="replace", env={**named.child_env(), "PYTHONIOENCODING": "utf-8",
@@ -243,7 +245,7 @@ def saved_in_editor(name):
 
 
 def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
-                kind="route", *, circuit_source=None, ai_source=None, auto_stitch=False):
+                kind="route", *, circuit_source=None, ai_source=None, auto_stitch=False, aerial=False):
     """Start a build (new and rebuild); returns (HTTP code, response)."""
     if not settings.is_ac(settings.ac_path()):
         return 400, {"error": "Assetto Corsa folder not found: set it in Settings"}
@@ -252,7 +254,7 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
     try:
         options = buildoptions.checked({"terrain_cell_m": terrain_cell_m, "parked_cars": parked_cars,
                                         "tree_spacing_m": tree_spacing_m, "ground_quality": ground_quality,
-                                        "auto_stitch": auto_stitch})
+                                        "auto_stitch": auto_stitch, "aerial": aerial})
     except ValueError as e:
         return 400, {"error": str(e)}
     s = settings.load()
@@ -289,7 +291,7 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
         started = job["started"]
     threading.Thread(target=run_build, args=(args, name, clean, started, options["terrain_cell_m"],
                                            options["parked_cars"], options["tree_spacing_m"], options["ground_quality"]),
-                     kwargs={"auto_stitch": options["auto_stitch"]}, daemon=True).start()
+                     kwargs={"auto_stitch": options["auto_stitch"], "aerial": options["aerial"]}, daemon=True).start()
     return 200, {"ok": True}
 
 
@@ -1369,7 +1371,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(*start_build(name, body.get("title") or name, [tuple(p) for p in body.get("points") or []],
                                         body.get("width", 100), body.get("area"), body.get("terrain_cell_m", 2),
                                         body.get("parked_cars", True), body.get("tree_spacing_m", 0),
-                                        body.get("ground_quality", "sd"), auto_stitch=body.get("auto_stitch", False), **mode))
+                                        body.get("ground_quality", "sd"), auto_stitch=body.get("auto_stitch", False),
+                                        aerial=body.get("aerial", False), **mode))
             elif self.path == "/api/rebuild":           # a track from "My tracks" with its settings,
                 name = generator.slug(body.get("name") or "")      # replaced or (copy) as a new one next to it
                 info = mytracks.load(os.path.join(settings.ac_path(), "content", "tracks", name))
@@ -1387,7 +1390,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                         body.get("parked_cars", info.get("parked_cars", True)),
                                         body.get("tree_spacing_m", info.get("tree_spacing_m", 0)),
                                         body.get("ground_quality", info.get("ground_quality", "sd")),
-                                        auto_stitch=body.get("auto_stitch", info.get("auto_stitch", False)), **mode))
+                                        auto_stitch=body.get("auto_stitch", info.get("auto_stitch", False)),
+                                        aerial=body.get("aerial", info.get("aerial", False)), **mode))
             elif self.path == "/api/play":
                 if body.get("hotlap", False) is not False:
                     self._send(400, {"error": "Choose the session with the session field"})

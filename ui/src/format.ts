@@ -30,11 +30,12 @@ export function fmtSize(t: {area_m: [number, number] | null; length_m: number}) 
 }
 
 export function buildOptionRows(options: Partial<BuildOptions>) {
-  const {terrain_cell_m: grid, ground_quality: textures, parked_cars: cars, auto_stitch: stitch, tree_spacing_m: spacing} = options;
+  const {terrain_cell_m: grid, ground_quality: textures, parked_cars: cars, auto_stitch: stitch, aerial, tree_spacing_m: spacing} = options;
   const onOff = (value?: boolean) => value === undefined ? "—" : value ? "On" : "Off";
   return [
     ["Terrain grid", grid === undefined ? "—" : `${grid} m`],
     ["Ground textures", textures?.toUpperCase() ?? "—"],
+    ["Aerial photos", onOff(aerial)],
     ["Parked cars", onOff(cars)],
     ["Auto-Stitch", onOff(stitch)],
     ["Tree spacing", spacing === undefined ? "—" : spacing === 0 ? "Original" : `Min. ${spacing} m`],

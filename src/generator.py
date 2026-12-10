@@ -457,6 +457,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     log(f"Parked cars: {'on' if options['parked_cars'] else 'off'}")
     log(f"Tree minimum spacing: {options['tree_spacing_m']:g} m")
     log(f"Auto-Stitch: {'on' if options['auto_stitch'] else 'off'}")
+    log(f"Real aerial imagery: {'on' if options['aerial'] else 'off'}")
     points = [(lat, wrap_lon(lon)) for lat, lon in points or ()]
     kind = "area" if area else kind
     circuit = kind == "circuit"
@@ -652,6 +653,16 @@ def _auto_stitch(kn5_path, tiles_dir, parts, log):
         log(traceback.format_exc().rstrip())
 
 
+def _aerial_credit(work, anc, log):
+    """The orthophoto attribution for a build that asked for it, or "". Sidecars sit beside the tile images."""
+    if not anc.get("aerial"):
+        return ""
+    import dop_de
+    line = dop_de.credit_line(os.path.join(work, "obj", "textures"))
+    log(f"Real aerial imagery: {line or 'no orthophoto covered the corridor; drawn ground kept'}")
+    return line
+
+
 def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progress, clean, cache_gb):
     """From the OBJ parts on: distant view, track folder, kn5. anc: the build's anchor.json; xy (n, 2): the route, pts its [lat,
     lon] up to the end pin, None with an area; figures: (objects, vertices, triangles) for the result. Returns as build does."""
@@ -690,7 +701,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
                                       point_to_point=point_to_point, pitboxes=pitboxes,
                                       trees=trees, ground_colour_credit=dryness.SOURCE.attribution
                                       if anc.get("ground_quality", "sd") == "sd" and
-                                      os.path.isfile(os.path.join(tiles_dir, "dryness.npz")) else "")
+                                      os.path.isfile(os.path.join(tiles_dir, "dryness.npz")) else "",
+                                      aerial_credit=_aerial_credit(work, anc, log))
         # For the debug app: the route in AC coordinates (x east, z = -north). Areas remove the previous route, if any.
         route_txt = os.path.join(root, "data", "map2lap_route.txt")
         for old in (route_txt, os.path.join(root, "data", "ac_export_route.txt")):     # (the second: older builds)
