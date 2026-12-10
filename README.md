@@ -127,7 +127,9 @@ Chrome setup and test commands are in [ui/AGENTS.md](ui/AGENTS.md).
 | Textures | [ambientCG](https://ambientcg.com/) | CC0 |
 | Parked car models | ProbablyNotG, Ultimate Low-Poly Car Packs ([credits](assets/parked-cars/LICENSE.txt)) | CC BY 4.0 |
 
-Tracks you build contain this data; the attribution is written into each track's description.
+Tracks you build contain this data; the attribution is written into each track's description. With Aerial photos on,
+generated lane lines are left out where the orthophoto covers the ground and kept where it does not. Start and finish
+gates stay. Bridge and tunnel decks keep their drawn lines.
 
 ## License
 

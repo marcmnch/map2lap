@@ -49,6 +49,29 @@ class CatalogueTest(unittest.TestCase):
         self.assertIn("LAYERS=dop_zeitreihe_unbelaubt", dop_de.service_url(hh))
 
 
+class MarkTest(unittest.TestCase):
+    def test_a_line_on_the_photo_goes_and_the_tunnel_floor_and_the_gap_stay(self):
+        cover = np.array([[1, 0], [1, 0]], np.uint8)
+        vertices = np.array([
+            [1, 4, 5], [1.2, 4, 5], [1, 4.2, 5],
+            [6, 4, 5], [6.2, 4, 5], [6, 4.2, 5],
+            [1, 4, 0], [1.2, 4, 0], [1, 4.2, 0],
+        ], np.float64)
+        triangles = np.arange(9).reshape(3, 3)
+        ground = np.full((3, 3), 5.0)
+        kept = dop_de.kept_marks(vertices, triangles, cover, 0, 0, 8, ground)
+        self.assertEqual(kept.tolist(), [[3, 4, 5], [6, 7, 8]])
+
+    def test_no_photo_keeps_every_line(self):
+        triangles = np.array([[0, 1, 2]])
+        self.assertTrue(np.array_equal(dop_de.kept_marks(np.zeros((3, 3)), triangles, None, 0, 0, 8, None), triangles))
+
+    def test_coverage_cells_mark_a_block_only_when_most_of_it_is_photo(self):
+        mask = np.zeros((4, 4), bool)
+        mask[:, :2] = True
+        self.assertEqual(dop_de.coverage_cells(mask, 2).tolist(), [[1, 0], [1, 0]])
+
+
 class PaintTest(unittest.TestCase):
     def test_photo_replaces_only_the_covered_pixels(self):
         base = np.full((4, 4, 3), 7, np.float32)
@@ -86,6 +109,7 @@ class CoverTest(unittest.TestCase):
             out = dop_de.cover(base, None, 0, 0, 256, folder, side, render=boom)
             self.assertIs(out, base)
             self.assertFalse(os.path.exists(side))
+            self.assertFalse(os.path.exists(dop_de.coverage_path(side)))
 
     def test_a_photo_is_baked_and_its_source_is_recorded(self):
         base = np.full((2, 2, 3), 4, np.float32)
@@ -102,6 +126,10 @@ class CoverTest(unittest.TestCase):
             self.assertTrue(np.all(out[1] == 4))
             with open(side, encoding="utf-8") as f:
                 self.assertEqual(json.load(f)["sources"], ["de_by"])
+            grid = np.load(dop_de.coverage_path(side))
+            self.assertEqual(grid.shape, (2, 2))
+            self.assertEqual(int(grid[0, 0]), 1)
+            self.assertEqual(int(grid[1, 0]), 0)
             self.assertIn("Bayern", dop_de.credit_line(folder))
 
     def test_two_bremen_tiles_share_one_credit(self):

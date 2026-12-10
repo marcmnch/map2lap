@@ -31,6 +31,12 @@ CATALOGUE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dop_de.jso
 # See the module note. min zoom 16 is about 1.5 m: still a photo if 19 will not fit.
 MAX_ZOOM, MIN_ZOOM, EXPORT = 19, 16, 2
 _META = {"none", "polar", "deshadow", "colormatch", "leafon"}
+# 256 m / 64 = 4 m. A cell is photo where more than half its texels are. Lane ribbons are tested at
+# their triangle centres, so a state border keeps the lines on the undownloaded side.
+COVER_CELLS = 64
+# A generated line sits about 1 cm over the ground (roadmesh.LIFT["mark"]). A tunnel floor is metres
+# below the hill the photo is on, so a line more than this far under the ground is kept.
+BELOW_GROUND_M = 0.5
 _services = None
 
 
@@ -153,6 +159,26 @@ def paint(base, photo, fallback, used):
     return out, ids
 
 
+def coverage_cells(mask, cells=COVER_CELLS):
+    """mask (H, W) bool, row 0 north, as (cells, cells) uint8: 1 where more than half the block is photo. Pure."""
+    a = np.asarray(mask, np.float32)
+    h, w = a.shape[:2]
+    cells = int(min(cells, h, w))
+    pad = ((cells - h % cells) % cells, (cells - w % cells) % cells)
+    if pad[0] or pad[1]:
+        a = np.pad(a, ((0, pad[0]), (0, pad[1])))
+    bh, bw = a.shape[0] // cells, a.shape[1] // cells
+    share = a.reshape(cells, bh, cells, bw).mean(axis=(1, 3))
+    return (share > 0.5).astype(np.uint8)
+
+
+def coverage_path(sidecar):
+    """The cover-grid file written beside an aerial sidecar. Pure."""
+    if str(sidecar).endswith(".aerial.json"):
+        return str(sidecar)[:-len(".json")] + "-cover.npy"
+    return str(sidecar) + ".cover.npy"
+
+
 def _write(path, ids):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
@@ -175,7 +201,56 @@ def cover(img, frame, x0, y0, size, cache_dir, sidecar, render=None):
     out, ids = paint(img, photo, fallback, used)
     if ids and sidecar:
         _write(sidecar, ids)
+        _write_cover(coverage_path(sidecar), coverage_cells(covered_mask(photo, fallback)))
     return out if ids else img
+
+
+def _write_cover(path, grid):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp.npy"
+    np.save(tmp, np.asarray(grid, np.uint8))
+    os.replace(tmp, path)
+
+
+def load_coverage(path):
+    """The tile's cover grid (row 0 north, 1 = photo), or None when this tile has no photo. """
+    try:
+        grid = np.load(path)
+    except (OSError, ValueError):
+        return None
+    return np.asarray(grid, np.uint8)
+
+
+def on_photo(x, y, z, cover, x0, y0, tile, ground):
+    """True where each point sits on photographed ground. Pure.
+
+    cover (n, n) uint8, row 0 north, 1 = photo, over the square [x0, x0+tile] x [y0, y0+tile].
+    ground (g, g) is the terrain height, row 0 at y0 (south). A point more than BELOW_GROUND_M under
+    that height is a tunnel floor, not the photographed surface, and is False. ground None: the
+    height test is skipped.
+    """
+    cover = np.asarray(cover)
+    n = cover.shape[0]
+    col = np.clip((np.asarray(x, np.float64) - x0) / tile * n, 0, n - 1e-6).astype(np.int64)
+    row = np.clip((y0 + tile - np.asarray(y, np.float64)) / tile * n, 0, n - 1e-6).astype(np.int64)
+    on = cover[row, col] > 0
+    if ground is None:
+        return on
+    g = np.asarray(ground, np.float64)
+    step = tile / (g.shape[0] - 1)
+    j = np.clip(np.rint((np.asarray(y, np.float64) - y0) / step), 0, g.shape[0] - 1).astype(np.int64)
+    i = np.clip(np.rint((np.asarray(x, np.float64) - x0) / step), 0, g.shape[1] - 1).astype(np.int64)
+    return on & (np.asarray(z, np.float64) >= g[j, i] - BELOW_GROUND_M)
+
+
+def kept_marks(vertices, triangles, cover, x0, y0, tile, ground):
+    """Lane-line triangles that are not sitting on the orthophoto. Pure. cover None: every triangle."""
+    triangles = np.asarray(triangles)
+    if cover is None or not len(triangles):
+        return triangles
+    centre = np.asarray(vertices, np.float64)[triangles].mean(1)
+    drop = on_photo(centre[:, 0], centre[:, 1], centre[:, 2], cover, x0, y0, tile, ground)
+    return triangles[~drop]
 
 
 def credits(folder):
