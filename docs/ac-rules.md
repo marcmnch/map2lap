@@ -146,7 +146,8 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   no copy of it. Tracks built before (`m2lUVGuard`, their ring
   at the texture's edge) are built again before painting.
 - Real aerial imagery (`BNE_AERIAL`, off unless chosen) replaces that colour with a German state orthophoto where one
-  was downloaded (`engine/dop_de.py`) and keeps the drawing where it was not. Lane lines, decks and physics stay.
+  was downloaded (`engine/dop_de.py`) and keeps the drawing where it was not. Lane, edge and junction lines and turn
+  arrows are left out where that photo covers the ground, and kept where it does not. Decks and physics stay.
 - HD doubles colour sampling on each axis for every painted surface, retaining physical texture scale and all wear/masks.
   Its 64 px guard keeps the same UV scale; baked colour memory is four times SD. Shared original-resolution meadow,
   forest and rock layers are added by `track/groundquality.py`. Standalone road textures avoid the SD reduction; edge

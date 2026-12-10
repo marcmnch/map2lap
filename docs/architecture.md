@@ -168,7 +168,11 @@ the shared detail layers to the colour images already present.
 `BNE_AERIAL=1` bakes official German orthophotos into those same tile images (`engine/dop_de.py`, catalogue
 `engine/dop_de.json`). Each 256 m tile is warped from the state WMS at about 20 cm (zoom 19; a finer zoom needs more
 source tiles than the imagery mosaic allows). Pixels outside every service, and a download that fails, keep the drawn
-ground. The photo replaces the tile's colour only: physics, generated lane lines and bridge decks stay as they are.
+ground and their generated lane lines. Where the photo did land, those lane, edge and junction lines and the turn
+arrows are left out of the ground mesh: a 4 m cover grid (`dop_de.coverage_cells`) drops a triangle whose centre
+sits on a photographed cell and within 0.5 m of the ground. A tunnel-floor line is metres below that ground, so it
+stays, and bridge and tunnel decks are a separate mesh and keep their lines. Start and finish gates are not lane
+paint. Physics is unchanged.
 Workers share one file lock and each new host is asked at one request per second; tiles are cached under `cache/imagery`.
 The track description names the services that actually contributed. Outside Germany the option changes nothing that
 was downloaded.

@@ -172,8 +172,9 @@ A tile’s baked ground texture: 2048 px in SD, 4096 px in HD, with 1/64 of each
 (`scenery/ground.phased`). Save reuses it as a layer. _Avoid_: base copy, ring image.
 
 **Aerial imagery**:
-The optional build setting that paints official German orthophotos into the ground tile images. Off by default; where a
-photo is missing, the drawn ground stays (`engine/dop_de.py`).
+The optional build setting that paints official German orthophotos into the ground tile images and leaves out the
+generated lane lines on that photo. Off by default; where a photo is missing, the drawn ground and its lines stay
+(`engine/dop_de.py`).
 
 **Ground dryness**:
 A regional value from 0 (green) to 1 (dry) that shifts SD meadow, scrub and forest-floor colours across the corridor and

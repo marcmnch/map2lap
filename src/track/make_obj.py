@@ -90,6 +90,15 @@ COL_ONLY = {"walkcol": "1KERB", "bldcol": "1WALL"}      # invisible (obj_to_kn5:
 RENDER_ONLY = {"road", "wire"}
 
 
+def _photo_mark(name):
+    """Whether this road-mesh material is generated paint an orthophoto replaces. Pure.
+
+    Centre, lane and edge lines, crosswalks and turn arrows. The gravel edge is not paint. Bridge and
+    tunnel decks are another mesh and are not asked.
+    """
+    return name.startswith("line_") or name in ("crossing_white", "roadmarkings1")
+
+
 def collision_prefix(what, surf, data):
     """AC object prefix of a part of the tile (what) with the surface surf from SURFACE: driving surface, wall or
     "nocol" (visual only)."""
@@ -101,6 +110,14 @@ def collision_prefix(what, surf, data):
     if base in ("walk", "bld", "rail") and f"{base}col" in data:
         return "nocol"
     return surf
+
+
+def _same_faces(original, kept, source_ids):
+    """source_ids sliced to the triangles of original that remain in kept. Pure."""
+    if source_ids is None or len(kept) == len(original):
+        return source_ids
+    have = {tuple(face) for face in kept}
+    return source_ids[np.fromiter((tuple(face) in have for face in original), bool, len(original))]
 
 
 def shape_material(bname, positions, uv, tile_material):
@@ -988,6 +1005,15 @@ def _scenery_tile(tx, ty, part_path):
     road_faces = (np.repeat([road_id for road_id, _count in road_runs],
                             [count for _road_id, count in road_runs]) if road_runs is not None else None)
     shell_xy = shared_shell_xy(editor_chunks, data["tunnel"]["pos"]) if "tunnel" in data else None
+    # The orthophoto's cover grid (row 0 north). None: this tile has no photo, so every generated line stays.
+    photo = None
+    ground_z = None
+    if os.environ.get("BNE_AERIAL") == "1":
+        import dop_de
+        photo = dop_de.load_coverage(os.path.join(_ctx["tex_dir"], f"{gmat}.jpg.aerial-cover.npy"))
+        if photo is not None:
+            nlat = ground.LATTICE
+            ground_z = P[:nlat * nlat].reshape(nlat, nlat, 3)[:, :, 2]
     road_face_cursor = 0
     for what, parts_ in shapes:
         groups = {}
@@ -1003,14 +1029,18 @@ def _scenery_tile(tx, ty, part_path):
                 source_ids = deck_vertices[T[:, 0]]
             elif what == "deck_junction" and bname in pad_owners:
                 source_ids = np.asarray(pad_owners[bname])
+            if what == "road" and photo is not None and _photo_mark(bname):
+                original = T
+                T = dop_de.kept_marks(P, T, photo, x0, y0, ground.TILE, ground_z)
+                if not len(T):
+                    continue
+                source_ids = _same_faces(original, T, source_ids)
             if what == "road" and bname == "line_white":
                 original = T
                 T = buildscenery.clear_covered_mark_mesh(P, T, blocked_parking_lines)
                 if not len(T):
                     continue
-                if source_ids is not None and len(T) != len(original):
-                    kept = {tuple(face) for face in T}
-                    source_ids = source_ids[[tuple(face) in kept for face in original]]
+                source_ids = _same_faces(original, T, source_ids)
             if bname in BLD_KINDS:
                 for mat, t in bld_split(P, T, C, BLD_KINDS[bname][0]).items():
                     groups.setdefault(("1WALL", mat, mat), []).append((P, UV, t, vertex, None))
