@@ -69,7 +69,7 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
   const [mode, setModeState] = useState<Mode>("route");
   const [title, setTitleState] = useState("My Route");
   const [width, setWidthState] = useState(100);
-  const [options, setOptionsState] = useState<BuildOptions>({terrain_cell_m: 2, parked_cars: true, tree_spacing_m: 2, ground_quality: "sd", auto_stitch: false});
+  const [options, setOptionsState] = useState<BuildOptions>({terrain_cell_m: 2, parked_cars: true, tree_spacing_m: 2, ground_quality: "sd", auto_stitch: false, aerial: false});
   const [points, setPoints] = useState<Point[]>([]);
   const [area, setArea] = useState<Box | null>(null);
   const [draft, setDraft] = useState<Box | null>(null);     // the box while drawn or resized
@@ -283,7 +283,7 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
     clear();
     setModeState(c.area ? "area" : c.kind === "circuit" ? "circuit" : "route");
     setOptionsState({terrain_cell_m: c.terrain_cell_m ?? 2, parked_cars: c.parked_cars ?? true, tree_spacing_m: c.tree_spacing_m ?? 0, ground_quality: c.ground_quality ?? "sd",
-                     auto_stitch: c.auto_stitch ?? false});
+                     auto_stitch: c.auto_stitch ?? false, aerial: c.aerial ?? false});
     if (c.title) {
       setTitleState(c.title);
       titleAuto.current = false;

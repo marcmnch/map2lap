@@ -114,6 +114,7 @@ export function App() {
   const showBuildOptions = tab === "new" || (mine && group === "built" && !!picked);
   const options: BuildOptions = mine ? {terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
     tree_spacing_m: picked?.tree_spacing_m ?? 0, ground_quality: picked?.ground_quality ?? "sd", auto_stitch: picked?.auto_stitch ?? false,
+    aerial: picked?.aerial ?? false,
     ...(picked ? rebuildOptions[picked.name] : {})} : track.options;
   const setOptions = (value: Partial<BuildOptions>) => {
     if (mine && picked) setRebuildOptions(old => ({...old, [picked.name]: {...old[picked.name], ...value}}));

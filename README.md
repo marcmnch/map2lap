@@ -121,6 +121,7 @@ Chrome setup and test commands are in [ui/AGENTS.md](ui/AGENTS.md).
 | Elevation | [Mapterhorn](https://mapterhorn.com/attribution), AWS Terrain Tiles | per source |
 | Land cover | © ESA WorldCover project 2021, contains modified Copernicus Sentinel data | CC BY 4.0 |
 | Regional SD ground colours | [EOxCloudless](https://cloudless.eox.at) by EOX IT Services GmbH, contains modified Copernicus Sentinel data 2016 & 2017 | CC BY 4.0 |
+| Real aerial imagery (Germany, optional) | Surveying authorities of the 16 states, about 20 cm orthophotos (`engine/dop_de.json`) | dl-de/by-2.0, dl-de/zero-2.0, CC BY 4.0 or the state's own terms; the track description names each source a build used |
 | Tree heights | Meta and World Resources Institute | CC BY 4.0 |
 | Routes, place names | [OSRM](https://project-osrm.org/), [Nominatim](https://nominatim.org/) | usage policies |
 | Textures | [ambientCG](https://ambientcg.com/) | CC0 |

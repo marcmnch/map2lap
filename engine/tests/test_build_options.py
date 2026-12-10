@@ -39,6 +39,30 @@ class TrackCodeGridTest(unittest.TestCase):
         self.assertEqual(trackcode.encode(self.info()), trackcode.encode(self.info(auto_stitch=False)))
         self.assertNotEqual(mytracks._same(self.info()), mytracks._same(self.info(auto_stitch=True)))
 
+    def test_aerial_roundtrips_and_older_apps_refuse_it(self):
+        code = trackcode.encode(self.info(aerial=True))
+        self.assertTrue(code.startswith("M2L5-"), "Old apps must refuse aerial imagery instead of building the drawn ground")
+        self.assertTrue(trackcode.decode(code)["aerial"])
+        mixed = trackcode.encode(self.info(aerial=True, auto_stitch=True, ground_quality="hd"))
+        self.assertTrue(mixed.startswith("M2L5-"))
+        both = trackcode.decode(mixed)
+        self.assertTrue(both["aerial"] and both["auto_stitch"])
+        self.assertEqual(both["ground_quality"], "hd")
+        self.assertFalse(trackcode.decode(trackcode.encode(self.info()))["aerial"])
+        self.assertEqual(trackcode.encode(self.info()), trackcode.encode(self.info(aerial=False)))
+        self.assertNotEqual(mytracks._same(self.info()), mytracks._same(self.info(aerial=True)))
+
+    def test_aerial_validation_and_worker_environment(self):
+        self.assertFalse(buildoptions.checked({})["aerial"])
+        self.assertEqual(buildoptions.environment({"aerial": True})["BNE_AERIAL"], "1")
+        with mock.patch.dict(os.environ, BNE_AERIAL="1"):
+            self.assertTrue(buildoptions.from_environment()["aerial"])
+        for value in (1, "on", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                buildoptions.checked({"aerial": value})
+        with mock.patch.dict(os.environ, BNE_AERIAL="yes"), self.assertRaises(ValueError):
+            buildoptions.from_environment()
+
     def test_auto_stitch_validation_and_worker_environment(self):
         self.assertFalse(buildoptions.checked({})["auto_stitch"])
         self.assertEqual(buildoptions.environment({"auto_stitch": True})["BNE_AUTO_STITCH"], "1")
@@ -100,11 +124,20 @@ class BuildGridTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def test_aerial_is_captured_and_sent_to_only_the_child(self):
+        with mock.patch.object(server.threading, "Thread") as thread:
+            status, _ = server.start_build("aerial", "Aerial", [(46, 14), (47, 15)], 100, None, aerial=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(thread.call_args.kwargs["kwargs"]["aerial"], True)
+        with mock.patch.object(server.threading, "Thread") as thread:
+            self.assertEqual(server.start_build("aerial", "Aerial", [(46, 14), (47, 15)], 100, None, aerial=1)[0], 400)
+            thread.assert_not_called()
+
     def test_auto_stitch_is_captured_and_sent_to_only_the_child(self):
         with mock.patch.object(server.threading, "Thread") as thread:
             status, _ = server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=True)
         self.assertEqual(status, 200)
-        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True})
+        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True, "aerial": False})
         with mock.patch.object(server.threading, "Thread") as thread:
             self.assertEqual(server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=1)[0], 400)
             thread.assert_not_called()

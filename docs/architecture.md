@@ -115,7 +115,8 @@ releases, the build stops before installing the track. Converting kept OBJ parts
 ### Terrain and scenery build options
 
 `app/buildoptions.py` validates the per-track choices: terrain spacing (2 m by default, optionally 1 m), parked cars
-(on by default), minimum tree spacing, ground texture quality (SD by default) and Auto-Stitch (off by default). The new-track form starts tree spacing at 2 m. Its slider runs from
+(on by default), minimum tree spacing, ground texture quality (SD by default), Auto-Stitch (off by default) and real
+aerial imagery (off by default). The new-track form starts tree spacing at 2 m. Its slider runs from
 Original (0 m) to 20 m in 0.5 m steps. The data reader still accepts saved spacings up to 100 m; missing values in old
 tracks and codes mean Original. The generator page captures the choices
 when starting each build and passes an isolated child environment. They are saved in the anchor and track settings;
@@ -123,7 +124,8 @@ Rebuild, Build as copy and track codes retain them. Route rebuilds and copies al
 falling back to the track's saved width when none is supplied. Circuit rebuilds and copies reuse the installed lap
 from `data/map2lap_route.txt` and place the timing lines and grid on the rebuilt road. If the saved line is missing,
 the generator routes the pins again. A malformed saved line stops the rebuild. Choices beyond the legacy defaults use `M2L2-`
-codes so older applications refuse them rather than silently ignoring them; HD uses `M2L3-` and Auto-Stitch `M2L4-`. SD with 2 m terrain, cars on, Original trees and no Auto-Stitch retains `M2L1-`.
+codes so older applications refuse them rather than silently ignoring them; HD uses `M2L3-`, Auto-Stitch `M2L4-`
+and real aerial imagery `M2L5-`. SD with 2 m terrain, cars on, Original trees, no Auto-Stitch and no aerial imagery retains `M2L1-`.
 
 ### Auto-Stitch
 
@@ -162,6 +164,14 @@ image stays in its fourth layer, preserving road wear and other surfaces. Editor
 HD changes colour resolution/materials/UVs, not the terrain lattice, positions, triangles or physics, and uses no
 Painted library assets. Rebuild scenery to change colour resolution: converting kept OBJ files alone only applies
 the shared detail layers to the colour images already present.
+
+`BNE_AERIAL=1` bakes official German orthophotos into those same tile images (`engine/dop_de.py`, catalogue
+`engine/dop_de.json`). Each 256 m tile is warped from the state WMS at about 20 cm (zoom 19; a finer zoom needs more
+source tiles than the imagery mosaic allows). Pixels outside every service, and a download that fails, keep the drawn
+ground. The photo replaces the tile's colour only: physics, generated lane lines and bridge decks stay as they are.
+Workers share one file lock and each new host is asked at one request per second; tiles are cached under `cache/imagery`.
+The track description names the services that actually contributed. Outside Germany the option changes nothing that
+was downloaded.
 
 `BNE_AC_GRID_M=1` selects a 1 m lattice for a command-line build; `2` explicitly selects the normal lattice.
 `engine/acgrid.py` owns the terrain spacing. Collision/visible ground, water lowering and the
